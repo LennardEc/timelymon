@@ -132,9 +132,18 @@ pub trait OverlapFreePartialSequencesFuture: Banded {
     /// The operator converts the parked betas left at the end of the stream
     /// (`flush_parked`): a visit then converts a parked beta whose outcome is
     /// final, as the flush would, instead of dropping it, and keeps its
-    /// verdicts for the flush. Without the flush (the UNTIL aggregation) such
-    /// a beta never emits, and a visit drops it.
+    /// verdicts until the operator takes them (`take_resolved`). Without the
+    /// flush (the UNTIL aggregation) such a beta never emits, and a visit
+    /// drops it.
     fn flushes_parked(&mut self) {}
+    /// The verdicts the last due-window visit converted (`flushes_parked`),
+    /// taken out. The operator emits them in the activation of the visit:
+    /// their time points are settled, so its owed set or held capability can
+    /// pass them as soon as the activation ends, and a verdict kept for the
+    /// end-of-stream flush would come after its `SETTLED` line.
+    fn take_resolved(&mut self) -> Vec<(Valuation, Vec<Range<usize>>)> {
+        Vec::new()
+    }
 }
 
 /// The verdict on a key after a visit: it goes when it holds nothing.
@@ -548,8 +557,10 @@ pub struct BetaAlphaSequenceAInf {
     pub(crate) satisfactions: PartialSequence,
     pub(crate) subscribers: HashMap<Vec<Constant>, FutureSatsA>,
     pub(crate) interval: TimeInterval,
-    /// Verdicts of parked betas a due-window visit converted, emitted by the
-    /// end-of-stream flush (`flush_parked`) like the conversions it makes.
+    /// Verdicts of parked betas a due-window visit converted, until the
+    /// operator takes them after the visit (`take_resolved`); the
+    /// end-of-stream flush (`flush_parked`) takes what is left, with the
+    /// conversions it makes.
     pub(crate) resolved: Vec<(Valuation, Vec<Range<usize>>)>,
     /// The operator converts the parked betas left at the end of the stream
     /// (`flushes_parked`).
@@ -563,7 +574,7 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequenceA {
         for s in self.subscribers.values() {
             window = lowest(window, first_window_a(s, true, |_, first, last| bounded_window(obs_seq, first, last, b)));
         }
-        // Verdicts kept for the end-of-stream flush hold the key until then.
+        // Verdicts a visit converted hold the key until they are taken.
         window.or((!self.resolved.is_empty()).then(waiting))
     }
 
@@ -609,6 +620,10 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequenceA {
 
     fn flushes_parked(&mut self) {
         self.flushes = true;
+    }
+
+    fn take_resolved(&mut self) -> Vec<(Valuation, Vec<Range<usize>>)> {
+        std::mem::take(&mut self.resolved)
     }
 
     fn insert_alpha(
@@ -715,9 +730,9 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequenceAInf {
             );
         }
         // Parked betas stay until their outcome is final (`clean_up` never
-        // dropped them), and verdicts kept for the end-of-stream flush until
-        // then: a key holding only those waits for its parked betas'
-        // resolution windows, or for the end.
+        // dropped them), and verdicts a visit converted until they are taken:
+        // a key holding only those waits for its parked betas' resolution
+        // windows, or for the end.
         let parked = self.subscribers.values().fold(None, |acc, s| {
             lowest(acc, s.parked.first().map(|(tp, bound)| parked_resolution(None, alphas, bound.at(tp), tp, obs_seq)))
         });
@@ -765,6 +780,10 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequenceAInf {
 
     fn flushes_parked(&mut self) {
         self.flushes = true;
+    }
+
+    fn take_resolved(&mut self) -> Vec<(Valuation, Vec<Range<usize>>)> {
+        std::mem::take(&mut self.resolved)
     }
 
     fn insert_alpha(

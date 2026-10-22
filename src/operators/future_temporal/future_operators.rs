@@ -21,7 +21,7 @@ use crate::operators::data_structures::overlap_free_sequences::future_eventually
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::non_temporal_shared_functions::{get_common_variables, split_keys};
 use crate::operators::operator_templates::future_operators_template::FutureOperatorTemplates;
-use crate::operators::due_clean::{DueClean, HistoryCut};
+use crate::operators::due_clean::{DueClean, DueStates, HistoryCut};
 use crate::operators::future_temporal::eventually_due::{file_or_lower, window_marks, ParkedReads};
 use crate::operators::future_temporal::future_shared_functionalities::{eventually_message_selector, release_cut_off, safe_cut_off, until_message_selector};
 use crate::operators::skipped_sweep::check_skipped_sweep;
@@ -152,6 +152,8 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         let mut prune = HistoryCut::new(interval);
         let mut obs_seq = ObservationSequence::new(options.lookup());
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
+        // The verdicts the due visits convert (`TakingResolved`).
+        let mut resolved: Vec<(Valuation, Vec<Range<usize>>)> = Vec::new();
 
         let output_stream = self.future_ternary_frontier(
             rhs_stream,
@@ -256,6 +258,24 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         }
                     });
 
+                    // Clean-up visits only the keys whose due window the settled
+                    // set covers, and the store refiles each in the agenda. A
+                    // visit converts a parked beta whose outcome is final as the
+                    // end-of-stream flush would, and its verdicts go out with
+                    // this activation's, under the owed set the downgrade below
+                    // replaces.
+                    let ports = [lhs_frontier.frontier(), rhs_frontier.frontier()];
+                    all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::DATA);
+                    let mut keys = TakingResolved { keys: &mut alphas, resolved: &mut resolved };
+                    if let Some(cut) = due.clean(&all, &mut keys, &mut obs_seq) {
+                        if let Some(bound) = prune.as_mut().and_then(|p| p.bound(&due, &cut, &mut obs_seq)) {
+                            obs_seq.clean_up_tp(bound);
+                        }
+                    }
+                    for (tup, vals) in resolved.drain(..) {
+                        ranges_to_result(tup, vals, &mut results);
+                    }
+
                     if !results.is_empty() {
                         // Partitioned emission from the owed set; the waiver
                         // bucket clamps under the open tail as everywhere else.
@@ -266,16 +286,6 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             crate::types::emit_cover_partitioned(&caps, send_result)
                         {
                             output.session(&emit_cap).give_container(&mut part);
-                        }
-                    }
-
-                    // Clean-up visits only the keys whose due window the settled
-                    // set covers, and the store refiles each in the agenda.
-                    let ports = [lhs_frontier.frontier(), rhs_frontier.frontier()];
-                    all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::DATA);
-                    if let Some(cut) = due.clean(&all, &mut alphas, &mut obs_seq) {
-                        if let Some(bound) = prune.as_mut().and_then(|p| p.bound(&due, &cut, &mut obs_seq)) {
-                            obs_seq.clean_up_tp(bound);
                         }
                     }
 
@@ -376,6 +386,8 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         // key.
         let sweeps = !options.tp_eq_ts();
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
+        // The verdicts the due visits convert (`TakingResolved`).
+        let mut resolved: Vec<(Valuation, Vec<Range<usize>>)> = Vec::new();
 
         let output_stream = self.future_ternary_frontier(
             rhs_stream,
@@ -465,6 +477,23 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         }
                     });
 
+                    // Clean-up visits only the keys whose due window the settled
+                    // set covers. A visit converts a parked beta whose outcome is
+                    // final as the end-of-stream flush would, and its verdicts go
+                    // out with this activation's, before the advance below can
+                    // pass their time points.
+                    let ports = [lhs_frontier.frontier(), rhs_frontier.frontier()];
+                    all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::DATA);
+                    let mut keys = TakingResolved { keys: &mut alphas, resolved: &mut resolved };
+                    if let Some(cut) = due.clean(&all, &mut keys, &mut obs_seq) {
+                        if let Some(bound) = prune.as_mut().and_then(|p| p.bound(&due, &cut, &mut obs_seq)) {
+                            obs_seq.clean_up_tp(bound);
+                        }
+                    }
+                    for (tup, vals) in resolved.drain(..) {
+                        ranges_to_result(tup, vals, &mut results);
+                    }
+
                     if !results.is_empty() {
                         let lowest_tp =
                             results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
@@ -475,16 +504,6 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             output
                                 .session(&crate::types::min_stamp_clamped(capas, lowest_tp))
                                 .give_container(&mut send_result);
-                        }
-                    }
-
-                    // Clean-up visits only the keys whose due window the settled
-                    // set covers.
-                    let ports = [lhs_frontier.frontier(), rhs_frontier.frontier()];
-                    all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::DATA);
-                    if let Some(cut) = due.clean(&all, &mut alphas, &mut obs_seq) {
-                        if let Some(bound) = prune.as_mut().and_then(|p| p.bound(&due, &cut, &mut obs_seq)) {
-                            obs_seq.clean_up_tp(bound);
                         }
                     }
 
@@ -2529,6 +2548,30 @@ fn flushing_until_key(interval: TimeInterval) -> Box<dyn OverlapFreePartialSeque
     let mut seq = init_overlap_free_partial_future(interval);
     seq.flushes_parked();
     seq
+}
+
+/// The keys of `until_finite` or `until_infinite` as a due pass visits them:
+/// the verdicts each visit converts (`take_resolved`) join `resolved`, which
+/// the operator emits in the activation of the visit, before its owed set or
+/// held capability passes their time points.
+struct TakingResolved<'a> {
+    keys: &'a mut KeyedStore<Vec<Constant>, Box<dyn OverlapFreePartialSequencesFuture>>,
+    resolved: &'a mut Vec<(Valuation, Vec<Range<usize>>)>,
+}
+
+impl DueStates<dyn OverlapFreePartialSequencesFuture> for TakingResolved<'_> {
+    fn visit(
+        &mut self,
+        key: &Vec<Constant>,
+        f: impl FnOnce(&mut (dyn OverlapFreePartialSequencesFuture + 'static)) -> bool,
+    ) -> Option<bool> {
+        let resolved = &mut *self.resolved;
+        self.keys.visit(key, |state| {
+            let keep = f(state);
+            resolved.extend(state.take_resolved());
+            keep
+        })
+    }
 }
 
 /// The last gap at or below `tp` in the alpha runs of an UNTIL key with an
