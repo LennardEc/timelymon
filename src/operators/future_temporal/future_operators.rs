@@ -1,5 +1,4 @@
 use crate::operators::quantifiers::dedup_sequence::DedupSequence;
-use std::collections::BTreeSet;
 use crate::building_blocks::fast_hash::FastMap as HashMap;
 use std::ops::Range;
 use timely::dataflow::channels::pact::Pipeline;
@@ -2251,12 +2250,11 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
         // data structures
         // alpha_tuple -> SatisfactionDs
-        let mut alphas: HashMap<Vec<Constant>, Box<dyn crate::operators::data_structures::overlap_free_partial_sequences::future_neg_until::overlap_free_anti_partial_sequence::OverlapFreePartialSequencesFuture>> = HashMap::with_capacity_and_hasher(8, Default::default());
-        // Expiry agenda (dual of neg_since): keys with a PENDING subscriber, keyed
-        // by (slot, key). The sweep resolves only slot <= frontier; keys with no
-        // pending subscriber (slot None) emit nothing and are left out/skipped,
-        // verdict-neutrally. Maintained on insert_beta + compute_sats.
-        let mut key_index: BTreeSet<(usize, Vec<Constant>)> = BTreeSet::new();
+        // Each key's state and the agenda of the sweep (dual of neg_since's):
+        // the keys with a PENDING subscriber, each filed at its slot. The sweep
+        // resolves only slot <= frontier; keys with no pending subscriber
+        // (slot None) emit nothing and are left out, verdict-neutrally.
+        let mut alphas: KeyedStore<Vec<Constant>, Box<dyn crate::operators::data_structures::overlap_free_partial_sequences::future_neg_until::overlap_free_anti_partial_sequence::OverlapFreePartialSequencesFuture>> = KeyedStore::new(true);
         // Clean-up agenda: every key of `alphas`, filed under its due window.
         // The operator resolves its pending betas by walking its keys at every
         // activation, so dead state costs time here: bounded windows pace by
@@ -2280,8 +2278,6 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         // 32-33 then 32-50). Verdicts are a SET per tp and downstream
         // union/joins do not dedup, so filter per tuple at the emission sites.
         let mut emitted_ranges: HashMap<Valuation, DedupSequence> = HashMap::default();
-        // Keys whose agenda slot moved during a visit (see the agenda loop).
-        let mut moved_slots: Vec<(usize, Vec<Constant>, Option<usize>)> = Vec::new();
         // A bounded window drops the recorded intervals whose readers have all
         // settled once as many have been added as the last drop kept: each
         // drop walks all records, so it is paid for by the intervals added
@@ -2343,7 +2339,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             clean_up_notificator.notify_at(time.delayed(&TimePoint(m.hi), 0));
                             obs_seq.name(&m);
                             // The timestamp can make the end of a window known.
-                            due.dated(m.ts_hi(), &mut alphas, &mut obs_seq);
+                            due.dated(m.ts_hi(), alphas.raw_parts_for_due_clean().0, &mut obs_seq);
                         }
                     });
 
@@ -2353,27 +2349,22 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             named.name(tp);
                             clean_up_notificator.notify_at(time.delayed(&TimePoint(tp), 0));
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
-                                let is_new = !alphas.contains_key(&tuple);
-                                if is_new {
-                                    alphas.insert(
-                                        tuple.clone(),
-                                        init_overlap_free_future_neg_until(interval),
-                                    );
-                                }
-
-                                let pseq = alphas.get_mut(&tuple).unwrap();
-                                let arrived = pseq.insert_alphas(&sats, &mut obs_seq);
-                                if is_new {
-                                    due.file(tuple.clone(), pseq.key_window(&mut obs_seq));
-                                } else if let Some(window) =
-                                    arrived.and_then(|tp| pseq.alpha_window(tp, &mut obs_seq))
-                                {
-                                    // A bounded key now holds a presence that the
-                                    // betas above it read; below an unbounded
-                                    // one's alpha the stored betas' windows end
-                                    // at it.
-                                    due.lower(&tuple, window);
-                                }
+                                // An alpha changes no subscriber, so the key keeps its
+                                // slot (a new key has none and stays out of the agenda).
+                                alphas.upsert(&tuple, || init_overlap_free_future_neg_until(interval), |pseq, entry| {
+                                    let arrived = pseq.insert_alphas(&sats, &mut obs_seq);
+                                    if entry == Entry::New {
+                                        due.file(tuple.clone(), pseq.key_window(&mut obs_seq));
+                                    } else if let Some(window) =
+                                        arrived.and_then(|tp| pseq.alpha_window(tp, &mut obs_seq))
+                                    {
+                                        // A bounded key now holds a presence that the
+                                        // betas above it read; below an unbounded
+                                        // one's alpha the stored betas' windows end
+                                        // at it.
+                                        due.lower(&tuple, window);
+                                    }
+                                });
                             }
                         }
                     });
@@ -2386,37 +2377,21 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let key_assignments =
                                     split_keys_values(tuple.clone(), &rhs_index_location);
-                                let is_new = !alphas.contains_key(&key_assignments);
-                                if is_new {
-                                    alphas.insert(
-                                        key_assignments.clone(),
-                                        init_overlap_free_future_neg_until(interval),
-                                    );
-                                }
-
-                                let pseq = alphas.get_mut(&key_assignments).unwrap();
-                                let old_min = pseq.slot();
-                                let vals = pseq.insert_betas(&tuple, &sats, &mut obs_seq);
-                                // A new key is filed under its window; an older beta can
-                                // arrive after a key was filed, and a beta serves the
-                                // positions before it: lower by the subscriber's window.
-                                if is_new {
-                                    due.file(key_assignments.clone(), pseq.key_window(&mut obs_seq));
-                                } else if let Some(window) = pseq.subscriber_window(&tuple, &mut obs_seq) {
-                                    due.lower(&key_assignments, window);
-                                }
-                                let new_min = pseq.slot();
-                                if old_min != new_min {
-                                    if let Some(om) = old_min {
-                                        key_index.remove(&(om, key_assignments.clone()));
+                                // The store refiles the key at its earliest pending beta.
+                                let vals = alphas.upsert(&key_assignments, || init_overlap_free_future_neg_until(interval), |pseq, entry| {
+                                    let vals = pseq.insert_betas(&tuple, &sats, &mut obs_seq);
+                                    // A new key is filed under its window; an older beta can
+                                    // arrive after a key was filed, and a beta serves the
+                                    // positions before it: lower by the subscriber's window.
+                                    if entry == Entry::New {
+                                        due.file(key_assignments.clone(), pseq.key_window(&mut obs_seq));
+                                    } else if let Some(window) = pseq.subscriber_window(&tuple, &mut obs_seq) {
+                                        due.lower(&key_assignments, window);
                                     }
-                                    if let Some(nm) = new_min {
-                                        key_index.insert((nm, key_assignments.clone()));
-                                    }
-                                }
-                                let vals = dedup_new_ranges(&mut emitted_ranges, &tuple, vals);
-                                dedup_added += vals.len();
-                                let vals = start.admit(&tuple, vals, obs_seq.trace_domain());
+                                    let vals = dedup_new_ranges(&mut emitted_ranges, &tuple, vals);
+                                    dedup_added += vals.len();
+                                    start.admit(&tuple, vals, obs_seq.trace_domain())
+                                });
                                 ranges_to_result(tuple, vals, &mut results);
                             }
                         }
@@ -2439,65 +2414,39 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     // inputs only.
                     alpha.reread([lhs_frontier.frontier()]);
                     let cut = alpha.cut(named.highest().unwrap_or(0) + 1);
-                    {
-                        // Hot keys: anchored below the open TAIL rather than
-                        // below the collapsed floor, so a key above a straggler
-                        // island is considered at all. Keys with slot None emit
-                        // nothing and stay out of the index, verdict-neutrally.
-                        // Most visits leave the key's slot as it was, so the index
-                        // is walked in place and only the keys whose slot moved
-                        // are refiled afterwards.
-                        for (old_min, tuple) in
-                            key_index.range(..(cut.scan_end().saturating_add(1), Vec::new()))
-                        {
-                            let Some(betas) = alphas.get_mut(tuple) else {
-                                moved_slots.push((*old_min, tuple.clone(), None));
-                                continue;
-                            };
-                            // Take the bound from the key's LIVE minimum, not the
-                            // agenda snapshot: the slot is the sweep's soundness
-                            // input now, not just a selection hint.
-                            // The CUT goes down: gating is per RECORD inside
-                            // compute_sats now (each entry admitted when its own
-                            // position is settled), so deferral granularity
-                            // matches claim granularity. That is the recorded
-                            // prerequisite for tightening this operator's
-                            // capability, which remains min-stamped for now.
-                            // (A window is measured from a record's witnesses,
-                            // which emitting does not move: unparking keeps the
-                            // parked beta's, and a merge takes the lower of two
-                            // filed ones. Development's lowering after an emit,
-                            // fb633f29, has nothing left to do here.)
-                            for (tup, vals) in
-                                betas.compute_sats(&cut, &mut obs_seq)
-                            {
-                                let vals = dedup_new_ranges(&mut emitted_ranges, &tup, vals);
-                                dedup_added += vals.len();
-                                let vals = start.admit(&tup, vals, obs_seq.trace_domain());
-                                ranges_to_result(tup, vals, &mut results);
-                            }
-                            let new_min = betas.slot();
-                            if new_min != Some(*old_min) {
-                                moved_slots.push((*old_min, tuple.clone(), new_min));
-                            }
+                    // Hot keys: anchored below the open TAIL rather than below
+                    // the collapsed floor, so a key above a straggler island is
+                    // considered at all. Keys with slot None emit nothing and
+                    // stay out of the agenda, verdict-neutrally. The agenda is
+                    // walked in place through the scan's end; the keys whose
+                    // slot moved are refiled afterwards, and a key the store
+                    // no longer holds leaves the agenda.
+                    alphas.walk_through(cut.scan_end(), Stale::Drop, |_, betas| {
+                        // Take the bound from the key's LIVE minimum, not the
+                        // agenda snapshot: the slot is the sweep's soundness
+                        // input now, not just a selection hint.
+                        // The CUT goes down: gating is per RECORD inside
+                        // compute_sats now (each entry admitted when its own
+                        // position is settled), so deferral granularity
+                        // matches claim granularity. That is the recorded
+                        // prerequisite for tightening this operator's
+                        // capability, which remains min-stamped for now.
+                        // (A window is measured from a record's witnesses,
+                        // which emitting does not move: unparking keeps the
+                        // parked beta's, and a merge takes the lower of two
+                        // filed ones. Development's lowering after an emit has
+                        // nothing left to do here.)
+                        for (tup, vals) in betas.compute_sats(&cut, &mut obs_seq) {
+                            let vals = dedup_new_ranges(&mut emitted_ranges, &tup, vals);
+                            dedup_added += vals.len();
+                            let vals = start.admit(&tup, vals, obs_seq.trace_domain());
+                            ranges_to_result(tup, vals, &mut results);
                         }
-                        for (old_min, tuple, new_min) in moved_slots.drain(..) {
-                            key_index.remove(&(old_min, tuple.clone()));
-                            if let Some(nm) = new_min {
-                                key_index.insert((nm, tuple));
-                            }
-                        }
-                    }
+                    });
+                    // The agenda files exactly the keys with a pending beta, each
+                    // at its slot.
                     #[cfg(debug_assertions)]
-                    {
-                        for (slot, k) in key_index.iter() {
-                            debug_assert_eq!(
-                                alphas.get(k).and_then(|a| a.slot()),
-                                Some(*slot),
-                                "neg_until key_index desync"
-                            );
-                        }
-                    }
+                    alphas.check_coherent("neg_until");
 
                     // The held verdicts whose time points joined the trace.
                     start.resolve(obs_seq.trace_domain(), time_frontier.frontier(), |tup, vals| {
@@ -2528,7 +2477,8 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     // by the earliest) in sync per visited key.
                     let ports = [lhs_frontier.frontier(), rhs_frontier.frontier()];
                     all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::DATA);
-                    if let Some(cut) = due.clean(&all, &mut alphas, Some(&mut key_index), &mut obs_seq) {
+                    let (map, pairs) = alphas.raw_parts_for_due_clean();
+                    if let Some(cut) = due.clean(&all, map, pairs, &mut obs_seq) {
                         if let Some(bound) = prune.as_mut().and_then(|p| p.bound(&due, &cut, &mut obs_seq)) {
                             obs_seq.clean_up_tp(bound);
                         }
