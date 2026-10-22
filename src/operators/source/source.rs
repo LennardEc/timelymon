@@ -1,4 +1,3 @@
-use crate::constants::calculate_hash;
 use crate::dataflow_constructor::dataflow_constructor::{split_fact, MonitorStream};
 use crate::operators::operator_templates::general_operators_template::unary_frontier_n_out;
 use crate::operators::source::source::Signature::{SigCst, SigVar};
@@ -9,7 +8,7 @@ use crate::types::TDataTime;
 use crate::types::TransmissionRange::Single;
 use crate::Expr;
 use crate::Formula;
-use crate::building_blocks::fast_hash::{FastMap as HashMap, FastSet as HashSet};
+use crate::building_blocks::fast_hash::{fast_hash, FastMap as HashMap, FastSet as HashSet};
 use std::iter;
 use timely::dataflow::channels::pact::Exchange;
 use crate::building_blocks::progress_data_structures::tp_notifier::TpNotifier;
@@ -34,7 +33,7 @@ impl<'scope> SourceBase<'scope, TDataTime> for Stream<'scope, TDataTime, Vec<For
         // predicate spread across workers; identical duplicates still co-locate,
         // which is all the per-worker dedup below relies on. Keyed consumers
         // re-partition via distribute/distribute_agg or their own Exchange.
-        let exchange = Exchange::new(move |event: &Formula| calculate_hash(event));
+        let exchange = Exchange::new(move |event: &Formula| fast_hash(event));
 
         if blue_print.is_empty() {
             return HashMap::default();

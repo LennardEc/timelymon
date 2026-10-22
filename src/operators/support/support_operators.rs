@@ -1,4 +1,4 @@
-use crate::constants::calculate_hash;
+use crate::core::projection::{KeyRouter, OutOfRange, Projection};
 use crate::core::run::{Run, RunSet};
 use crate::dataflow_constructor::dataflow_constructor::MonitorStream;
 use crate::parser::formula_syntax_tree::Constant;
@@ -9,9 +9,7 @@ use timely::dataflow::operators::Exchange;
 use timely::progress::Timestamp;
 
 use crate::operators::aggregation::aggregation::get_group_by_indices;
-use crate::operators::non_temporal_shared_functions::{
-    find_common_bound_variables, split_keys_ref,
-};
+use crate::operators::non_temporal_shared_functions::find_common_bound_variables;
 use crate::operators::operator_templates::general_operators_template::{unary_sink, unary_with_notify};
 use crate::operators::relational::relational_operators::settled_set_of;
 use crate::progress::settled::SettledDelta;
@@ -75,29 +73,17 @@ impl<'scope> SupportOperators<'scope, TDataTime> for MonitorStream<'scope, TData
 
         let rational_rhs = side == RHS && operation_type == DistributeOperatorType::AntiJoin;
         let temporal_lhs = side == LHS && DistributeOperator::Temporal == operator;
+        // The empty tuple of a temporal operator's left operand or of an
+        // anti-join's right operand goes to every worker; every other tuple to
+        // the one the hash of its key picks.
+        let side_arity = if side == LHS { lhs_attrs.len() } else { rhs_attrs.len() };
+        let router = KeyRouter::new(
+            Projection::new(key_indices, side_arity, OutOfRange::Skip),
+            temporal_lhs || rational_rhs,
+            false,
+        );
         let output = self
-            .flat_map(move |(tuple, ranges)| {
-                let range = if tuple.is_empty() && (temporal_lhs || rational_rhs) {
-                    0..peers
-                } else {
-                    let hash = calculate_hash(&split_keys_ref(&tuple, &key_indices));
-                    let index = hash % peers;
-                    index..index + 1
-                };
-
-                let length = (range.end - range.start) as usize;
-                if length <= 1 {
-                    // single destination: move instead of cloning
-                    vec![(range.start, (tuple, ranges))]
-                } else {
-                    let mut res = Vec::with_capacity(length);
-                    for i in range.start..range.end - 1 {
-                        res.push((i, (tuple.clone(), ranges.clone())));
-                    }
-                    res.push((range.end - 1, (tuple, ranges)));
-                    res
-                }
-            })
+            .flat_map(move |(tuple, ranges)| router.route(&tuple).fan_out(peers, (tuple, ranges)))
             .exchange(|ix| ix.0)
             .map(|i| i.1);
 
@@ -137,30 +123,17 @@ impl<'scope> SupportOperators<'scope, TDataTime> for MonitorStream<'scope, TData
         // group lives on exactly one worker and every verdict is still
         // produced exactly once.
         let projection_is_total = group_by.iter().all(|g| side_attrs.contains(g));
+        // The empty tuple of the right operand goes to every worker too; every
+        // other tuple of a side that projects every group-by variable to the
+        // one the hash of its group picks.
+        let router = KeyRouter::new(
+            Projection::new(group_by_indices, side_attrs.len(), OutOfRange::Skip),
+            is_rhs,
+            !projection_is_total,
+        );
 
         let output = self
-            .flat_map(move |(tuple, ranges)| {
-                let range = if (tuple.is_empty() && is_rhs) || !projection_is_total {
-                    0..peers
-                } else {
-                    let hash = calculate_hash(&split_keys_ref(&tuple, &group_by_indices));
-                    let index = hash % peers;
-                    index..index + 1
-                };
-
-                let length = (range.end - range.start) as usize;
-                if length <= 1 {
-                    // single destination: move instead of cloning
-                    vec![(range.start, (tuple, ranges))]
-                } else {
-                    let mut res = Vec::with_capacity(length);
-                    for i in range.start..range.end - 1 {
-                        res.push((i, (tuple.clone(), ranges.clone())));
-                    }
-                    res.push((range.end - 1, (tuple, ranges)));
-                    res
-                }
-            })
+            .flat_map(move |(tuple, ranges)| router.route(&tuple).fan_out(peers, (tuple, ranges)))
             .exchange(|ix| ix.0 as u64)
             .map(|i| i.1);
 

@@ -1,11 +1,10 @@
-use crate::constants::calculate_hash;
+use crate::core::projection::{OutOfRange, Projection};
 use crate::dataflow_constructor::dataflow_constructor::{MonitorReturn, MonitorStream};
 use crate::operators::non_temporal_shared_functions::get_wanted_indices;
 use crate::operators::quantifiers::dedup_sequence::DedupSequence;
 use crate::building_blocks::state_cleaner_data_structures::due_index::DueWindow;
 use crate::operators::relational::rel_due::RelDue;
 use crate::operators::relational::relational_operators::ends_sooner;
-use crate::parser::formula_syntax_tree::Constant;
 use crate::progress::settled::SettledView;
 use crate::types::{TDataTime, TransmissionRange, TransmissionType, Valuation};
 use crate::building_blocks::fast_hash::FastMap as HashMap;
@@ -32,10 +31,11 @@ impl<'scope> QuantifierOperators<'scope, TDataTime> for MonitorStream<'scope, TD
         unwanted_vars: &[String],
     ) -> MonitorReturn<'scope, TDataTime> {
         let (indices, new_attrs) = get_wanted_indices(attrs, unwanted_vars);
-        let value = indices.clone();
-        let exchange = Exchange::new(move |event: &TransmissionType| {
-            calculate_hash(&get_wanted_values(&event.0, &value))
-        });
+        // The kept columns, in order. A tuple goes to the worker the hash of
+        // its kept columns picks, so equal projections meet in one store.
+        let kept = Projection::new(indices, attrs.len(), OutOfRange::Panic);
+        let route = kept.clone();
+        let exchange = Exchange::new(move |event: &TransmissionType| route.hash(&event.0));
 
         let stream = self.unary_frontier(exchange, "Projection", move |_capability, _info| {
             // No notifications, so no capability per input batch (see
@@ -47,7 +47,7 @@ impl<'scope> QuantifierOperators<'scope, TDataTime> for MonitorStream<'scope, TD
             move |(input, frontier), output| {
                 input.for_each(|time, data| {
                     for transmission_type in data.iter() {
-                        let new_valuation = get_wanted_values(&transmission_type.0, &indices);
+                        let new_valuation = kept.gather(&transmission_type.0);
                         let raw_out = store.dedup(&new_valuation, transmission_type.1.clone());
                         if !raw_out.is_empty() {
                             let mut outputs = vec![(new_valuation, raw_out)];
@@ -158,8 +158,4 @@ fn window_of(range: Option<(usize, usize)>) -> Option<DueWindow> {
 fn starts_or_ends_sooner(before: Option<(usize, usize)>, after: Option<(usize, usize)>) -> bool {
     ends_sooner(before.map(|r| r.1), after.map(|r| r.1))
         || matches!((before, after), (Some((b, _)), Some((a, _))) if a < b)
-}
-
-fn get_wanted_values(tuple: &[Constant], indices: &[usize]) -> Vec<Constant> {
-    indices.iter().map(|&i| tuple[i].clone()).collect()
 }
