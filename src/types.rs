@@ -1366,11 +1366,18 @@ impl SettledCut {
 /// reader on the flag path could act on in the race window. That residue is
 /// recorded in OPERATOR_PROGRESS_STRATEGY.md and belongs to the future
 /// family's owed-set conversion.
+///
+/// The clamp relabels the batch, as the waiver of a covering emission does
+/// (`cover_target`), so `TIMELYMON_COVERPROBE` reports it too, with the
+/// capability it clamped to.
 pub fn min_stamp_clamped(
     cap: &timely::dataflow::operators::Capability<TDataTime>,
     lowest_tp: usize,
 ) -> timely::dataflow::operators::Capability<TDataTime> {
     let floor = cap.time().bounds().map(|(lo, _)| lo).unwrap_or(0);
+    if floor > lowest_tp && crate::core::diag::diag().cover_probe {
+        eprintln!("[CLAMP] min stamp {lowest_tp} relabelled to {floor} cap={:?}", cap.time());
+    }
     cap.delayed(&TDataTime::TimePoint(floor.max(lowest_tp)))
 }
 

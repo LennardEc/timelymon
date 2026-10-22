@@ -1,0 +1,1104 @@
+//! What an operator has computed and not yet sent ([`OutputStage`]), and how
+//! it sends it: split by the elements of the capability set it holds, as one
+//! batch under one capability, or at once without staging.
+//!
+//! An operator stages its verdicts by valuation during an activation and
+//! sends them at the points its rules fix. A send under the capability set
+//! stamps each part with the cover of the time points it carries, so the
+//! stamp covers the payload; a scalar send stamps its batch with what the
+//! operator mints for the lowest time point in it.
+
+use crate::building_blocks::fast_hash::FastMap;
+use crate::types::{cover_target, range_to_transmission_range, TDataTime, TransmissionRange, TransmissionType, Valuation};
+use std::ops::Range;
+use timely::dataflow::operators::{Capability, CapabilitySet};
+
+/// What an operator has computed and not yet sent, by valuation.
+///
+/// Each staged list is sorted by start, and a range that starts at most one
+/// past the end of the range before it is joined to it, spelled as
+/// `TransmissionRange::set_range` spells it; only `push_point_unmerged`
+/// leaves a list unsorted, until `coalesce_all`. A push with no range stages
+/// nothing and inserts no key. The map is drained in place and never
+/// rebuilt, so its layout, and with it the order in which a flush sends,
+/// follows from what was staged since the stage was made: an operator keeps
+/// one stage for its lifetime.
+#[derive(Debug, Default)]
+pub struct OutputStage {
+    staged: FastMap<Valuation, Vec<TransmissionRange>>,
+    /// A batch sent whole, reused.
+    batch: Vec<TransmissionType>,
+    /// The buffers of a send split by the capability set, reused.
+    scratch: Partition,
+}
+
+impl OutputStage {
+    /// A stage whose map has room for `n` valuations before it grows.
+    /// `Default` gives one with no room, which allocates nothing until the
+    /// first push.
+    pub fn with_capacity(n: usize) -> Self {
+        OutputStage { staged: FastMap::with_capacity_and_hasher(n, Default::default()), ..Default::default() }
+    }
+
+    /// Stages `tuple` at the time points of `vals`; an empty or reversed
+    /// range holds none.
+    pub fn push_ranges(&mut self, tuple: Valuation, vals: Vec<Range<usize>>) {
+        let ranges = vals.into_iter().filter_map(range_to_transmission_range).collect();
+        self.push_transmission(tuple, ranges);
+    }
+
+    /// Stages `tuple` at `ranges`, merged into what is staged for it.
+    pub fn push_transmission(&mut self, tuple: Valuation, ranges: Vec<TransmissionRange>) {
+        if ranges.is_empty() {
+            return;
+        }
+        merge_new_ranges(self.staged.entry(tuple).or_insert_with(Vec::new), ranges);
+    }
+
+    /// Stages `tuple` at `tp` at the end of its list, unmerged: the cross
+    /// product stages its time points one by one and sorts and joins them
+    /// all at once (`coalesce_all`) before it sends.
+    pub fn push_point_unmerged(&mut self, tuple: Valuation, tp: usize) {
+        self.staged.entry(tuple).or_insert_with(Vec::new).push(TransmissionRange::Single(tp));
+    }
+
+    /// Sorts every staged list by start and joins its ranges.
+    pub fn coalesce_all(&mut self) {
+        for ranges in self.staged.values_mut() {
+            sort_and_merge(ranges);
+        }
+    }
+
+    /// Keeps the valuations for which `f` holds; `f` may cut their ranges.
+    pub fn retain(&mut self, f: impl FnMut(&Valuation, &mut Vec<TransmissionRange>) -> bool) {
+        self.staged.retain(f);
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.staged.is_empty()
+    }
+
+    /// The lowest staged time point: the lowest first time point of a list.
+    pub fn lowest(&self) -> Option<usize> {
+        self.staged.values().map(|ranges| ranges[0].start()).min()
+    }
+
+    /// The highest staged time point.
+    pub fn highest(&self) -> Option<usize> {
+        self.staged.values().flatten().map(TransmissionRange::end).max()
+    }
+
+    /// Drops everything staged: what a scalar send does with a batch it has
+    /// no capability for.
+    pub fn clear(&mut self) {
+        self.staged.clear();
+    }
+
+    /// Takes everything staged, in the order of the map.
+    pub fn drain(&mut self) -> impl Iterator<Item = TransmissionType> + '_ {
+        self.staged.drain()
+    }
+
+    /// Sends everything staged under `caps`, split by the set's elements: the
+    /// time points under an element go in one part, given to `give` with the
+    /// capability for the cover of what it carries; those under none go in a
+    /// last part, clamped up under the lowest open element
+    /// (`types::cover_target`), or dropped where there is none, which debug
+    /// builds refuse. The parts go in the order of the elements' bounds, and
+    /// inside a part the valuations keep the order of the stage.
+    pub fn flush_partitioned(
+        &mut self,
+        caps: &CapabilitySet<TDataTime>,
+        mut give: impl FnMut(&Capability<TDataTime>, &mut Vec<TransmissionType>),
+    ) {
+        if self.staged.is_empty() {
+            return;
+        }
+        self.scratch.split(caps.iter().filter_map(|c| c.time().bounds()), self.staged.drain());
+        self.scratch.send(caps, &mut give);
+    }
+
+    /// Sends everything staged as one batch, stamped with the cover of its
+    /// lowest and its highest time point, or clamped up under the lowest open
+    /// element where no element reaches it (`types::cover_target`). False
+    /// when nothing in `caps` can carry the batch: it is dropped, and the
+    /// caller decides what that means. Nothing staged is nothing to drop.
+    pub fn flush_single_cover(
+        &mut self,
+        caps: &CapabilitySet<TDataTime>,
+        mut give: impl FnMut(&Capability<TDataTime>, &mut Vec<TransmissionType>),
+    ) -> bool {
+        let (Some(lo), Some(hi)) = (self.lowest(), self.highest()) else {
+            return true;
+        };
+        self.batch.extend(self.staged.drain());
+        let cap = cover_target(caps.iter().filter_map(|c| c.time().bounds()), lo, hi)
+            .and_then(|target| caps.try_delayed(&target));
+        if let Some(cap) = &cap {
+            give(cap, &mut self.batch);
+        }
+        self.batch.clear();
+        cap.is_some()
+    }
+
+    /// Sends everything staged as one batch, stamped with the capability
+    /// `mint` gives for its lowest time point. The caller chooses the stamp:
+    /// clamped up to a held capability's floor (`types::min_stamp_clamped`),
+    /// exactly at the time point, or from an input's capability. Nothing
+    /// staged, nothing minted.
+    pub fn flush_scalar(
+        &mut self,
+        mint: impl FnOnce(usize) -> Capability<TDataTime>,
+        mut give: impl FnMut(&Capability<TDataTime>, &mut Vec<TransmissionType>),
+    ) {
+        let Some(lowest) = self.lowest() else {
+            return;
+        };
+        self.batch.extend(self.staged.drain());
+        give(&mint(lowest), &mut self.batch);
+        self.batch.clear();
+    }
+
+    /// Sends `batch` now under `caps`, split as `flush_partitioned` splits,
+    /// without staging it: its ranges are not merged, so what is computed
+    /// per tuple goes out as computed. What is staged stays staged.
+    pub fn send_now(
+        &mut self,
+        caps: &CapabilitySet<TDataTime>,
+        batch: impl IntoIterator<Item = TransmissionType>,
+        mut give: impl FnMut(&Capability<TDataTime>, &mut Vec<TransmissionType>),
+    ) {
+        self.scratch.split(caps.iter().filter_map(|c| c.time().bounds()), batch);
+        self.scratch.send(caps, &mut give);
+    }
+}
+
+/// What the aggregation sequences stage their releases into: an operator's
+/// [`OutputStage`], or the map of an operator that does not hold one yet.
+pub trait Stage {
+    fn push_transmission(&mut self, tuple: Valuation, ranges: Vec<TransmissionRange>);
+}
+
+impl Stage for OutputStage {
+    fn push_transmission(&mut self, tuple: Valuation, ranges: Vec<TransmissionRange>) {
+        OutputStage::push_transmission(self, tuple, ranges);
+    }
+}
+
+impl Stage for FastMap<Valuation, Vec<TransmissionRange>> {
+    fn push_transmission(&mut self, tuple: Valuation, ranges: Vec<TransmissionRange>) {
+        crate::operators::temporal_shared_functions::transmission_ranges_to_result(tuple, ranges, self);
+    }
+}
+
+/// Appends `range` to `out`, or joins it to the last range of `out` when it
+/// starts at most one past that range's end.
+fn push_merged(out: &mut Vec<TransmissionRange>, range: TransmissionRange) {
+    if let Some(last) = out.last_mut() {
+        if range.start() <= last.end() + 1 {
+            let new_end = last.end().max(range.end());
+            last.set_range(last.start(), new_end);
+            return;
+        }
+    }
+    out.push(range);
+}
+
+/// Merges a small batch of new ranges into a sorted list whose ranges are
+/// joined, which it stays. Linear in both, unlike sorting the whole list
+/// again on every push.
+fn merge_new_ranges(existing: &mut Vec<TransmissionRange>, mut new_ranges: Vec<TransmissionRange>) {
+    new_ranges.sort_unstable_by_key(|r| r.start());
+    let old = std::mem::take(existing);
+    existing.reserve(old.len() + new_ranges.len());
+
+    let mut it_old = old.into_iter().peekable();
+    let mut it_new = new_ranges.into_iter().peekable();
+    loop {
+        let take_old = match (it_old.peek(), it_new.peek()) {
+            (Some(a), Some(b)) => a.start() <= b.start(),
+            (Some(_), None) => true,
+            (None, Some(_)) => false,
+            (None, None) => break,
+        };
+        let range = if take_old { it_old.next().unwrap() } else { it_new.next().unwrap() };
+        push_merged(existing, range);
+    }
+}
+
+/// Sorts `ranges` by start and joins them.
+fn sort_and_merge(ranges: &mut Vec<TransmissionRange>) {
+    ranges.sort_unstable_by_key(|r| r.start());
+    let sorted = std::mem::take(ranges);
+    ranges.reserve(sorted.len());
+    for range in sorted {
+        push_merged(ranges, range);
+    }
+}
+
+/// The buffers of a send split by the elements of a capability set: the
+/// elements' bounds, sorted, and per element, plus one for what lies under
+/// none of them, the part it carries and the time points the part spans.
+/// `pieces` collects one valuation's pieces per part.
+#[derive(Debug, Default)]
+struct Partition {
+    elements: Vec<(usize, usize)>,
+    parts: Vec<Vec<TransmissionType>>,
+    spans: Vec<Option<(usize, usize)>>,
+    pieces: Vec<Vec<TransmissionRange>>,
+}
+
+impl Partition {
+    /// Splits `batch` by `elements`, the bounds of a capability set's
+    /// elements in any order: a time point goes to the part of the first
+    /// element, by bounds, that holds it, and one under no element to the
+    /// last part, up to the next element's start. The pieces a range is cut
+    /// into are spelled anew, a valuation's pieces in one part stay one
+    /// record, and each part keeps the order of `batch`.
+    fn split(
+        &mut self,
+        elements: impl IntoIterator<Item = (usize, usize)>,
+        batch: impl IntoIterator<Item = TransmissionType>,
+    ) {
+        let Partition { elements: els, parts, spans, pieces } = self;
+        els.clear();
+        els.extend(elements);
+        els.sort_unstable();
+        let under_none = els.len();
+        parts.resize_with(under_none + 1, Vec::new);
+        parts.iter_mut().for_each(Vec::clear);
+        spans.clear();
+        spans.resize(under_none + 1, None);
+        pieces.resize_with(under_none + 1, Vec::new);
+        for (val, ranges) in batch {
+            for r in ranges {
+                let (mut lo, hi) = (r.start(), r.end());
+                while lo <= hi {
+                    let ix = els.iter().position(|(el, eh)| *el <= lo && lo <= *eh).unwrap_or(under_none);
+                    let cut = if ix < under_none {
+                        els[ix].1.min(hi)
+                    } else {
+                        // run to the next element's start, or to the end
+                        els.iter().filter(|(el, _)| *el > lo).map(|(el, _)| *el - 1).min().unwrap_or(hi).min(hi)
+                    };
+                    pieces[ix].push(if lo == cut {
+                        TransmissionRange::Single(lo)
+                    } else {
+                        TransmissionRange::Multiple(lo, cut)
+                    });
+                    spans[ix] = Some(match spans[ix] {
+                        None => (lo, cut),
+                        Some((a, b)) => (a.min(lo), b.max(cut)),
+                    });
+                    if cut == hi {
+                        break;
+                    }
+                    lo = cut + 1;
+                }
+            }
+            // The valuation is cloned into every part it reaches but the
+            // last, which takes it.
+            let Some(last) = pieces.iter().rposition(|rs| !rs.is_empty()) else {
+                continue;
+            };
+            for ix in 0..last {
+                if !pieces[ix].is_empty() {
+                    parts[ix].push((val.clone(), std::mem::take(&mut pieces[ix])));
+                }
+            }
+            parts[last].push((val, std::mem::take(&mut pieces[last])));
+        }
+    }
+
+    /// The stamp part `ix` asks for: the cover of its span under its
+    /// element, or for the part under no element the clamp-cover
+    /// `types::cover_target` finds among `elements` (the capability set's, in
+    /// its order). `None` when the part is empty or nothing can carry it.
+    fn target(&self, ix: usize, elements: impl IntoIterator<Item = (usize, usize)>) -> Option<TDataTime> {
+        let (lo, hi) = self.spans[ix]?;
+        if ix < self.elements.len() {
+            Some(TDataTime::covering(lo, hi))
+        } else {
+            cover_target(elements, lo, hi)
+        }
+    }
+
+    /// Gives each part of the last split to `give` under the capability
+    /// `caps` mints for its stamp, in order, and empties it. A part nothing
+    /// can carry is dropped, which debug builds refuse.
+    fn send(
+        &mut self,
+        caps: &CapabilitySet<TDataTime>,
+        give: &mut impl FnMut(&Capability<TDataTime>, &mut Vec<TransmissionType>),
+    ) {
+        let under_none = self.elements.len();
+        for ix in 0..=under_none {
+            if self.parts[ix].is_empty() {
+                continue;
+            }
+            let (lo, hi) = self.spans[ix].unwrap();
+            if ix == under_none && crate::core::diag::diag().cover_probe {
+                // THE PART UNDER NO ELEMENT IS THE SILENT LOSS PATH. A
+                // position lands here when NO held capability covers it, and
+                // `cover_target` then mints it under the floor instead --
+                // relabelling it upward. That keeps the verdict but detaches
+                // the batch time from the positions inside it, which is what
+                // makes a downstream `By(1)` consumer derive an illegal time,
+                // and it is invisible to every other check: the assertion
+                // below fires only when even the relabelling fails. Under a
+                // correct owed set nothing reaches here, so this probe line is
+                // the detector for "the published floor outran the emission".
+                eprintln!(
+                    "[WAIVER] uncovered span [{lo},{hi}] caps={:?}",
+                    caps.iter().map(|c| c.time().clone()).collect::<Vec<_>>()
+                );
+            }
+            let cap = self
+                .target(ix, caps.iter().filter_map(|c| c.time().bounds()))
+                .and_then(|target| caps.try_delayed(&target));
+            if let Some(cap) = cap {
+                give(&cap, &mut self.parts[ix]);
+            } else {
+                if crate::core::diag::diag().cover_probe {
+                    eprintln!(
+                        "[DROPPED] span [{lo},{hi}] caps={:?}",
+                        caps.iter().map(|c| c.time().clone()).collect::<Vec<_>>()
+                    );
+                }
+                debug_assert!(
+                    false,
+                    "partitioned emission with no mintable cover for [{lo},{hi}]: caps={:?} bucket_tps={:?}",
+                    caps.iter().map(|c| c.time()).collect::<Vec<_>>(),
+                    self.parts[ix]
+                        .iter()
+                        .map(|(_, rs)| rs.iter().map(|r| (r.start(), r.end())).collect::<Vec<_>>())
+                        .collect::<Vec<_>>()
+                );
+            }
+            self.parts[ix].clear();
+        }
+    }
+}
+
+/// The staging and the sends as the operators wrote them before
+/// `OutputStage`, frozen: the oracles of the tests. Where a send minted a
+/// capability, its oracle gives the stamp it asked for.
+#[cfg(test)]
+pub(crate) mod legacy {
+    use crate::building_blocks::fast_hash::FastMap as HashMap;
+    use crate::parser::formula_syntax_tree::Constant;
+    use crate::types::TransmissionRange::Single;
+    use crate::types::{cover_target, range_to_transmission_range, TDataTime, TransmissionRange, Valuation};
+    use std::ops::Range;
+
+    /// `temporal_shared_functions::ranges_to_result`.
+    pub(crate) fn ranges_to_result(
+        tuple: Vec<Constant>,
+        vals: Vec<Range<usize>>,
+        results: &mut HashMap<Valuation, Vec<TransmissionRange>>,
+    ) {
+        let ranges = vals
+            .into_iter()
+            .filter_map(|val| range_to_transmission_range(val))
+            .collect::<Vec<TransmissionRange>>();
+        if ranges.is_empty() {
+            return;
+        }
+        let existing_ranges = results.entry(tuple).or_insert_with(Vec::new);
+        merge_new_ranges(existing_ranges, ranges);
+    }
+
+    /// `temporal_shared_functions::transmission_ranges_to_result`.
+    pub(crate) fn transmission_ranges_to_result(
+        tuple: Vec<Constant>,
+        ranges: Vec<TransmissionRange>,
+        results: &mut HashMap<Valuation, Vec<TransmissionRange>>,
+    ) {
+        if ranges.is_empty() {
+            return;
+        }
+        let existing_ranges = results.entry(tuple).or_insert_with(Vec::new);
+        merge_new_ranges(existing_ranges, ranges);
+    }
+
+    /// `temporal_shared_functions::merge_new_ranges`.
+    pub(crate) fn merge_new_ranges(existing: &mut Vec<TransmissionRange>, mut new_ranges: Vec<TransmissionRange>) {
+        fn push_merged(out: &mut Vec<TransmissionRange>, range: TransmissionRange) {
+            if let Some(last) = out.last_mut() {
+                if range.start() <= last.end() + 1 {
+                    let new_end = last.end().max(range.end());
+                    last.set_range(last.start(), new_end);
+                    return;
+                }
+            }
+            out.push(range);
+        }
+
+        new_ranges.sort_unstable_by_key(|r| r.start());
+        let old = std::mem::take(existing);
+        existing.reserve(old.len() + new_ranges.len());
+
+        let mut it_old = old.into_iter().peekable();
+        let mut it_new = new_ranges.into_iter().peekable();
+        loop {
+            let take_old = match (it_old.peek(), it_new.peek()) {
+                (Some(a), Some(b)) => a.start() <= b.start(),
+                (Some(_), None) => true,
+                (None, Some(_)) => false,
+                (None, None) => break,
+            };
+            let range = if take_old {
+                it_old.next().unwrap()
+            } else {
+                it_new.next().unwrap()
+            };
+            push_merged(existing, range);
+        }
+    }
+
+    /// `types::emit_cover_partitioned` up to its mints, with `elements` the
+    /// bounds of the capability set in its order: each batch with the stamp
+    /// it minted, `None` where it dropped the batch. A batch under an element
+    /// lies inside it, so the element's own capability mints its cover; a
+    /// stamp `cover_target` gives is reached by an element, which mints it.
+    pub(crate) fn partition(
+        elements: &[(usize, usize)],
+        batch: Vec<(Valuation, Vec<TransmissionRange>)>,
+    ) -> Vec<(Option<TDataTime>, Vec<(Valuation, Vec<TransmissionRange>)>)> {
+        let mut elements_sorted: Vec<(usize, usize)> = elements.to_vec();
+        elements_sorted.sort_unstable();
+        let elements_in_order = elements;
+        let elements = elements_sorted;
+        // one bucket per element, plus the waiver bucket (index = elements.len())
+        let mut buckets: Vec<Vec<(Valuation, Vec<TransmissionRange>)>> = vec![Vec::new(); elements.len() + 1];
+        let mut spans: Vec<Option<(usize, usize)>> = vec![None; elements.len() + 1];
+        for (val, ranges) in batch {
+            let mut per: Vec<Vec<TransmissionRange>> = vec![Vec::new(); elements.len() + 1];
+            for r in ranges {
+                let (mut lo, hi) = (r.start(), r.end());
+                while lo <= hi {
+                    let ix = elements
+                        .iter()
+                        .position(|(el, eh)| *el <= lo && lo <= *eh)
+                        .unwrap_or(elements.len());
+                    let cut = if ix < elements.len() {
+                        elements[ix].1.min(hi)
+                    } else {
+                        // run to the next element's start, or to the end
+                        elements
+                            .iter()
+                            .filter(|(el, _)| *el > lo)
+                            .map(|(el, _)| *el - 1)
+                            .min()
+                            .unwrap_or(hi)
+                            .min(hi)
+                    };
+                    per[ix].push(if lo == cut {
+                        TransmissionRange::Single(lo)
+                    } else {
+                        TransmissionRange::Multiple(lo, cut)
+                    });
+                    spans[ix] = Some(match spans[ix] {
+                        None => (lo, cut),
+                        Some((a, b)) => (a.min(lo), b.max(cut)),
+                    });
+                    if cut == hi {
+                        break;
+                    }
+                    lo = cut + 1;
+                }
+            }
+            for (ix, rs) in per.into_iter().enumerate() {
+                if !rs.is_empty() {
+                    buckets[ix].push((val.clone(), rs));
+                }
+            }
+        }
+        let mut out = Vec::new();
+        for (ix, bucket) in buckets.into_iter().enumerate() {
+            if bucket.is_empty() {
+                continue;
+            }
+            let (lo, hi) = spans[ix].unwrap();
+            let target = if ix < elements.len() {
+                Some(TDataTime::covering(lo, hi))
+            } else {
+                // waiver bucket: clamp-cover under the minimal open element
+                cover_target(elements_in_order.iter().copied(), lo, hi)
+            };
+            out.push((target, bucket));
+        }
+        out
+    }
+
+    /// The scan of the scalar sends and the single cover for the lowest
+    /// time point staged.
+    pub(crate) fn lowest(results: &HashMap<Valuation, Vec<TransmissionRange>>) -> usize {
+        results.iter().map(|(_, vec)| vec[0].start()).min().unwrap()
+    }
+
+    /// The scan of the single cover and the cross product for the highest
+    /// time point staged.
+    pub(crate) fn highest(results: &HashMap<Valuation, Vec<TransmissionRange>>) -> usize {
+        results
+            .iter()
+            .flat_map(|(_, v)| v.iter())
+            .map(|r| r.end())
+            .max()
+            .unwrap()
+    }
+
+    /// The LETPAST aggregations' single cover through
+    /// `types::emit_cover_from_set`, up to its mint, with `elements` the
+    /// bounds of the capability set in its order: the stamp of the staged
+    /// batch, `None` where it dropped the batch.
+    pub(crate) fn single_cover(
+        elements: &[(usize, usize)],
+        results: &HashMap<Valuation, Vec<TransmissionRange>>,
+    ) -> Option<TDataTime> {
+        cover_target(elements.iter().copied(), lowest(results), highest(results))
+    }
+
+    /// `types::min_stamp_clamped` up to its mint, with `cap` the bounds of
+    /// the held capability.
+    pub(crate) fn min_stamp(cap: Option<(usize, usize)>, lowest_tp: usize) -> TDataTime {
+        let floor = cap.map(|(lo, _)| lo).unwrap_or(0);
+        TDataTime::TimePoint(floor.max(lowest_tp))
+    }
+
+    /// The cross product's staging (`relational_operators`).
+    pub(crate) fn relational_ranges_to_result_unsorted_unmerged(
+        tups: Vec<Valuation>,
+        tps: usize,
+        results: &mut HashMap<Valuation, Vec<TransmissionRange>>,
+    ) {
+        for tup in tups {
+            results
+                .entry(tup)
+                .or_insert_with(|| Vec::new())
+                .push(Single(tps))
+        }
+    }
+
+    /// The cross product's sort and merge before it sends
+    /// (`relational_operators`).
+    pub(crate) fn rational_sorted_merged_ranges(results: &mut HashMap<Valuation, Vec<TransmissionRange>>) {
+        for (_, vecs) in results.iter_mut() {
+            merge_and_sort_ranges(vecs);
+        }
+    }
+
+    fn merge_and_sort_ranges(ranges: &mut Vec<TransmissionRange>) {
+        // Step 1: Sort the ranges by their start value
+        ranges.sort_unstable_by(|a, b| a.start().cmp(&b.start()));
+
+        // Step 2: Merge overlapping or bordering ranges
+        let initial_capacity = (ranges.len() / 2).max(1);
+        let mut merged_ranges: Vec<TransmissionRange> = Vec::with_capacity(initial_capacity);
+        for range in ranges.clone() {
+            if let Some(last) = merged_ranges.last_mut() {
+                if range.start() <= last.end() + 1 {
+                    // Merge the ranges by updating the end value
+                    let new_end = last.end().max(range.end());
+                    last.set_range(last.start(), new_end);
+                } else {
+                    // No overlap or adjacency, add the current range as a new entry
+                    merged_ranges.push(range);
+                }
+            } else {
+                // First range, just add it
+                merged_ranges.push(range);
+            }
+        }
+
+        *ranges = merged_ranges;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{legacy, OutputStage, Partition, Stage};
+    use crate::building_blocks::fast_hash::FastMap;
+    use crate::operators::test_infrastructure::test_seeds;
+    use crate::parser::formula_syntax_tree::Constant::Int;
+    use crate::progress::frontier_domain::elements_on;
+    use crate::tools::seed::DerivedSeed;
+    use crate::types::TDataTime::{self, TimePoint};
+    use crate::types::TransmissionRange::{self, Multiple, Single};
+    use crate::types::{min_stamp_clamped, TransmissionType, Valuation};
+    use itertools::Itertools;
+    use rand::rngs::StdRng;
+    use rand::RngExt;
+    use std::ops::Range;
+    use timely::dataflow::operators::{Capability, CapabilitySet};
+    use timely::order::PartialOrder;
+
+    type Map = FastMap<Valuation, Vec<TransmissionRange>>;
+
+    /// What the sends of one call gave: each part's stamp and records, in
+    /// order.
+    type Sent = Vec<(TDataTime, Vec<TransmissionType>)>;
+
+    fn val(k: usize) -> Valuation {
+        vec![Int(k as i64)]
+    }
+
+    /// Every list of at most `n` items of `items`, in every order, repeats
+    /// included, the empty one first.
+    fn lists<T: Clone>(items: &[T], n: usize) -> Vec<Vec<T>> {
+        (0..=n).flat_map(|k| std::iter::repeat_n(items.iter().cloned(), k).multi_cartesian_product()).collect()
+    }
+
+    /// Every range on `0..=max`, a time point spelled `Single`.
+    fn ranges_on(max: usize) -> Vec<TransmissionRange> {
+        (0..=max).flat_map(|a| (a..=max).map(move |b| if a == b { Single(a) } else { Multiple(a, b) })).collect()
+    }
+
+    /// The maximal runs of the set bits of `bits`, spelled as a stage spells
+    /// them.
+    fn runs_of(bits: u32) -> Vec<TransmissionRange> {
+        let mut out: Vec<TransmissionRange> = Vec::new();
+        for tp in (0..32).filter(|tp| bits & (1 << tp) != 0) {
+            match out.last_mut() {
+                Some(last) if last.end() + 1 == tp => last.set_range(last.start(), tp),
+                _ => out.push(Single(tp)),
+            }
+        }
+        out
+    }
+
+    /// Time points, bounded intervals and open elements on `0..=max`, and
+    /// `Top`.
+    fn capability_times(max: usize) -> Vec<TDataTime> {
+        let mut times = elements_on(max);
+        times.push(TDataTime::Top);
+        times
+    }
+
+    fn bounds_of(times: &[TDataTime]) -> Vec<(usize, usize)> {
+        times.iter().filter_map(TDataTime::bounds).collect()
+    }
+
+    /// A time with its spelling, which its `PartialEq` does not compare.
+    fn spelled(t: &TDataTime) -> (u8, Option<(usize, usize)>) {
+        let variant = match t {
+            TimePoint(_) => 0,
+            TDataTime::Interval(..) => 1,
+            TDataTime::Top => 2,
+        };
+        (variant, t.bounds())
+    }
+
+    /// The parts of a frozen partition that went out.
+    fn sent_of(parts: Vec<(Option<TDataTime>, Vec<TransmissionType>)>) -> Sent {
+        parts.into_iter().filter_map(|(stamp, part)| stamp.map(|stamp| (stamp, part))).collect()
+    }
+
+    fn assert_sent(got: &Sent, want: &Sent, at: impl Fn() -> String) {
+        assert_eq!(got, want, "{}", at());
+        assert!(got.iter().zip(want).all(|(g, w)| spelled(&g.0) == spelled(&w.0)), "{}: {got:?}", at());
+    }
+
+    /// A `give` that records what it is given, taking the records as a
+    /// session does.
+    fn recorder(sent: &mut Sent) -> impl FnMut(&Capability<TDataTime>, &mut Vec<TransmissionType>) + '_ {
+        move |cap: &Capability<TDataTime>, part: &mut Vec<TransmissionType>| {
+            sent.push((cap.time().clone(), std::mem::take(part)))
+        }
+    }
+
+    /// Runs `body` inside a timely operator with its initial capability, at
+    /// `TDataTime::minimum()`, from which every capability time is minted.
+    fn with_root(body: impl FnOnce(&Capability<TDataTime>) + Send + Sync + 'static) {
+        use timely::container::CapacityContainerBuilder;
+        use timely::dataflow::operators::generic::operator::source;
+        timely::execute_directly(move |worker| {
+            worker.dataflow::<TDataTime, _, _>(|scope| {
+                source::<_, CapacityContainerBuilder<Vec<()>>, _, _>(scope, "Stage", |root, _| {
+                    body(&root);
+                    |_output| {}
+                });
+            });
+        });
+    }
+
+    /// A capability set holding `times`, in their order, repeats included.
+    fn caps_of(root: &Capability<TDataTime>, times: &[TDataTime]) -> CapabilitySet<TDataTime> {
+        let mut caps = CapabilitySet::from_elem(root.clone());
+        caps.downgrade(times);
+        caps
+    }
+
+    /// A range of time points on 0..=12 as an operator stages it, empty and
+    /// reversed ones included.
+    fn range(rng: &mut StdRng) -> Range<usize> {
+        rng.random_range(0..=12)..rng.random_range(0..=13)
+    }
+
+    /// A range on 0..=12, a time point spelled `Single`.
+    fn canonical(rng: &mut StdRng) -> TransmissionRange {
+        let a = rng.random_range(0..=12);
+        match rng.random_range(a..=12) {
+            b if b == a => Single(a),
+            b => Multiple(a, b),
+        }
+    }
+
+    /// A range on 0..=12, a time point spelled either way.
+    fn either_spelling(rng: &mut StdRng) -> TransmissionRange {
+        match (rng.random_range(0..3), canonical(rng)) {
+            (0, Single(a)) => Multiple(a, a),
+            (_, r) => r,
+        }
+    }
+
+    /// At most `n` of `times`, in any order, repeats included.
+    fn some_times(rng: &mut StdRng, times: &[TDataTime], n: usize) -> Vec<TDataTime> {
+        (0..rng.random_range(0..=n)).map(|_| times[rng.random_range(0..times.len())].clone()).collect()
+    }
+
+    /// The ceiling cut of a bounded ONCE: ranges above `ceiling` go, one
+    /// across it ends there, and a valuation left with none goes.
+    fn cut_at(ceiling: usize) -> impl FnMut(&Valuation, &mut Vec<TransmissionRange>) -> bool {
+        move |_, ranges| {
+            ranges.retain_mut(|r| {
+                if r.start() > ceiling {
+                    return false;
+                }
+                if r.end() > ceiling {
+                    r.set_range(r.start(), ceiling);
+                }
+                true
+            });
+            !ranges.is_empty()
+        }
+    }
+
+    /// One operation of the staging test, on valuation `val(k)` where it
+    /// names one.
+    #[derive(Debug)]
+    enum Op {
+        Ranges(usize, Vec<Range<usize>>),
+        Transmission(usize, Vec<TransmissionRange>),
+        /// `(k, tp)` pushed unmerged one by one, then joined.
+        Unmerged(Vec<(usize, usize)>),
+        Cut(usize),
+        Drain,
+        Scalar,
+        SingleCover(Vec<TDataTime>),
+        Partitioned(Vec<TDataTime>),
+        Clear,
+    }
+
+    fn draw(rng: &mut StdRng, times: &[TDataTime]) -> Op {
+        let k = rng.random_range(0..6);
+        let n = rng.random_range(0..=3);
+        match rng.random_range(0..20) {
+            0..=5 => Op::Ranges(k, (0..n).map(|_| range(rng)).collect()),
+            6..=11 => Op::Transmission(k, (0..n).map(|_| either_spelling(rng)).collect()),
+            12 | 13 => Op::Unmerged((0..n.max(1)).map(|_| (rng.random_range(0..6), rng.random_range(0..=12))).collect()),
+            14 => Op::Cut(rng.random_range(0..=12)),
+            15 => Op::Drain,
+            16 => Op::Scalar,
+            17 => Op::SingleCover(some_times(rng, times, 2)),
+            18 => {
+                // An open element carries every part, so that no part is
+                // dropped, which debug builds refuse.
+                let mut times = some_times(rng, times, 2);
+                times.insert(rng.random_range(0..=times.len()), TDataTime::open(rng.random_range(0..=12)));
+                Op::Partitioned(times)
+            }
+            _ => Op::Clear,
+        }
+    }
+
+    /// `op` on the stage and, through the frozen functions, on the map; a
+    /// send gives what the frozen send gave from the map.
+    fn apply(op: &Op, stage: &mut OutputStage, map: &mut Map, root: &Capability<TDataTime>, at: &impl Fn() -> String) {
+        let mut sent = Sent::new();
+        match op {
+            Op::Ranges(k, vals) => {
+                stage.push_ranges(val(*k), vals.clone());
+                legacy::ranges_to_result(val(*k), vals.clone(), map);
+            }
+            Op::Transmission(k, ranges) => {
+                stage.push_transmission(val(*k), ranges.clone());
+                legacy::transmission_ranges_to_result(val(*k), ranges.clone(), map);
+            }
+            Op::Unmerged(points) => {
+                for &(k, tp) in points {
+                    stage.push_point_unmerged(val(k), tp);
+                    legacy::relational_ranges_to_result_unsorted_unmerged(vec![val(k)], tp, map);
+                    assert_eq!(stage.staged.iter().collect_vec(), map.iter().collect_vec(), "{} unjoined", at());
+                }
+                stage.coalesce_all();
+                legacy::rational_sorted_merged_ranges(map);
+            }
+            Op::Cut(ceiling) => {
+                stage.retain(cut_at(*ceiling));
+                map.retain(cut_at(*ceiling));
+            }
+            Op::Drain => assert_eq!(stage.drain().collect_vec(), map.drain().collect_vec(), "{}", at()),
+            Op::Scalar => {
+                let lowest = (!map.is_empty()).then(|| legacy::lowest(map));
+                let mut minted = None;
+                stage.flush_scalar(
+                    |lo| {
+                        minted = Some(lo);
+                        root.delayed(&TimePoint(lo))
+                    },
+                    recorder(&mut sent),
+                );
+                assert_eq!(minted, lowest, "{}", at());
+                let want = lowest.map(|lo| (TimePoint(lo), map.drain().collect())).into_iter().collect();
+                assert_sent(&sent, &want, at);
+            }
+            Op::SingleCover(times) => {
+                let stamp = (!map.is_empty()).then(|| legacy::single_cover(&bounds_of(times), map));
+                let batch: Vec<TransmissionType> = map.drain().collect();
+                let carried = stage.flush_single_cover(&caps_of(root, times), recorder(&mut sent));
+                assert_eq!(carried, stamp.as_ref().is_none_or(Option::is_some), "{}", at());
+                assert_sent(&sent, &stamp.flatten().map(|stamp| (stamp, batch)).into_iter().collect(), at);
+            }
+            Op::Partitioned(times) => {
+                let want = sent_of(legacy::partition(&bounds_of(times), map.drain().collect()));
+                stage.flush_partitioned(&caps_of(root, times), recorder(&mut sent));
+                assert_sent(&sent, &want, at);
+            }
+            Op::Clear => {
+                stage.clear();
+                map.clear();
+            }
+        }
+    }
+
+    /// 10,000 random sequences of 60 operations over 6 valuations, each run
+    /// on a stage and on a map beside it driven by the frozen functions, once
+    /// with room for 8 valuations and once with none: pushes of ranges
+    /// (empty and reversed ones included) and of staged ranges (a time point
+    /// spelled either way); unmerged time points joined at once; ceiling
+    /// cuts; and drains, scalar sends, single covers and sends split by a
+    /// capability set, or a clear. After every operation the stage holds what
+    /// the map holds in the map's order, so the two have one layout, with
+    /// the map's lowest and highest time point; every send gives what the
+    /// frozen send gave from the map, in order and under the same stamps,
+    /// and a scalar send hands its mint exactly the lowest time point.
+    #[test]
+    fn a_stage_is_the_frozen_map_after_every_operation() {
+        let seeds = test_seeds!();
+        let (base, test) = (seeds.base(), seeds.test());
+        with_root(move |root| {
+            let times = capability_times(12);
+            for capacity in [8, 0] {
+                for seed in 0..10_000u64 {
+                    let mut rng = DerivedSeed::new(base).label(test).index(seed).rng();
+                    let (mut stage, mut map) = if capacity == 0 {
+                        (OutputStage::default(), Map::default())
+                    } else {
+                        (OutputStage::with_capacity(capacity), Map::with_capacity_and_hasher(capacity, Default::default()))
+                    };
+                    for step in 0..60 {
+                        let op = draw(&mut rng, &times);
+                        let at = || format!("capacity {capacity}, seed {seed}, step {step}, {op:?}");
+                        apply(&op, &mut stage, &mut map, root, &at);
+                        assert_eq!(stage.staged.iter().collect_vec(), map.iter().collect_vec(), "{}", at());
+                        let lowest = (!map.is_empty()).then(|| legacy::lowest(&map));
+                        let highest = (!map.is_empty()).then(|| legacy::highest(&map));
+                        assert_eq!((stage.lowest(), stage.highest()), (lowest, highest), "{}", at());
+                        assert_eq!(stage.is_empty(), map.is_empty(), "{}", at());
+                    }
+                }
+            }
+        });
+    }
+
+    /// Every staged list on 0..=7 (the maximal runs of each of the 256 sets
+    /// of time points) and every list of at most two ranges on 0..=8 pushed
+    /// onto it (2,071, the empty one included), 530,176 cases: the merge is
+    /// the frozen merge, spelling included, and a push stages what the
+    /// frozen push staged, through the stage and through `Stage` on either,
+    /// so an empty push onto nothing inserts no key.
+    #[test]
+    fn a_push_merges_as_the_frozen_push() {
+        let existing: Vec<Vec<TransmissionRange>> = (0..256).map(runs_of).collect();
+        let pushed = lists(&ranges_on(8), 2);
+        assert_eq!(pushed.len(), 2_071);
+        let new_map = || Map::with_capacity_and_hasher(8, Default::default());
+        let (mut stage, mut by_stage_trait, mut map, mut by_map_trait) =
+            (OutputStage::with_capacity(8), OutputStage::with_capacity(8), new_map(), new_map());
+        let mut cases = 0;
+        for old in &existing {
+            for new in &pushed {
+                let at = || format!("{old:?} with {new:?} pushed");
+                let mut merged = old.clone();
+                super::merge_new_ranges(&mut merged, new.clone());
+                let mut want = old.clone();
+                legacy::merge_new_ranges(&mut want, new.clone());
+                assert_eq!(merged, want, "{}", at());
+
+                stage.clear();
+                by_stage_trait.clear();
+                map.clear();
+                by_map_trait.clear();
+                for ranges in [old, new] {
+                    stage.push_transmission(val(0), ranges.clone());
+                    Stage::push_transmission(&mut by_stage_trait, val(0), ranges.clone());
+                    legacy::transmission_ranges_to_result(val(0), ranges.clone(), &mut map);
+                    Stage::push_transmission(&mut by_map_trait, val(0), ranges.clone());
+                }
+                let want = map.iter().collect_vec();
+                assert_eq!(stage.staged.iter().collect_vec(), want, "{}", at());
+                assert_eq!(by_stage_trait.staged.iter().collect_vec(), want, "{}", at());
+                assert_eq!(by_map_trait.iter().collect_vec(), want, "{}", at());
+                cases += 1;
+            }
+        }
+        assert_eq!(cases, 530_176);
+    }
+
+    /// The split of `batch` by `elements` and each part's stamp.
+    fn split_parts(
+        p: &mut Partition,
+        elements: &[(usize, usize)],
+        batch: Vec<TransmissionType>,
+    ) -> Vec<(Option<TDataTime>, Vec<TransmissionType>)> {
+        p.split(elements.iter().copied(), batch);
+        (0..p.parts.len())
+            .filter(|&ix| !p.parts[ix].is_empty())
+            .map(|ix| (p.target(ix, elements.iter().copied()), p.parts[ix].clone()))
+            .collect()
+    }
+
+    /// Every list of at most three capability times on 0..=6 (time points,
+    /// bounded intervals, open elements and `Top`, in every order, repeats
+    /// included: 47,989) with every range on 0..=7 as the batch, 1,727,604
+    /// cases: the parts, their order, records and stamps, and which of them
+    /// are dropped, are the frozen partition's. One partition is reused
+    /// throughout.
+    #[test]
+    fn a_split_is_the_frozen_partition() {
+        let cap_lists = lists(&capability_times(6), 3);
+        let ranges = ranges_on(7);
+        assert_eq!((cap_lists.len(), ranges.len()), (47_989, 36));
+        let mut p = Partition::default();
+        for times in &cap_lists {
+            let elements = bounds_of(times);
+            for r in &ranges {
+                let batch = vec![(val(0), vec![r.clone()])];
+                let got = split_parts(&mut p, &elements, batch.clone());
+                let want = legacy::partition(&elements, batch);
+                let at = || format!("caps {times:?}, range {r:?}");
+                assert_eq!(got, want, "{}", at());
+                let stamps = |parts: &[(Option<TDataTime>, _)]| parts.iter().map(|(t, _)| t.as_ref().map(spelled)).collect_vec();
+                assert_eq!(stamps(&got), stamps(&want), "{}", at());
+            }
+        }
+    }
+
+    /// 10,000 random batches of three valuations with three ranges each on
+    /// 0..=12, overlapping and touching ones included, under at most three
+    /// random capability times on 0..=12. Sent at once, a batch goes out as
+    /// the frozen partition splits it as it is, and what is staged stays;
+    /// staged and flushed, it goes out as the frozen partition splits what
+    /// the frozen push staged. A part the frozen partition dropped is not
+    /// given; debug builds, which refuse the drop, leave those batches out.
+    /// Some batch goes out otherwise at once than staged: a send at once does
+    /// not merge.
+    #[test]
+    fn a_send_is_the_frozen_partition_under_real_capabilities() {
+        let seeds = test_seeds!();
+        let (base, test) = (seeds.base(), seeds.test());
+        with_root(move |root| {
+            let times = capability_times(12);
+            let (mut stage, mut map) = (OutputStage::with_capacity(8), Map::with_capacity_and_hasher(8, Default::default()));
+            let mut at_once = OutputStage::default();
+            at_once.push_ranges(val(9), vec![0..1]);
+            let (mut sent_otherwise, mut sent) = (0, 0);
+            for seed in 0..10_000u64 {
+                let mut rng = DerivedSeed::new(base).label(test).index(seed).rng();
+                let caps_times = some_times(&mut rng, &times, 3);
+                let batch: Vec<TransmissionType> =
+                    (0..3).map(|k| (val(k), (0..3).map(|_| canonical(&mut rng)).collect())).collect();
+                let at = || format!("seed {seed}, caps {caps_times:?}, batch {batch:?}");
+                let elements = bounds_of(&caps_times);
+                let want_now = legacy::partition(&elements, batch.clone());
+                for (tuple, ranges) in &batch {
+                    stage.push_transmission(tuple.clone(), ranges.clone());
+                    legacy::transmission_ranges_to_result(tuple.clone(), ranges.clone(), &mut map);
+                }
+                let want_staged = legacy::partition(&elements, map.drain().collect());
+                if cfg!(debug_assertions) && want_now.iter().chain(&want_staged).any(|(stamp, _)| stamp.is_none()) {
+                    stage.clear();
+                    continue;
+                }
+                let caps = caps_of(root, &caps_times);
+                let (mut now, mut staged) = (Sent::new(), Sent::new());
+                at_once.send_now(&caps, batch.clone(), recorder(&mut now));
+                assert_sent(&now, &sent_of(want_now), at);
+                assert_eq!(at_once.staged.len(), 1, "{}", at());
+                stage.flush_partitioned(&caps, recorder(&mut staged));
+                assert_sent(&staged, &sent_of(want_staged), at);
+                assert!(stage.is_empty(), "{}", at());
+                sent += 1;
+                sent_otherwise += usize::from(now != staged);
+            }
+            assert!(sent > 1_000 && sent_otherwise > 0, "{sent} batches sent, {sent_otherwise} otherwise at once");
+        });
+    }
+
+    /// Every list of at most two capability times on 0..=6 (1,333) under a
+    /// stage holding one valuation at `lo` and another at `hi`, for every
+    /// `lo <= hi` on 0..=7: the single cover sends the batch under the frozen
+    /// single cover's stamp, or drops it where that dropped it, and says so.
+    /// Under each capability time on 0..=6 that can carry its stamp,
+    /// `min_stamp_clamped` mints the frozen stamp for every lowest time point
+    /// on 0..=7.
+    #[test]
+    fn a_single_cover_and_a_min_stamp_are_the_frozen_stamps() {
+        with_root(|root| {
+            let times = capability_times(6);
+            let cap_lists = lists(&times, 2);
+            assert_eq!(cap_lists.len(), 1_333);
+            let (mut stage, mut map) = (OutputStage::with_capacity(8), Map::with_capacity_and_hasher(8, Default::default()));
+            for list in &cap_lists {
+                let (caps, elements) = (caps_of(root, list), bounds_of(list));
+                for lo in 0..=7 {
+                    for hi in lo..=7 {
+                        for (k, tp) in [(0, lo), (1, hi)] {
+                            stage.push_ranges(val(k), vec![tp..tp + 1]);
+                            legacy::ranges_to_result(val(k), vec![tp..tp + 1], &mut map);
+                        }
+                        let at = || format!("caps {list:?}, lo {lo}, hi {hi}");
+                        let stamp = legacy::single_cover(&elements, &map);
+                        let batch: Vec<TransmissionType> = map.drain().collect();
+                        let mut sent = Sent::new();
+                        let carried = stage.flush_single_cover(&caps, recorder(&mut sent));
+                        assert_eq!(carried, stamp.is_some(), "{}", at());
+                        assert_sent(&sent, &stamp.map(|stamp| (stamp, batch)).into_iter().collect(), at);
+                    }
+                }
+            }
+            for t in &times {
+                let held = root.delayed(t);
+                for lowest in 0..=7 {
+                    let want = legacy::min_stamp(t.bounds(), lowest);
+                    if held.time().less_equal(&want) {
+                        let minted = min_stamp_clamped(&held, lowest);
+                        assert_eq!(spelled(minted.time()), spelled(&want), "held {t:?}, lowest {lowest}");
+                    }
+                }
+            }
+        });
+    }
+
+    /// A part that nothing can carry is dropped, which debug builds refuse
+    /// with the message of the send this replaced.
+    #[test]
+    #[cfg_attr(not(debug_assertions), ignore = "what it checks is the debug assertion on a dropped part")]
+    #[should_panic(expected = "partitioned emission with no mintable cover for [5,5]: caps=[] bucket_tps=[[(5, 5)]]")]
+    fn a_part_nothing_can_carry_is_refused_in_debug_builds() {
+        let mut stage = OutputStage::default();
+        stage.push_ranges(val(0), vec![5..6]);
+        stage.flush_partitioned(&CapabilitySet::new(), |_, _| panic!("a part went out with no capability"));
+    }
+}

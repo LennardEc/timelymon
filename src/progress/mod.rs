@@ -3,7 +3,8 @@
 //! the one reader of an activation's input frontiers (`frontiers`) as
 //! settled sets (`settled`), a LETPAST operator's split of them into
 //! deadlock-safe and feedback inputs (`cycle`), what an operator still owes,
-//! published as its capability set (`owed`), the time input's messages as
+//! published as its capability set (`owed`), what it has computed and not
+//! yet sent, and how it sends it (`output`), the time input's messages as
 //! operators read them (`time_message`), and under `--tp-eq-ts` the time
 //! points of the trace (`trace_domain`).
 
@@ -13,6 +14,7 @@ pub mod cycle;
 pub mod frontiers;
 pub mod input;
 pub mod island_inputs;
+pub mod output;
 pub mod owed;
 pub mod settled;
 pub mod source_guard;
