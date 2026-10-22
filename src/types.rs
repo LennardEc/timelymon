@@ -162,12 +162,6 @@ pub fn flatten_transmission_ranges(vec: Vec<TransmissionRange>) -> Vec<usize> {
     vec.into_iter().flat_map(|t| t.to_vec()).collect()
 }
 
-pub fn flatten_ranges(vec: Vec<Range<usize>>) -> Vec<usize> {
-    vec.into_iter()
-        .flat_map(|t| t.collect::<Vec<usize>>())
-        .collect()
-}
-
 pub fn get_first_and_last(vec: &Vec<TransmissionRange>) -> (usize, usize) {
     if vec.len() == 1 {
         match vec.first().unwrap() {
@@ -203,15 +197,6 @@ impl PartialEq for TransmissionRange {
                 Multiple(x, y) => x == a && y == b,
             },
         }
-    }
-}
-
-impl IntoIterator for TransmissionRange {
-    type Item = usize;
-    type IntoIter = Box<dyn Iterator<Item = usize>>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        Box::new(self.time_points().into_iter().flat_map(|r| r.lo..=r.hi))
     }
 }
 

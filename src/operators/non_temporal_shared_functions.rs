@@ -1,5 +1,3 @@
-use crate::parser::formula_syntax_tree::Constant;
-
 pub fn split_keys<T: Clone>(vec: Vec<T>, key_indices: &Vec<usize>) -> (Vec<T>, Vec<T>) {
     let mut keys = Vec::with_capacity(vec.len());
     let mut non_keys = Vec::with_capacity(vec.len());
@@ -18,6 +16,9 @@ pub fn split_keys<T: Clone>(vec: Vec<T>, key_indices: &Vec<usize>) -> (Vec<T>, V
     (keys, non_keys)
 }
 
+/// The key columns of `vec`, a position past it left out: the reference that
+/// `fast_hash_columns` and `Projection::hash` are checked against.
+#[cfg(test)]
 pub fn split_keys_ref<T: Clone>(vec: &Vec<T>, key_indices: &Vec<usize>) -> Vec<T> {
     let mut keys = Vec::with_capacity(key_indices.len());
 
@@ -73,17 +74,6 @@ pub fn get_common_variables(lhs: Vec<String>, rhs: Vec<String>) -> (Vec<String>,
                 })
         });
     (common, index)
-}
-
-pub fn split_keys_values(vec: Vec<Constant>, key_indices: &[usize]) -> Vec<Constant> {
-    let mut keys = Vec::with_capacity(key_indices.len());
-    key_indices.iter().for_each(|i| {
-        if let Some(elem) = vec.get(*i) {
-            keys.push((*elem).clone());
-        }
-    });
-
-    keys
 }
 
 pub fn find_common_bound_variables(

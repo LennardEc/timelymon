@@ -442,7 +442,7 @@ mod test {
             for i in perm {
                 let res = x.insert(range_to_tr(vec![i.clone()]));
                 for re in res {
-                    for r in re {
+                    for r in re.points() {
                         result.push(r);
                     }
                 }
@@ -475,7 +475,7 @@ mod test {
             for i in perm {
                 let res = x.insert(range_to_tr(vec![i.clone()]));
                 for re in res {
-                    for r in re {
+                    for r in re.points() {
                         result.push(r);
                     }
                 }
@@ -508,7 +508,7 @@ mod test {
             for i in perm {
                 let res = x.insert(range_to_tr(vec![i.clone()]));
                 for re in res {
-                    for r in re {
+                    for r in re.points() {
                         result.push(r);
                     }
                 }
@@ -541,7 +541,7 @@ mod test {
             for i in perm {
                 let res = x.insert(range_to_tr(vec![i.clone()]));
                 for re in res {
-                    for r in re {
+                    for r in re.points() {
                         result.push(r);
                     }
                 }
@@ -574,7 +574,7 @@ mod test {
             for i in perm {
                 let res = x.insert(range_to_tr(vec![i.clone()]));
                 for re in res {
-                    for r in re {
+                    for r in re.points() {
                         result.push(r);
                     }
                 }
@@ -607,7 +607,7 @@ mod test {
             for i in perm {
                 let res = x.insert(range_to_tr(i.clone()));
                 for re in res {
-                    for r in re {
+                    for r in re.points() {
                         result.push(r);
                     }
                 }
@@ -641,7 +641,7 @@ mod test {
             for i in perm {
                 let res = x.insert(range_to_tr(i.clone()));
                 for re in res {
-                    for r in re {
+                    for r in re.points() {
                         result.push(r);
                     }
                 }
@@ -674,7 +674,7 @@ mod test {
             for i in perm {
                 let res = x.join(&range_to_tr(vec![i.clone()]));
                 for re in res {
-                    for r in re {
+                    for r in re.points() {
                         result.push(r);
                     }
                 }
@@ -704,7 +704,7 @@ mod test {
             for i in perm {
                 let res = x.join(&range_to_tr(vec![i.clone()]));
                 for re in res {
-                    for r in re {
+                    for r in re.points() {
                         result.push(r);
                     }
                 }
@@ -734,7 +734,7 @@ mod test {
             for i in perm {
                 let res = x.join(&range_to_tr(i.clone()));
                 for re in res {
-                    for r in re {
+                    for r in re.points() {
                         result.push(r);
                     }
                 }
@@ -764,7 +764,7 @@ mod test {
             for i in perm {
                 let res = x.join(&range_to_tr(i.clone()));
                 for re in res {
-                    for r in re {
+                    for r in re.points() {
                         result.push(r);
                     }
                 }

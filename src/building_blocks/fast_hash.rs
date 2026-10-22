@@ -98,8 +98,8 @@ pub type FastBuild = BuildHasherDefault<FastHasher>;
 pub type FastMap<K, V> = HashMap<K, V, FastBuild>;
 pub type FastSet<T> = HashSet<T, FastBuild>;
 
-/// Deterministic fast hash of any `Hash` value; the FastHasher twin of
-/// `constants::calculate_hash` for exchange partitioning.
+/// Deterministic fast hash of any `Hash` value; the exchanges partition
+/// records by it.
 #[inline]
 pub fn fast_hash<T: std::hash::Hash>(t: &T) -> u64 {
     let mut h = FastHasher::default();

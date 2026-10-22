@@ -51,8 +51,9 @@ pub enum DataInputs {}
 /// operand's stamp (NOT SINCE).
 pub enum AllInputs {}
 
-/// The lowest time point of each stamp that a `StampNotifier` delivers (the
-/// anti-joins).
+/// The lowest time point of each stamp an anti-join is notified of (by a
+/// `StampNotifier`, or by timely's `FrontierNotificator` in the anti-joins on
+/// a LETPAST cycle).
 pub enum StampLows {}
 
 /// The highest end of each batch the operator emits (the cross products).

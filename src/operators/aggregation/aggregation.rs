@@ -559,7 +559,3 @@ pub(crate) fn get_group_by_indices(attrs: &Vec<String>, group_by: &Vec<String>) 
 pub(crate) fn get_term_index(attrs: &Vec<String>, term: String) -> Option<usize> {
     attrs.iter().position(|x| *x == term)
 }
-
-pub(crate) fn reorder_agg_attributes(tuple: &Vec<Constant>, indices: &Vec<usize>) -> Vec<Constant> {
-    indices.iter().map(|i| tuple[*i].clone()).collect()
-}

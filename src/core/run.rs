@@ -498,7 +498,7 @@ mod tests {
     #[test]
     fn a_transmitted_range_holds_the_time_points_from_its_start_to_its_end() {
         use crate::types::flatten_transmission_ranges;
-        use crate::types::TransmissionRange::{self, Multiple, Single};
+        use crate::types::TransmissionRange::{Multiple, Single};
         assert_eq!(Single(MAX).time_points(), Some(Run::point(MAX)));
         for lo in 0..6 {
             let mut ranges = vec![Single(lo)];
@@ -508,7 +508,7 @@ mod tests {
                 let points: Vec<usize> = (lo..=range.end()).collect();
                 assert_eq!(range.time_points(), held, "{range:?}");
                 assert_eq!(flatten_transmission_ranges(vec![range.clone()]), points, "{range:?}");
-                assert_eq!(TransmissionRange::into_iter(range.clone()).collect::<Vec<_>>(), points, "{range:?}");
+                assert_eq!(range.points().collect::<Vec<_>>(), points, "{range:?}");
             }
         }
     }

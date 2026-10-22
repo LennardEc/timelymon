@@ -181,7 +181,7 @@ mod test {
         let mut seen: BTreeMap<Valuation, BTreeSet<usize>> = BTreeMap::new();
         let mut check = |store: &mut ProjectionStore, key: i64, ranges: Vec<crate::types::TransmissionRange>| {
             let key = vec![Int(key)];
-            let tps: BTreeSet<usize> = ranges.iter().cloned().flat_map(|r| r.into_iter()).collect();
+            let tps: BTreeSet<usize> = ranges.iter().cloned().flat_map(|r| r.points()).collect();
             let got: BTreeSet<usize> = flatten_transmission_ranges(store.dedup(&key, ranges)).into_iter().collect();
             let known = seen.entry(key).or_default();
             let novel: BTreeSet<usize> = tps.difference(known).copied().collect();

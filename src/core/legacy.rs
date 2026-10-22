@@ -82,9 +82,9 @@ pub(crate) fn option_pair_min(a: Option<usize>, b: Option<usize>) -> Option<usiz
     }
 }
 
-/// `split_keys_ref`: the key columns of a tuple, a position past the tuple
-/// left out. `split_keys_values` and the key half of `split_keys` gathered
-/// the same.
+/// The key columns of a tuple, a position past the tuple left out: how the
+/// right-key gathers worked before `Projection`, and how `split_keys_ref`
+/// and the key half of `split_keys` still do.
 #[cfg(test)]
 pub(crate) fn gather_skip<T: Clone>(vec: &Vec<T>, key_indices: &Vec<usize>) -> Vec<T> {
     let mut keys = Vec::with_capacity(key_indices.len());
@@ -98,10 +98,9 @@ pub(crate) fn gather_skip<T: Clone>(vec: &Vec<T>, key_indices: &Vec<usize>) -> V
     keys
 }
 
-/// `reorder_agg_attributes`: the key columns of a tuple, panicking on a
-/// position past the tuple. NOT SINCE's `project`, the quantifier's
-/// `get_wanted_values` and the union's `reorder_attributes` gathered the
-/// same.
+/// The key columns of a tuple, panicking on a position past the tuple: how
+/// the aggregations' group keys, NOT SINCE's projection, the quantifier and
+/// the union gathered them before `Projection`.
 #[cfg(test)]
 pub(crate) fn gather_panic(tuple: &Vec<Constant>, indices: &Vec<usize>) -> Vec<Constant> {
     indices.iter().map(|i| tuple[*i].clone()).collect()
@@ -136,8 +135,8 @@ pub(crate) fn scatter_in_place(transmission_type: &mut TransmissionType, indices
 /// The workers `distribute` sent a tuple to (the first half of its
 /// `flat_map`): every worker for the empty tuple of a temporal operator's
 /// left operand or an anti-join's right operand, else the one its key's hash
-/// picks. The hash was `fast_hash` under another name, of the key that
-/// `split_keys_ref` gathered.
+/// picks: `fast_hash` of the key's columns, a position past the tuple left
+/// out.
 #[cfg(test)]
 pub(crate) fn distribute_destinations(
     tuple: &Vec<Constant>,

@@ -1,7 +1,8 @@
 #[cfg(test)]
 mod test {
+    use crate::core::projection::{OutOfRange, Projection};
     use crate::operators::non_temporal_shared_functions::{
-        find_common_bound_variables, get_common_variables, split_keys, split_keys_values,
+        find_common_bound_variables, get_common_variables, split_keys,
     };
     use crate::operators::relational::relational_operators::RelationalOperators;
     use crate::operators::support::support_operators::SupportOperators;
@@ -325,8 +326,10 @@ mod test {
         assert_eq!(expected, actual);
     }
 
+    /// The common variables' positions in the second tuple gather its key
+    /// columns in the first tuple's order.
     #[test]
-    fn split_keys_values_test() {
+    fn common_variable_positions_gather_the_key_columns() {
         let vs1 = vec!["a".into(), "b".into()];
         let _data1 = vec![
             Arg::Cst(Str("a".parse().unwrap())),
@@ -342,7 +345,7 @@ mod test {
 
         let (_actual, order) = get_common_variables(vs1, vs2);
 
-        let split_key_res = split_keys_values(data2, &order);
+        let split_key_res = Projection::new(order, data2.len(), OutOfRange::Skip).gather(&data2);
 
         assert_eq!(
             vec![(Str("a".parse().unwrap())), (Str("b".parse().unwrap()))],
@@ -361,7 +364,7 @@ mod test {
 
         let (_actual, order) = get_common_variables(vs1, vs2);
 
-        let split_key_res = split_keys_values(data2, &order);
+        let split_key_res = Projection::new(order, data2.len(), OutOfRange::Skip).gather(&data2);
 
         assert_eq!(
             vec![(Str("w".parse().unwrap())), (Str("c".parse().unwrap()))],
