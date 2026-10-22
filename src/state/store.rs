@@ -4,16 +4,16 @@
 //!
 //! The store keeps the agenda in step with the map: every method that hands
 //! out a state to change refiles the key when its slot moved (`upsert`, the
-//! walks, `for_each_mut`, `retain`), and `remove` and `retain` take the keys
-//! they drop out at their slots. The one exception is `iter_mut`, for a
-//! caller that moves no slot.
+//! walks, `for_each_mut`, `retain`, `retain_key`), and `remove`, `retain` and
+//! `retain_key` take the keys they drop out at their slots. The one exception
+//! is `iter_mut`, for a caller that moves no slot.
 //!
 //! The map is the operators' `FastMap`, built with the capacity 8 they built
 //! theirs with, and it changes only by an insert when `upsert` meets a new
-//! key, by `remove`, and by `retain`, which drops keys as the map's own
-//! `retain` does. Its order, which the walk over every key, `for_each_mut`
-//! and `retain` follow, is therefore the order the operator's own map had
-//! under the same inserts and removes.
+//! key, by `remove`, and by `retain` and `retain_key`, which drop keys as the
+//! map's own `retain` and `remove` do. Its order, which the walk over every
+//! key, `for_each_mut` and `retain` follow, is therefore the order the
+//! operator's own map had under the same inserts and removes.
 
 use std::collections::BTreeSet;
 
@@ -185,6 +185,29 @@ impl<K: AgendaKey, S: AgendaSlot> KeyedStore<K, S> {
             }),
         }
     }
+
+    /// `retain` for the one key `key` (the visit of a due window): runs `f`
+    /// on its state and keeps the key when it returns true, refiled when `f`
+    /// moved its slot; otherwise the key leaves the map, and the agenda at the
+    /// slot its state had before `f`. `None` when the store does not hold the
+    /// key, else whether it kept it. A kept key costs one hash.
+    pub fn retain_key(&mut self, key: &K, f: impl FnOnce(&mut S) -> bool) -> Option<bool> {
+        let KeyedStore { map, agenda } = self;
+        let state = map.get_mut(key)?;
+        let from = state.slot();
+        let keep = f(state);
+        if keep {
+            if let Some(agenda) = agenda {
+                agenda.refile(key, from, state.slot());
+            }
+        } else {
+            map.remove(key);
+            if let Some(agenda) = agenda {
+                agenda.remove(key.clone(), from);
+            }
+        }
+        Some(keep)
+    }
 }
 
 #[cfg(test)]
@@ -192,8 +215,8 @@ mod tests {
     //! `upsert` against the insert of a record it replaces, `walk_all`
     //! against the walks over every key (`super::super::legacy`), on stores
     //! built by random inserts and removes; the hashes an insert costs; the
-    //! order of `for_each_mut` and `iter_mut`; and `retain` against the
-    //! map's own.
+    //! order of `for_each_mut` and `iter_mut`; and `retain` and `retain_key`
+    //! against the map's own `retain`.
 
     use std::cell::Cell as Counter;
     use std::collections::BTreeSet;
@@ -506,6 +529,60 @@ mod tests {
                 };
                 twins.assert_alike(&ctx);
             }
+        }
+    }
+
+    /// `retain_key` against the map's own `retain` restricted to the key, on
+    /// 300 random histories with and without an agenda, six keys each, some
+    /// of them not held: the same answer (`None` for a key not held), the
+    /// map's states in the map's order and an agenda that files each kept key
+    /// at its new slot and no dropped key, also when `f` moves a key before
+    /// it lets it go. A kept key costs one hash, a dropped one two.
+    #[test]
+    fn retain_key_keeps_as_the_map_retain_did_for_the_key() {
+        // The visit: a key whose next slot is none goes, moved elsewhere
+        // first; the others move to their next slot.
+        fn visit(cell: &mut Cell) -> bool {
+            let keep = cell.next.is_some();
+            cell.slot = if keep { cell.next } else { Some(9) };
+            keep
+        }
+        for seed in 0..300 {
+            for indexed in [true, false] {
+                let mut rng = StdRng::seed_from_u64(seed);
+                let ctx = || format!("seed {seed}, indexed {indexed}");
+                let mut twins = Twins::new(indexed);
+                twins.history(&mut rng, 12, 40, &ctx);
+                twins.prime(&mut rng, 0);
+                for _ in 0..6 {
+                    let key = Key(rng.random_range(0..14));
+                    let ours = twins.store.retain_key(&key, visit);
+                    let mut theirs = None;
+                    twins.map.retain(|k, cell| {
+                        if *k != key {
+                            return true;
+                        }
+                        theirs = Some(visit(cell));
+                        theirs == Some(true)
+                    });
+                    assert_eq!(ours, theirs, "{key:?}: {}", ctx());
+                    if indexed {
+                        twins.pairs = twins.map.iter().filter_map(|(k, c)| Some((c.slot?, *k))).collect();
+                    }
+                    twins.assert_alike(&ctx);
+                }
+            }
+        }
+        for indexed in [true, false] {
+            let mut store: KeyedStore<Counted, Cell> = KeyedStore::new(indexed);
+            let fresh = || Cell { slot: None, rejects: false, next: None };
+            store.upsert(&Counted(9), fresh, |cell, _| cell.slot = Some(0));
+            store.upsert(&Counted(1), fresh, |cell, _| cell.slot = Some(3));
+            assert_eq!(hashes(|| assert_eq!(store.retain_key(&Counted(1), |cell| { cell.slot = Some(5); true }), Some(true))), 1);
+            assert_eq!(hashes(|| assert_eq!(store.retain_key(&Counted(1), |_| false), Some(false))), 2);
+            assert_eq!(store.retain_key(&Counted(1), |_| true), None);
+            #[cfg(debug_assertions)]
+            store.check_coherent("test");
         }
     }
 }
