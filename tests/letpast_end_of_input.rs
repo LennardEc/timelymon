@@ -1,10 +1,12 @@
-//! A LETPAST monitor exits when its input ends. Regression for `owed_hulls`,
-//! which bounded a FEEDBACK island's reach by the island's own date: the
-//! loop's strict-past operator then read its own bounded capability, reflected
-//! back unchanged through the `By(0)` feedback edge, as a pending island,
-//! claimed it again and held it for ever. The monitor printed every verdict
-//! and never exited when the input ended without a final watermark (with one,
-//! the source retires its exact capabilities first and nothing is pinned).
+//! A LETPAST monitor exits when its input ends: a past operator takes the
+//! reach of a live stretch on a FEEDBACK port from the first time point above
+//! it that has its timestamp, never from the stretch's own (`PastHulls::owed`).
+//! Bounded by its own timestamp, the loop's strict-past operator read its own
+//! bounded capability, reflected back unchanged through the `By(0)` feedback
+//! edge, as a pending stretch, claimed it again and held it for ever. The
+//! monitor printed every verdict and never exited when the input ended
+//! without a final watermark (with one, the source retires its exact
+//! capabilities first and nothing is pinned).
 //!
 //! Each case runs the binary on the whole input and expects it to exit within
 //! `DEADLINE`.

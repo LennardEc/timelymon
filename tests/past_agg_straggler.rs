@@ -1,12 +1,15 @@
 //! Past aggregations behind a straggler: the verdict set equals an independent
 //! per-tp evaluation of the formula on the whole trace. Regression for the
-//! islands-aware release of `once_agg` / `since_agg`, which eroded a settled
-//! region from its own first date while `owed_hulls` dilated the island below
-//! it from that island's own date. The positions between the two were parked
-//! outside every claim; once an upstream per-batch capability kept a data
-//! island open past the end of the input, their release found no capability
-//! and every verdict at ts(straggler) + window_end + 1 was dropped (tp 5 / 7 /
-//! 7 on pf_straggler, 155 / 157 / 157 on pf_straggler_mid).
+//! release of `once_agg` / `since_agg`, which eroded a settled stretch from
+//! its own first timestamp while the owed set dilated the live stretch below
+//! it from that stretch's own timestamp. The positions between the two were
+//! parked outside every claim; once an upstream per-batch capability kept a
+//! time point of the data input live past the end of the input, their release
+//! found no capability and every verdict at ts(straggler) + window_end + 1 was
+//! dropped (tp 5 / 7 / 7 on pf_straggler, 155 / 157 / 157 on
+//! pf_straggler_mid). The erosion now starts from the timestamp that claim
+//! dilates from (`erosion_anchor_ts`, `PastHulls::owed`), so every position it
+//! leaves parked lies inside the claim.
 //!
 //! Each case feeds a fixture on stdin (`-m 1 -S 1`), at one and four workers.
 //! The reference reads the same fixture with set semantics and groups by `y`.

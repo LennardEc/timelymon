@@ -1705,12 +1705,13 @@ mod cover_target_arms {
 /// matters. When EVERY element of the owed set is dropped the capability set
 /// EMPTIES, and an empty set is a promise the operator is finished. It is not:
 /// it keeps computing, and `emit_cover_partitioned` then has no element to mint
-/// from and silently discards every later verdict. The future family makes that
-/// routine rather than exotic, because `future_owed_hulls` falls back to
-/// `lo = 0` whenever an island's downward reach is unboundable -- maximally
-/// conservative as a claim, and maximally destructive as a dropped one. It
-/// needs no gap in the trace, only an input frontier with no open tail, so that
-/// no `open(floor)` element is published alongside to catch the emission.
+/// from and silently discards every later verdict. The future family made that
+/// routine rather than exotic while its owed set, before the rule floors, fell
+/// back to `lo = 0` whenever a stretch's downward reach was unboundable --
+/// maximally conservative as a claim, and maximally destructive as a dropped
+/// one. It needs no gap in the trace, only an input frontier with no open tail,
+/// so that no `open(floor)` element is published alongside to catch the
+/// emission.
 ///
 /// Measured on `data/OpenBugs/t11_rand.csv` at 4 workers before this clip,
 /// `B(x,y) UNTIL [0,6] A(x,y)` lost a TAIL SUFFIX of its verdicts in 28 of 200
@@ -1777,9 +1778,10 @@ mod clip_to_held_arms {
         }
     }
 
-    /// The defect this exists for: `future_owed_hulls` falls back to `lo = 0`
-    /// when an island's downward reach is unboundable. Dropped, that claim
-    /// empties the capability set; clipped, it keeps exactly the live part.
+    /// The defect this exists for: a claim that falls back to `lo = 0` when a
+    /// stretch's downward reach is unboundable, as the future operators'
+    /// claims did before the rule floors. Dropped, it empties the capability
+    /// set; clipped, it keeps exactly the live part.
     #[test]
     fn the_unboundable_fallback_keeps_its_live_part() {
         let held = [TDataTime::open(278)];
@@ -1878,49 +1880,6 @@ mod clip_to_held_arms {
             "precondition: cover_target alone drops this, or the test proves nothing"
         );
     }
-}
-
-/// Downgrade an owed set to a computed HULL antichain (several islands plus an
-/// optional open tail), the multi-island generalisation of `downgrade_owed`.
-///
-/// Guaranteed elements are CLIPPED to what the current set can still hold (see
-/// `clip_to_held`) rather than dropped, so a claim reaching below the
-/// capability floor keeps the part of itself that is still live.
-pub fn downgrade_owed_hulls(
-    caps: &mut timely::dataflow::operators::CapabilitySet<TDataTime>,
-    owed: (Vec<TDataTime>, Vec<TDataTime>),
-) {
-    let (guaranteed, best_effort) = owed;
-    let current: Vec<TDataTime> = caps.iter().map(|c| c.time().clone()).collect();
-    let mut target: Vec<TDataTime> = guaranteed
-        .into_iter()
-        .filter_map(|el| {
-            let held = clip_to_held(&current, &el);
-            // A GUARANTEED element with nothing left to clip to is a LOST
-            // claim: any output later computed inside it becomes unmintable.
-            // Loud in debug so holes surface.
-            debug_assert!(
-                held.is_some(),
-                "owed element {el:?} has no covering parent in caps {current:?}"
-            );
-            held
-        })
-        .collect();
-    // Best-effort claims (feedback-input islands) are refinements over the
-    // pre-hull mint-at-arrival coverage: a feedback island can legitimately
-    // materialise BELOW the capability floor, where its claim has no parent;
-    // dropping it silently restores exactly the pre-hull behaviour. These are
-    // deliberately NOT clipped: a best-effort claim is the one class that can
-    // sit inside a LETPAST cycle, where holding a capability that the pre-hull
-    // code would have released risks a deadlock rather than a lost verdict.
-    // The guaranteed claims above carry the soundness obligation, and the
-    // future family -- which cannot sit on a cycle at all -- emits only those.
-    target.extend(
-        best_effort
-            .into_iter()
-            .filter(|el| current.iter().any(|c| c.less_equal(el))),
-    );
-    caps.downgrade(&target);
 }
 
 /// Test and checks builds: every position an operator still holds parked lies

@@ -60,9 +60,10 @@ impl OwedSet {
     /// one past the highest time point of `runs` (0 when there is none).
     /// `runs` ascend by `lo`; they may overlap or touch.
     ///
-    /// Nothing above a `ceiling` is owed: each gap is clipped to it, and
-    /// `open(end)` stays only while `end <= ceiling` (the LETPAST twins'
-    /// strict rule). Nothing at all is owed when `drained`. Returns `end`.
+    /// With a `ceiling`, the bounded elements are clipped to it (a gap that
+    /// starts above it goes), and `open(end)` stays only while
+    /// `end <= ceiling` (the LETPAST twins' strict rule). Nothing at all is
+    /// owed when `drained`. Returns `end`.
     pub fn set_complement(
         &mut self,
         runs: impl IntoIterator<Item = Run>,
@@ -343,9 +344,10 @@ pub(crate) mod legacy {
         owed
     }
 
-    /// `types::downgrade_owed_hulls` up to its downgrade, with `current` the
-    /// capability times it read: the target, and how many guaranteed
-    /// elements its debug assertion reported lost.
+    /// The downgrade every operator called before `OwedSet::downgrade`
+    /// (`types::downgrade_owed_hulls`, removed), up to the downgrade itself,
+    /// with `current` the capability times it read: the target, and how many
+    /// guaranteed elements its debug assertion reported lost.
     pub(crate) fn downgrade_target(
         current: &[TDataTime],
         owed: (Vec<TDataTime>, Vec<TDataTime>),

@@ -1,9 +1,12 @@
 //! Past windows under out-of-order point claims: the time-point just before a
-//! window decides only WHERE the window starts, so its date suffices; its
-//! claim (completeness) does not matter. Regression for `owed_hulls`, which
-//! bounded a pending island by the next tp whose time island had retired and
-//! so held `p AND NOT ONCE[1,60] q` verdicts until the claim of a tp dated
-//! outside the window but still waiting for a straggler.
+//! window decides only WHERE the window starts, so its timestamp suffices; its
+//! claim (completeness) does not matter. Regression for the past operators'
+//! owed set, which bounded the reach of a live stretch by the next time point
+//! the time input had settled, and so held `p AND NOT ONCE[1,60] q` verdicts
+//! until the claim of a time point whose timestamp lies outside the window but
+//! which still waited for a straggler. The owed element of a live stretch now
+//! ends just before the first time point whose delivered timestamp lies
+//! beyond its reach (`PastHulls::owed`).
 //!
 //! Each case feeds the binary one line at a time (stdin, `-m 1 -l`) and reads
 //! after which input line the verdict appears (`Event count n`).

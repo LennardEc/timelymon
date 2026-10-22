@@ -1536,11 +1536,12 @@ mod tests {
     //
     // `once_agg` and `since_agg` release a parked aggregate once its whole
     // window is settled (the erosion) and keep a capability for what each
-    // pending input island can still reach (`owed_hulls`). Both must start from
-    // the same date: a position the erosion leaves parked outside every claim
-    // loses its capability, and its final release is dropped. Observed when an
-    // upstream per-batch capability kept a data island at tp 0 open after the
-    // input ended: every verdict at ts(0) + window_end + 1 was lost.
+    // live stretch of an input can still reach (its claim, `PastHulls::owed`).
+    // Both must start from the same timestamp: a position the erosion leaves
+    // parked outside every claim loses its capability, and its final release
+    // is dropped. Observed when an upstream per-batch capability kept tp 0
+    // live on the data input after the input ended: every verdict at
+    // ts(0) + window_end + 1 was lost.
 
     /// Runs `policy` over the in-order rounds of the trace, then closes the
     /// time input while each worker's data input still holds an exact
