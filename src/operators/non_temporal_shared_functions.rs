@@ -16,21 +16,6 @@ pub fn split_keys<T: Clone>(vec: Vec<T>, key_indices: &Vec<usize>) -> (Vec<T>, V
     (keys, non_keys)
 }
 
-/// The key columns of `vec`, a position past it left out: the reference that
-/// `fast_hash_columns` and `Projection::hash` are checked against.
-#[cfg(test)]
-pub fn split_keys_ref<T: Clone>(vec: &Vec<T>, key_indices: &Vec<usize>) -> Vec<T> {
-    let mut keys = Vec::with_capacity(key_indices.len());
-
-    key_indices.iter().for_each(|i| {
-        if let Some(elem) = vec.get(*i) {
-            keys.push((*elem).clone());
-        }
-    });
-
-    keys
-}
-
 pub fn get_wanted_indices<A: AsRef<[String]>, B: AsRef<[String]>>(
     all: A,
     unwanted: B,

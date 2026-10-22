@@ -107,14 +107,16 @@ pub fn fast_hash<T: std::hash::Hash>(t: &T) -> u64 {
     h.finish()
 }
 
-/// Hash of the columns `idx` of `tuple`, equal to `fast_hash(&split_keys_ref(tuple, idx))`
-/// without building that vector, for element types that use the default per-element
-/// `Hash::hash_slice` (such as `Constant`, whose `Hash` is derived; primitive integers
-/// override `hash_slice` with a single byte write and would hash differently). `Vec<T>::hash`
-/// writes the length prefix through `write_usize` (the `write_length_prefix` default) and
-/// then hashes each element, and `split_keys_ref` skips indices that are out of range; both
-/// are reproduced here, so the exchange partitioning computed from this value is identical
-/// to the one computed from the materialised key. Used by the lazy negated SINCE join's
+/// Hash of the columns `idx` of `tuple`, equal to `fast_hash` of the vector of those
+/// columns (a position past the tuple left out) without building that vector, for element
+/// types that use the default per-element `Hash::hash_slice` (such as `Constant`, whose
+/// `Hash` is derived; primitive integers override `hash_slice` with a single byte write and
+/// would hash differently). `Vec<T>::hash` writes the length prefix through `write_usize`
+/// (the `write_length_prefix` default) and then hashes each element; both are reproduced
+/// here, so the exchange partitioning computed from this value is identical to the one
+/// computed from the materialised key. `Projection::hash` is this hash, so every exchange
+/// that routes by a key's columns depends on that equality (`distribute`,
+/// `distribute_agg`, the quantifier's exchange), and so do the lazy negated SINCE join's
 /// exchanges.
 #[inline]
 pub fn fast_hash_columns<T: std::hash::Hash>(tuple: &[T], idx: &[usize]) -> u64 {
@@ -164,9 +166,10 @@ mod tests {
         }
     }
 
+    /// The column hash equals the hash of the gathered key vector.
     #[test]
-    fn fast_hash_columns_matches_split_keys_ref() {
-        use crate::operators::non_temporal_shared_functions::split_keys_ref;
+    fn fast_hash_columns_matches_the_hash_of_the_gathered_key() {
+        use crate::core::legacy::gather_skip;
         let tuple = vec![
             Constant::Int(7),
             Constant::Str("x".into()),
@@ -185,13 +188,13 @@ mod tests {
         for idx in cases {
             assert_eq!(
                 fast_hash_columns(&tuple, &idx),
-                fast_hash(&split_keys_ref(&tuple, &idx)),
+                fast_hash(&gather_skip(&tuple, &idx)),
                 "idx {:?}",
                 idx
             );
         }
         let empty: Vec<Constant> = vec![];
-        assert_eq!(fast_hash_columns(&empty, &[]), fast_hash(&split_keys_ref(&empty, &vec![])));
+        assert_eq!(fast_hash_columns(&empty, &[]), fast_hash(&gather_skip(&empty, &vec![])));
     }
 
     #[test]

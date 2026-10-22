@@ -83,8 +83,8 @@ pub(crate) fn option_pair_min(a: Option<usize>, b: Option<usize>) -> Option<usiz
 }
 
 /// The key columns of a tuple, a position past the tuple left out: how the
-/// right-key gathers worked before `Projection`, and how `split_keys_ref`
-/// and the key half of `split_keys` still do.
+/// right-key gathers worked before `Projection`, and how the key half of
+/// `split_keys` still does. The column hash is checked against it too.
 #[cfg(test)]
 pub(crate) fn gather_skip<T: Clone>(vec: &Vec<T>, key_indices: &Vec<usize>) -> Vec<T> {
     let mut keys = Vec::with_capacity(key_indices.len());

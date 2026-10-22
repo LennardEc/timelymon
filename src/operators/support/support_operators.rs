@@ -1,4 +1,4 @@
-use crate::core::projection::{KeyRouter, OutOfRange, Projection};
+use crate::core::projection::{Broadcast, KeyRouter, OutOfRange, Projection};
 use crate::core::run::{Run, RunSet};
 use crate::dataflow_constructor::dataflow_constructor::MonitorStream;
 use crate::parser::formula_syntax_tree::Constant;
@@ -79,8 +79,7 @@ impl<'scope> SupportOperators<'scope, TDataTime> for MonitorStream<'scope, TData
         let side_arity = if side == LHS { lhs_attrs.len() } else { rhs_attrs.len() };
         let router = KeyRouter::new(
             Projection::new(key_indices, side_arity, OutOfRange::Skip),
-            temporal_lhs || rational_rhs,
-            false,
+            Broadcast::of_operand(temporal_lhs, rational_rhs),
         );
         let output = self
             .flat_map(move |(tuple, ranges)| router.route(&tuple).fan_out(peers, (tuple, ranges)))
@@ -128,8 +127,7 @@ impl<'scope> SupportOperators<'scope, TDataTime> for MonitorStream<'scope, TData
         // one the hash of its group picks.
         let router = KeyRouter::new(
             Projection::new(group_by_indices, side_attrs.len(), OutOfRange::Skip),
-            is_rhs,
-            !projection_is_total,
+            Broadcast::of_aggregation_side(is_rhs, projection_is_total),
         );
 
         let output = self

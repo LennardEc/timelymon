@@ -135,8 +135,8 @@ impl TransmissionRange {
     /// none. A `Multiple(lo, hi)` holds `lo..hi + 1`: a reversed range holds
     /// none, and so does a range ending at `usize::MAX` in a build without
     /// overflow checks, where `hi + 1` wraps (a build with overflow checks
-    /// panics there). `flatten_transmission_ranges`, the range's iterator and
-    /// the range-insert driver walk these time points.
+    /// panics there). `flatten_transmission_ranges`, `points` and the
+    /// range-insert driver walk these time points.
     pub fn time_points(&self) -> Option<Run> {
         match *self {
             Single(tp) => Some(Run::point(tp)),
@@ -154,7 +154,7 @@ impl TransmissionRange {
     }
 
     fn to_vec(self: Self) -> Vec<usize> {
-        self.time_points().map_or_else(Vec::new, |r| (r.lo..=r.hi).collect())
+        self.points().collect()
     }
 }
 

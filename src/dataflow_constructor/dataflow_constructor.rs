@@ -42,7 +42,7 @@ use crate::parser::formula_syntax_tree::*;
 
 use crate::operators::filter::filters::FilterOperators;
 use crate::operators::future_temporal::future_operators::FutureOperators;
-use crate::core::projection::{OutOfRange, Projection};
+use crate::core::projection::Scatter;
 use crate::operators::let_stream::let_stream::LetBase;
 use crate::operators::merged_operators::merged_relational_operators::merged_anti_join::MergedAntiJoinOperator;
 use crate::operators::merged_operators::merged_relational_operators::merged_join::MergedJoinOperator;
@@ -538,10 +538,9 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                     get_reordered_indices(&mut pred_args.clone(), &alpha_attrs);
                 let reorder_alpha_sig =
                     get_reordered_signature(reorder_alpha_to_pred.clone(), alpha_sig);
-                let columns = reorder_alpha_to_pred.len();
-                let to_pred = Projection::new(reorder_alpha_to_pred, columns, OutOfRange::Panic);
+                let to_pred = Scatter::new(reorder_alpha_to_pred);
                 let ordered_alpha = alpha_stream.map(move |mut valuation| {
-                    to_pred.scatter_in_place(&mut valuation.0);
+                    to_pred.apply_in_place(&mut valuation.0);
                     valuation
                 });
 
@@ -583,10 +582,9 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                 let reorder_alpha_to_pred =
                     get_reordered_indices(&mut pred_args.clone(), &alpha_attrs);
                 let reorder_alpha_sig = get_reordered_signature(reorder_alpha_to_pred.clone(), sig);
-                let columns = reorder_alpha_to_pred.len();
-                let to_pred = Projection::new(reorder_alpha_to_pred, columns, OutOfRange::Panic);
+                let to_pred = Scatter::new(reorder_alpha_to_pred);
                 let ordered_alpha = alpha_stream.map(move |mut valuation| {
-                    to_pred.scatter_in_place(&mut valuation.0);
+                    to_pred.apply_in_place(&mut valuation.0);
                     valuation
                 });
                 // Key by the declared head arity — the key every use site (and

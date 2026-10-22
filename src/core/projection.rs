@@ -82,16 +82,35 @@ impl Projection {
         }
         fast_hash_columns(t, &self.idx)
     }
+}
 
-    /// Writes the columns of `t` to the projection's positions: `t` becomes
-    /// a tuple of as many columns as the list has positions, whose column
-    /// `idx[m]` is the `m`-th column of `t`. A column that no column of `t`
-    /// reaches holds `Int(0)`, and the columns of `t` past the list's length
-    /// are dropped. A position at or past the list's length panics, whatever
-    /// the projection's rule.
-    pub fn scatter_in_place(&self, t: &mut Valuation) {
-        let mut out = vec![Constant::Int(0); self.idx.len()];
-        for (c, &j) in t.iter().zip(self.idx.iter()) {
+/// Moves the columns of a tuple to new positions: the let operators' renaming
+/// of a definition's columns into the predicate's order.
+#[derive(Clone, Debug)]
+pub struct Scatter {
+    positions: Box<[usize]>,
+}
+
+impl Scatter {
+    /// The scatter that sends column `m` to position `positions[m]` of a
+    /// tuple of as many columns as there are positions. Debug and checks
+    /// builds panic when a position lies at or past that number.
+    pub fn new(positions: Vec<usize>) -> Self {
+        if cfg!(any(debug_assertions, feature = "checks")) {
+            let n = positions.len();
+            assert!(positions.iter().all(|&j| j < n), "a scatter onto the positions {positions:?} writes past its {n} columns");
+        }
+        Scatter { positions: positions.into_boxed_slice() }
+    }
+
+    /// `t` becomes a tuple of as many columns as there are positions, whose
+    /// column `positions[m]` is the `m`-th column of `t`. A position that no
+    /// column of `t` reaches holds `Int(0)`, and the columns of `t` past the
+    /// number of positions are dropped. Only a column of `t` that lands on a
+    /// position at or past that number panics.
+    pub fn apply_in_place(&self, t: &mut Valuation) {
+        let mut out = vec![Constant::Int(0); self.positions.len()];
+        for (c, &j) in t.iter().zip(self.positions.iter()) {
             out[j] = c.clone();
         }
         *t = out;
@@ -182,38 +201,74 @@ impl Route {
     }
 }
 
-/// Routes tuples to workers by the hash of their key, or to every worker.
-/// `broadcast_partial` sends every tuple to every worker, for a side that
-/// cannot project the whole key: its tuples can meet partners under many
-/// keys. `broadcast_empty` sends the empty tuple to every worker.
+/// Which tuples a router sends to every worker instead of the one their
+/// key's hash picks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Broadcast {
+    /// None: every tuple goes to the worker its key's hash picks.
+    Never,
+    /// The empty tuple goes to every worker.
+    EmptyTuple,
+    /// Every tuple goes to every worker: a side that cannot project the whole
+    /// key, whose tuples can meet partners under many keys.
+    Always,
+}
+
+impl Broadcast {
+    /// The rule of an operand's distribution: the empty tuple of a temporal
+    /// operator's left operand or of an anti-join's right operand goes to
+    /// every worker.
+    pub fn of_operand(temporal_lhs: bool, rational_rhs: bool) -> Self {
+        if temporal_lhs || rational_rhs {
+            Broadcast::EmptyTuple
+        } else {
+            Broadcast::Never
+        }
+    }
+
+    /// The rule of an aggregation's distribution: a side that does not
+    /// project every group-by variable goes to every worker, and so does the
+    /// empty tuple of the right operand.
+    pub fn of_aggregation_side(is_rhs: bool, projection_is_total: bool) -> Self {
+        if !projection_is_total {
+            Broadcast::Always
+        } else if is_rhs {
+            Broadcast::EmptyTuple
+        } else {
+            Broadcast::Never
+        }
+    }
+}
+
+/// Routes tuples to workers by the hash of their key, or to every worker as
+/// its [`Broadcast`] rule says.
 #[derive(Clone, Debug)]
 pub struct KeyRouter {
     key: Projection,
-    broadcast_empty: bool,
-    broadcast_partial: bool,
+    broadcast: Broadcast,
 }
 
 impl KeyRouter {
-    /// Routes by the hash of `key`, with the broadcasts the flags ask for.
-    pub fn new(key: Projection, broadcast_empty: bool, broadcast_partial: bool) -> Self {
-        KeyRouter { key, broadcast_empty, broadcast_partial }
+    /// Routes by the hash of `key`, with the broadcast rule `broadcast`.
+    pub fn new(key: Projection, broadcast: Broadcast) -> Self {
+        KeyRouter { key, broadcast }
     }
 
-    /// `All` when every tuple goes to every worker, or `t` is empty and the
-    /// empty tuple does; else the hash of `t`'s key.
+    /// `All` when the broadcast rule sends `t` to every worker; else the
+    /// hash of `t`'s key.
     #[inline]
     pub fn route(&self, t: &[Constant]) -> Route {
-        if self.broadcast_partial || (self.broadcast_empty && t.is_empty()) {
-            Route::All
-        } else {
-            Route::One(self.key.hash(t))
+        match self.broadcast {
+            Broadcast::Always => Route::All,
+            Broadcast::EmptyTuple if t.is_empty() => Route::All,
+            _ => Route::One(self.key.hash(t)),
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{KeyRouter, KeySplit, OutOfRange, Projection, Route};
+    use super::{Broadcast, KeyRouter, KeySplit, OutOfRange, Projection, Route, Scatter};
     use crate::building_blocks::fast_hash::fast_hash;
     use crate::core::legacy;
     use crate::operators::non_temporal_shared_functions::split_keys;
@@ -284,29 +339,29 @@ mod tests {
         assert!(panics > 0);
     }
 
-    /// `scatter_in_place` equals the let operators' scatter on every list of
-    /// at most three positions over every tuple of at most four columns,
-    /// under either rule: both panic, or neither does and they agree.
+    /// `Scatter` equals the let operators' scatter on every list of at most
+    /// three positions over every tuple of at most four columns: both panic,
+    /// or neither does and they agree. Lists with a position at or past
+    /// their length are built in a release-like way (the constructor's check
+    /// is the debug-build guard against them), so the panics are compared too.
     #[test]
-    fn scatter_in_place_equals_the_let_scatter() {
+    fn scatter_equals_the_let_scatter() {
         let mut panics = 0;
         for idx in position_lists() {
-            for oob in [OutOfRange::Skip, OutOfRange::Panic] {
-                let projection = Projection::new(idx.clone(), ARITY, oob);
-                for t in tuples() {
-                    let new = outcome(|| {
-                        let mut t = t.clone();
-                        projection.scatter_in_place(&mut t);
-                        t
-                    });
-                    let old = outcome(|| {
-                        let mut record: TransmissionType = (t.clone(), vec![Single(3)]);
-                        legacy::scatter_in_place(&mut record, &idx);
-                        record.0
-                    });
-                    assert_eq!(new, old, "positions {idx:?} ({oob:?}) of {t:?}");
-                    panics += usize::from(old.is_none());
-                }
+            let scatter = Scatter { positions: idx.clone().into_boxed_slice() };
+            for t in tuples() {
+                let new = outcome(|| {
+                    let mut t = t.clone();
+                    scatter.apply_in_place(&mut t);
+                    t
+                });
+                let old = outcome(|| {
+                    let mut record: TransmissionType = (t.clone(), vec![Single(3)]);
+                    legacy::scatter_in_place(&mut record, &idx);
+                    record.0
+                });
+                assert_eq!(new, old, "positions {idx:?} of {t:?}");
+                panics += usize::from(old.is_none());
             }
         }
         assert!(panics > 0);
@@ -375,7 +430,7 @@ mod tests {
                         let ctx = format!("key {key:?} of {t:?}, flags {a} {b}, {peers} workers");
                         // distribute: a temporal operator's left operand, an anti-join's right operand
                         let (temporal_lhs, rational_rhs) = (a, b);
-                        let router = KeyRouter::new(projection.clone(), temporal_lhs || rational_rhs, false);
+                        let router = KeyRouter::new(projection.clone(), Broadcast::of_operand(temporal_lhs, rational_rhs));
                         let route = router.route(&t);
                         let new = workers_of(&t, |r| route.fan_out(peers, r));
                         let old = workers_of(&t, |r| {
@@ -392,7 +447,8 @@ mod tests {
 
                         // distribute_agg: the right operand, a side that projects every group-by variable
                         let (is_rhs, projection_is_total) = (a, b);
-                        let router = KeyRouter::new(projection.clone(), is_rhs, !projection_is_total);
+                        let router =
+                            KeyRouter::new(projection.clone(), Broadcast::of_aggregation_side(is_rhs, projection_is_total));
                         let new = workers_of(&t, |r| router.route(&t).fan_out(peers, r));
                         let old = workers_of(&t, |r| {
                             legacy::fan_out(
