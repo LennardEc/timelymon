@@ -27,11 +27,11 @@ use crate::operators::future_temporal::future_shared_functionalities::{eventuall
 use crate::operators::skipped_sweep::check_skipped_sweep;
 use crate::operators::start_rule::StartRule;
 use crate::operators::temporal_shared_functions::{ranges_to_result, step_selector};
+use crate::core::high_water::{DataInputs, HighWater, TimeInput};
 use crate::core::run::Run;
 use crate::progress::frontiers::{Frontiers, InputSet};
 use crate::progress::settled::{SettledView, TimedView, TopRule};
 use crate::progress::time_message::TimeMessage;
-use crate::progress::trace_domain::TraceDomain;
 use crate::parser::formula_syntax_tree::{AggFunc, Constant};
 use crate::state::agenda::Stale;
 use crate::state::store::{Entry, KeyedStore};
@@ -176,7 +176,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                 let mut caps =
                     timely::dataflow::operators::CapabilitySet::from_elem(capability);
                 // The time points the time messages named.
-                let mut named = TraceDomain::default();
+                let mut named = HighWater::<TimeInput>::default();
                 let mut released_acc: Vec<(usize, usize)> = Vec::new();
 
                 move |(time_input, time_frontier),
@@ -335,7 +335,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     {
                         // `all` as the due pass read it; the eos comes from the time input.
                         let rdrained = all.drained();
-                        for Run { lo, hi } in all.cut(named.highest().map_or(0, |m| m + 1)).settled_stretches() {
+                        for Run { lo, hi } in all.cut(named.eos()).settled_stretches() {
                             let Some(a) =
                                 release_cut_off(hi, interval.get_raw_end(), &mut obs_seq)
                             else {
@@ -691,7 +691,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     )
                 };
                 // The time points the time messages named.
-                let mut named = TraceDomain::default();
+                let mut named = HighWater::<TimeInput>::default();
                 // The positions the erosion has released, merged: the owed
                 // set is their complement.
                 let mut released_acc: Vec<(usize, usize)> = Vec::new();
@@ -857,7 +857,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::DATA);
                     let mut eroded: Vec<(usize, usize)> = Vec::new();
                     if !interval.is_infinite() {
-                        for Run { lo: stretch_lo, hi: stretch_hi } in all.cut(named.highest().map_or(0, |m| m + 1)).settled_stretches() {
+                        for Run { lo: stretch_lo, hi: stretch_hi } in all.cut(named.eos()).settled_stretches() {
                             let Some(a) =
                                 release_cut_off(stretch_hi, interval.get_raw_end(), &mut obs_seq)
                             else {
@@ -1417,7 +1417,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                 let mut caps =
                     timely::dataflow::operators::CapabilitySet::from_elem(capability);
                 // The time points the time messages named.
-                let mut named = TraceDomain::default();
+                let mut named = HighWater::<TimeInput>::default();
                 let mut released_acc: Vec<(usize, usize)> = Vec::new();
 
                 move |(time_input, time_frontier), (data_input, data_frontier), output| {
@@ -1546,7 +1546,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     {
                         // `all` as the due pass read it; the eos comes from the time input.
                         let rdrained = all.drained();
-                        for Run { lo, hi } in all.cut(named.highest().map_or(0, |m| m + 1)).settled_stretches() {
+                        for Run { lo, hi } in all.cut(named.eos()).settled_stretches() {
                             let Some(a) =
                                 release_cut_off(hi, interval.get_raw_end(), &mut obs_seq)
                             else {
@@ -1792,7 +1792,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                 // Real EOS bound for the cut geometry (the neg_until fix): at
                 // the EOS transition the frontiers hold only covering TimePoint
                 // stamps, and a usize::MAX eos fabricates a phantom region.
-                let mut named = TraceDomain::default();
+                let mut named = HighWater::<TimeInput>::default();
                 // Monotone accumulated entitlement (rule floor): spans once
                 // released may never be re-claimed, so the complement is
                 // computed against this union, never from scratch.
@@ -1939,7 +1939,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::ALPHA);
                     if !interval.is_infinite() {
                         for Run { lo: stretch_lo, hi: stretch_hi } in
-                            all.cut(named.highest().map_or(0, |m| m + 1)).settled_stretches()
+                            all.cut(named.eos()).settled_stretches()
                         {
                             let Some(a) =
                                 release_cut_off(stretch_hi, interval.get_raw_end(), &mut obs_seq)
@@ -2127,7 +2127,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             // `all` as the erosion read it (`gapped` is a finite
                             // window); the eos comes from the time input.
                             let rdrained = all.drained();
-                            for Run { lo, hi } in all.cut(named.highest().map_or(0, |m| m + 1)).settled_stretches() {
+                            for Run { lo, hi } in all.cut(named.eos()).settled_stretches() {
                                 let Some(a) =
                                     release_cut_off(hi, interval.get_raw_end(), &mut obs_seq)
                                 else {
@@ -2264,7 +2264,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         // Result: save time together with data, in each iteration iterate of each non empty entrance and send data
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
         // The time points the operands' records hold (`name_record`).
-        let mut named = TraceDomain::default();
+        let mut named = HighWater::<DataInputs>::default();
 
         let output_stream = self.future_ternary_frontier(
             rhs_stream,
@@ -2567,7 +2567,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             // `all` as the due pass read it; eos fed by the data
                             // inputs only.
                             let rdrained = all.drained();
-                            for Run { lo, hi } in all.cut(named.highest().map_or(0, |m| m + 1)).settled_stretches() {
+                            for Run { lo, hi } in all.cut(named.eos()).settled_stretches() {
                                 let Some(a) =
                                     release_cut_off(hi, interval.get_raw_end(), &mut obs_seq)
                                 else {
@@ -2694,7 +2694,7 @@ fn next_owed(all: &SettledView, floor_hwm: &mut usize) -> Vec<TDataTime> {
 /// every stored beta. The first time point of the record's stamp is not
 /// enough: an operand that another operator derives delivers records under
 /// range stamps, whose time points reach the top of the range.
-fn name_record(named: &mut TraceDomain, ranges: &[TransmissionRange]) {
+fn name_record(named: &mut HighWater<DataInputs>, ranges: &[TransmissionRange]) {
     for r in ranges.iter().filter_map(TransmissionRange::time_points) {
         named.name_range(r.lo, r.hi);
     }
