@@ -31,7 +31,9 @@ use common::check_stepped;
 /// reaches from 19's timestamp, 23, up to 28, and so up to 30. The verdicts
 /// are those at 18 and 19 (timestamps 21 and 23): 20 to 22 get theirs, 27,
 /// and 24 its 28 only at the end, and until then theirs can lie anywhere
-/// from 23 to 28.
+/// from 23 to 28. The time points the input names nowhere else get theirs
+/// last: 0 to 17 below 18's, 26 to 30 between 25's and 31's, and 32 between
+/// 31's and 33's.
 const ONCE_INPUT: &str = "tp=23, ts=28
 tp=25, ts=28
 >ELAPSED 25<
@@ -45,6 +47,30 @@ tp=20, ts=27
 tp=21, ts=27
 tp=22, ts=27
 tp=24, ts=28
+tp=0, ts=0
+tp=1, ts=1
+tp=2, ts=2
+tp=3, ts=3
+tp=4, ts=4
+tp=5, ts=5
+tp=6, ts=6
+tp=7, ts=7
+tp=8, ts=8
+tp=9, ts=9
+tp=10, ts=10
+tp=11, ts=11
+tp=12, ts=12
+tp=13, ts=13
+tp=14, ts=14
+tp=15, ts=15
+tp=16, ts=16
+tp=17, ts=17
+tp=26, ts=30
+tp=27, ts=31
+tp=28, ts=32
+tp=29, ts=33
+tp=30, ts=34
+tp=32, ts=41
 ";
 
 #[test]
