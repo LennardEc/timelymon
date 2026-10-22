@@ -718,9 +718,11 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
         // data structures
-        // alpha_tuple -> SatisfactionDs
-        let mut alphas: HashMap<Vec<Constant>, Box<dyn OverlapFreePartialSequencesPast>> =
-            HashMap::with_capacity_and_hasher(8, Default::default());
+        // alpha_tuple -> SatisfactionDs. A window without an end rejects no
+        // band, so the time path visits every key and the store keeps no
+        // agenda.
+        let mut alphas: KeyedStore<Vec<Constant>, Box<dyn OverlapFreePartialSequencesPast>> =
+            KeyedStore::new(false);
         let mut obs_seq = ObservationSequence::new(options.lookup());
         // tp = ts: the per-time-message sweep is skipped (see `skipped_sweep`);
         // test builds still run it and check that it would not have changed a
@@ -783,7 +785,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                             alpha.insert_time_message(&mut obs_seq, relevant_range.clone(), &m)
                                         });
                                     } else {
-                                        alphas.iter_mut().for_each(|(tuple, alpha)| {
+                                        alphas.for_each_mut(|tuple, alpha| {
                                             for (tup, vals) in alpha.insert_time_message(
                                                 &mut obs_seq,
                                                 relevant_range.clone(),
@@ -799,7 +801,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 }
                             }
                             // A window whose end waited for this date.
-                            due.dated(m.ts_hi(), &mut alphas, &mut obs_seq);
+                            due.dated(m.ts_hi(), alphas.raw_parts_for_due_clean().0, &mut obs_seq);
                         }
                     });
 
@@ -807,29 +809,22 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         due.register_time(time.time());
                         if let Some((_tp, _)) = time.time().bounds() {
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
-                                let is_new = !alphas.contains_key(&tuple);
-                                if is_new {
-                                    alphas.insert(
-                                        tuple.clone(),
-                                        init_overlap_free_partial_since(interval),
-                                    );
-                                }
-
-                                let pseq = alphas.get_mut(&tuple).unwrap();
-                                let first_alpha = pseq.first_alpha();
-                                for (tup, vals) in pseq.insert_alpha(sats, &mut obs_seq) {
-                                    if lowers && !is_new && !vals.is_empty() {
-                                        due.lower(&tuple, &pseq.due_state(Some(&tup)), &mut obs_seq);
+                                alphas.upsert(&tuple, || init_overlap_free_partial_since(interval), |pseq, entry| {
+                                    let first_alpha = pseq.first_alpha();
+                                    for (tup, vals) in pseq.insert_alpha(sats, &mut obs_seq) {
+                                        if lowers && entry == Entry::Existing && !vals.is_empty() {
+                                            due.lower(&tuple, &pseq.due_state(Some(&tup)), &mut obs_seq);
+                                        }
+                                        ranges_to_result(tup, vals, &mut results);
                                     }
-                                    ranges_to_result(tup, vals, &mut results);
-                                }
-                                // A new key is filed; an alpha below an existing
-                                // key's first one moves its window down.
-                                if is_new {
-                                    due.file(tuple.clone(), &pseq.due_state(None), &mut obs_seq);
-                                } else if moved_down(first_alpha, pseq.first_alpha()) {
-                                    due.lower(&tuple, &pseq.due_state(None), &mut obs_seq);
-                                }
+                                    // A new key is filed; an alpha below an existing
+                                    // key's first one moves its window down.
+                                    if entry == Entry::New {
+                                        due.file(tuple.clone(), &pseq.due_state(None), &mut obs_seq);
+                                    } else if moved_down(first_alpha, pseq.first_alpha()) {
+                                        due.lower(&tuple, &pseq.due_state(None), &mut obs_seq);
+                                    }
+                                });
                             }
                         }
                     });
@@ -847,24 +842,17 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let key_assignments =
                                     split_keys_values(tuple.clone(), &rhs_index_location);
-                                let is_new = !alphas.contains_key(&key_assignments);
-                                if is_new {
-                                    alphas.insert(
-                                        key_assignments.clone(),
-                                        init_overlap_free_partial_since(interval),
-                                    );
-                                }
-
-                                let pseq = alphas.get_mut(&key_assignments).unwrap();
-                                let vals = pseq.insert_betas(&tuple, &sats, &mut obs_seq);
-                                // A new key is filed; a beta moves an existing
-                                // key's window down by its own subscriber's items
-                                // alone.
-                                if is_new {
-                                    due.file(key_assignments.clone(), &pseq.due_state(None), &mut obs_seq);
-                                } else {
-                                    due.lower(&key_assignments, &pseq.due_state(Some(&tuple)), &mut obs_seq);
-                                }
+                                let vals = alphas.upsert(&key_assignments, || init_overlap_free_partial_since(interval), |pseq, entry| {
+                                    let vals = pseq.insert_betas(&tuple, &sats, &mut obs_seq);
+                                    // A new key is filed; a beta moves an existing
+                                    // key's window down by its own subscriber's items
+                                    // alone.
+                                    match entry {
+                                        Entry::New => due.file(key_assignments.clone(), &pseq.due_state(None), &mut obs_seq),
+                                        Entry::Existing => due.lower(&key_assignments, &pseq.due_state(Some(&tuple)), &mut obs_seq),
+                                    }
+                                    vals
+                                });
                                 ranges_to_result(tuple, vals, &mut results);
                             }
                         }
@@ -898,7 +886,8 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // input's included, covers.
                     let ports = [lhs_frontier.frontier(), rhs_frontier.frontier()];
                     all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::DATA);
-                    due.clean(&all, &mut alphas, None, &mut obs_seq);
+                    let (states, agenda) = alphas.raw_parts_for_due_clean();
+                    due.clean(&all, states, agenda, &mut obs_seq);
 
                     // Downgrade after every emission of this activation to the
                     // owed HULLS, so gaps in any input pass THROUGH instead of
@@ -1675,8 +1664,10 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         options: OperatorOptions,
     ) -> MonitorReturn<'scope, TDataTime> {
         let mut obs_seq = ObservationSequence::new(options.lookup().in_trace());
-        let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> =
-            HashMap::with_capacity_and_hasher(8, Default::default());
+        // Every key's state; PREVIOUS visits every key at every time message,
+        // so the store keeps no agenda.
+        let mut betas: KeyedStore<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> =
+            KeyedStore::new(false);
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
         // Whether the operand reads the LETPAST feedback; PREVIOUS shifts by
         // one either way.
@@ -1729,7 +1720,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             obs_seq.name(&m);
 
                             let relevant_range = step_selector(&m);
-                            betas.iter_mut().for_each(|(tup, sats)| {
+                            betas.for_each_mut(|tup, sats| {
                                 let (old_min, old_max, old_n) = sats.min_max_len();
                                 let vals = sats.update(&mut obs_seq, relevant_range.clone());
                                 let (new_min, new_max, new_n) = sats.min_max_len();
@@ -1768,20 +1759,15 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             state_cleaner.register_time(time.time().clone());
                             notifier.register_time_point(tp);
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
-                                if !betas.contains_key(&tuple) {
-                                    betas.insert(
-                                        tuple.clone(),
-                                        init_overlap_free_past_prev(interval),
-                                    );
-                                }
+                                let vals = betas.upsert(&tuple, || init_overlap_free_past_prev(interval), |pseq, _| {
+                                    let (old_min, old_max, old_n) = pseq.min_max_len();
+                                    let vals = pseq.insert_betas(&sats, &mut obs_seq);
 
-                                let pseq = betas.get_mut(&tuple).unwrap();
-                                let (old_min, old_max, old_n) = pseq.min_max_len();
-                                let vals = pseq.insert_betas(&sats, &mut obs_seq);
-
-                                let (new_min, new_max, new_n) = pseq.min_max_len();
-                                state_cleaner
-                                    .update_range(old_min, old_max, new_min, new_max, old_n, new_n);
+                                    let (new_min, new_max, new_n) = pseq.min_max_len();
+                                    state_cleaner
+                                        .update_range(old_min, old_max, new_min, new_max, old_n, new_n);
+                                    vals
+                                });
 
                                 if !vals.is_empty() {
                                     ranges_to_result(tuple, vals, &mut results);
@@ -2166,8 +2152,10 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         );
 
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
-        let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> =
-            HashMap::with_capacity_and_hasher(8, Default::default());
+        // Every key's state. The store keeps no agenda: every key emits at
+        // every time message (the note above `once_infinite`).
+        let mut betas: KeyedStore<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> =
+            KeyedStore::new(false);
 
         let output_stream = self.past_binary_frontier(
             time_stream,
@@ -2207,7 +2195,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                             // A window without an end reaches up to the last
                             // time point of the message.
-                            betas.iter_mut().for_each(|(tuple, beta)| {
+                            betas.for_each_mut(|tuple, beta| {
                                 let vals = beta.update(&mut obs_seq, m.hi..m.hi);
                                 if !vals.is_empty() {
                                     ranges_to_result(tuple.clone(), vals, &mut results);
@@ -2227,17 +2215,10 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             }
                             notifier.register_time_point(tp);
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
-                                if !betas.contains_key(&tuple) {
-                                    betas.insert(
-                                        tuple.clone(),
-                                        init_overlap_free_past_once(interval),
-                                    );
-                                }
-
-                                let beta = betas.get_mut(&tuple).unwrap();
-
-                                beta.set_max_tp(max(named.highest().unwrap_or(0), get_last_elem(&sats)));
-                                let vals = insert_once_record(beta.as_mut(), interval, &sats, &mut obs_seq);
+                                let vals = betas.upsert(&tuple, || init_overlap_free_past_once(interval), |beta, _| {
+                                    beta.set_max_tp(max(named.highest().unwrap_or(0), get_last_elem(&sats)));
+                                    insert_once_record(beta.as_mut(), interval, &sats, &mut obs_seq)
+                                });
                                 if !vals.is_empty() {
                                     ranges_to_result(tuple, vals, &mut results);
                                 }
@@ -2317,8 +2298,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         let mut aggreg: HashMap<Valuation, GroupAggregationSeqs> = HashMap::default();
 
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
-        let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> =
-            HashMap::with_capacity_and_hasher(8, Default::default());
+        // Every key's state, in a store without an agenda.
+        let mut betas: KeyedStore<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> =
+            KeyedStore::new(false);
         // EXPIRY AGENDA: EXCLUDED (Wave 3, by measurement). This operator bumps
         // every receiving key's ceiling to the GLOBAL highest_tp via
         // `set_max_tp(max(highest_tp, ...))` below, so the agenda's band
@@ -2369,7 +2351,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             obs_seq.name(&m);
 
                             if let Some(relevant_range) = once_message_selector(&m, interval, &mut obs_seq) {
-                                betas.iter_mut().for_each(|(tuple, beta)| {
+                                betas.for_each_mut(|tuple, beta| {
                                     let before = once_due::mark(beta.as_ref());
                                     let vals = beta.update(&mut obs_seq, relevant_range.clone());
                                     // Placing a parked beta can start a run ahead of the key's first.
@@ -2394,7 +2376,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             }
                             // A timestamp can make window ends known.
                             if let Some(due) = due.as_mut() {
-                                due.dated(m.ts_hi(), &mut betas, &mut obs_seq);
+                                due.dated(m.ts_hi(), betas.raw_parts_for_due_clean().0, &mut obs_seq);
                             }
                         }
                     });
@@ -2405,27 +2387,19 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         }
                         if let Some((_, _)) = time.time().bounds() {
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
-                                let is_new = !betas.contains_key(&tuple);
-                                if is_new {
-                                    betas.insert(
-                                        tuple.clone(),
-                                        init_overlap_free_past_once(interval),
-                                    );
-                                }
-
-                                let beta = betas.get_mut(&tuple).unwrap();
-                                beta.set_max_tp(max(named.highest().unwrap_or(0), get_last_elem(&sats)));
-                                let before = once_due::mark(beta.as_ref());
-                                let vals = insert_once_record(beta.as_mut(), interval, &sats, &mut obs_seq);
-                                if let Some(due) = due.as_mut() {
-                                    if is_new {
-                                        due.file(tuple.clone(), beta.as_ref(), &mut obs_seq);
-                                    } else {
-                                        // An older beta can arrive after the key was filed.
-                                        due.touched(&tuple, before, beta.as_ref(), &mut obs_seq);
+                                let vals = betas.upsert(&tuple, || init_overlap_free_past_once(interval), |beta, entry| {
+                                    beta.set_max_tp(max(named.highest().unwrap_or(0), get_last_elem(&sats)));
+                                    let before = once_due::mark(beta.as_ref());
+                                    let vals = insert_once_record(beta.as_mut(), interval, &sats, &mut obs_seq);
+                                    if let Some(due) = due.as_mut() {
+                                        match entry {
+                                            Entry::New => due.file(tuple.clone(), beta.as_ref(), &mut obs_seq),
+                                            // An older beta can arrive after the key was filed.
+                                            Entry::Existing => due.touched(&tuple, before, beta.as_ref(), &mut obs_seq),
+                                        }
                                     }
-                                }
-
+                                    vals
+                                });
 
                                 if !vals.is_empty() {
                                     aggreg
@@ -2542,7 +2516,8 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // was read before the erosion: `due` is set exactly for a
                     // finite window.
                     if let Some(due) = due.as_mut() {
-                        due.clean(&all, &mut betas, None, &mut obs_seq);
+                        let (states, agenda) = betas.raw_parts_for_due_clean();
+                        due.clean(&all, states, agenda, &mut obs_seq);
                     }
 
                     // Publish the owed HULLS as the last statement of the
@@ -2627,8 +2602,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         let mut aggreg: HashMap<Valuation, GroupAggregationSeqs> = HashMap::default();
 
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
-        let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> =
-            HashMap::with_capacity_and_hasher(8, Default::default());
+        // Every key's state, in a store without an agenda.
+        let mut betas: KeyedStore<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> =
+            KeyedStore::new(false);
         // EXPIRY AGENDA: EXCLUDED (Wave 3, by measurement). This operator bumps
         // every receiving key's ceiling to the GLOBAL highest_tp via
         // `set_max_tp(max(highest_tp, ...))` below, so the agenda's band
@@ -2698,7 +2674,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             obs_seq.name(&m);
 
                             if let Some(relevant_range) = once_message_selector_in_letpast(&m, interval, &mut obs_seq) {
-                                betas.iter_mut().for_each(|(tuple, beta)| {
+                                betas.for_each_mut(|tuple, beta| {
                                     let (old_min, old_max, old_n) = beta.min_max_len();
                                     let vals = beta.update(&mut obs_seq, relevant_range.clone());
                                     let (new_min, new_max, new_n) = beta.min_max_len();
@@ -2729,22 +2705,16 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 caps.insert(cap);
                             }
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
-                                if !betas.contains_key(&tuple) {
-                                    betas.insert(
-                                        tuple.clone(),
-                                        init_overlap_free_past_once(interval),
-                                    );
-                                }
+                                let vals = betas.upsert(&tuple, || init_overlap_free_past_once(interval), |beta, _| {
+                                    beta.set_max_tp(max(named.highest().unwrap_or(0), get_last_elem(&sats)));
+                                    let (old_min, old_max, old_n) = beta.min_max_len();
+                                    let vals = insert_once_record(beta.as_mut(), interval, &sats, &mut obs_seq);
 
-                                let beta = betas.get_mut(&tuple).unwrap();
-                                beta.set_max_tp(max(named.highest().unwrap_or(0), get_last_elem(&sats)));
-                                let (old_min, old_max, old_n) = beta.min_max_len();
-                                let vals = insert_once_record(beta.as_mut(), interval, &sats, &mut obs_seq);
-
-                                let (new_min, new_max, new_n) = beta.min_max_len();
-                                state_cleaner
-                                    .update_range(old_min, old_max, new_min, new_max, old_n, new_n);
-
+                                    let (new_min, new_max, new_n) = beta.min_max_len();
+                                    state_cleaner
+                                        .update_range(old_min, old_max, new_min, new_max, old_n, new_n);
+                                    vals
+                                });
 
                                 if !vals.is_empty() {
                                     aggreg
