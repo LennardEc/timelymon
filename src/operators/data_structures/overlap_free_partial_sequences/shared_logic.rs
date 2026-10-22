@@ -1,3 +1,4 @@
+use crate::core::high_water::{fold_max, fold_min};
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::AntiIntervals;
 use crate::operators::data_structures::runs::fold::Pending;
@@ -40,20 +41,14 @@ pub fn select_parked(parked: &Parked<StretchBound>, band: Band, iv: Intervals) -
     parked.band(band, lo, hi)
 }
 
+/// Folds `val` into `_min` as a minimum (`fold_min`).
 pub fn _minimum(_min: &mut Option<usize>, val: usize) {
-    let new = match _min {
-        None => val,
-        Some(x) => min(*x, val),
-    };
-    *_min = Some(new);
+    *_min = fold_min(*_min, val);
 }
 
+/// Folds `val` into `_max` as a maximum (`fold_max`).
 pub fn _maximum(_max: &mut Option<usize>, val: usize) {
-    let new = match _max {
-        None => val,
-        Some(x) => max(*x, val),
-    };
-    *_max = Some(new);
+    *_max = fold_max(*_max, val);
 }
 
 /// Shared core of every variant's `clean_up`: scan the (tp-ordered) prefix of

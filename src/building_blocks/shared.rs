@@ -1,17 +1,3 @@
-use std::cmp::{max, min};
-
-pub fn min_opt(option: Option<usize>, val: usize) -> Option<usize> {
-    if let Some(curr) = option {
-        Some(min(curr, val))
-    } else {
-        Some(val)
-    }
-}
-
-pub fn max_opt(option: Option<usize>, val: usize) -> Option<usize> {
-    if let Some(curr) = option {
-        Some(max(curr, val))
-    } else {
-        Some(val)
-    }
-}
+// The folds of an optional lowest and highest value, under the names the
+// notificators and the state cleaners call them by.
+pub use crate::core::high_water::{fold_max as max_opt, fold_min as min_opt};

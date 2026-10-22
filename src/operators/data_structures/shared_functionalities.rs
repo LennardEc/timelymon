@@ -1,24 +1,13 @@
-use std::cmp::{max, min};
+use std::cmp::min;
 
-pub fn max_tp(opt: Option<usize>, tp: usize) -> Option<usize> {
-    match opt {
-        None => Some(tp),
-        Some(x) => Some(max(x, tp)),
-    }
-}
+// The folds of an optional highest and lowest time point, under the names
+// the temporal structures call them by.
+pub use crate::core::high_water::{fold_max as max_tp, fold_min as min_tp};
 
+/// `opt` with `tp` folded in as a maximum (`max_tp`), and whether `tp` lies
+/// above every value folded in before.
 pub fn new_max_tp(opt: Option<usize>, tp: usize) -> (bool, Option<usize>) {
-    match opt {
-        None => (true, Some(tp)),
-        Some(x) => (tp > x, Some(max(x, tp))),
-    }
-}
-
-pub fn min_tp(opt: Option<usize>, tp: usize) -> Option<usize> {
-    match opt {
-        None => Some(tp),
-        Some(x) => Some(min(x, tp)),
-    }
+    (opt.is_none_or(|x| tp > x), max_tp(opt, tp))
 }
 
 /// The lowest position at which the window lets the record of the beta at
