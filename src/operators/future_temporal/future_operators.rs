@@ -2173,7 +2173,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         }
                         // Invariant probe on the published floor: nothing may
                         // remain parked below it.
-                        if std::env::var_os("TIMELYMON_PARKPROBE").is_some() {
+                        if crate::core::diag::diag().park_probe {
                             let parked = aggreg
                                 .values()
                                 .filter_map(|agg| agg.lowest_pending_tp())
@@ -2620,7 +2620,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     // hypothesis under test is that at wedge time one worker
                     // still holds an un-downgraded capability while its peer
                     // has already exited.
-                    if std::env::var_os("TIMELYMON_NUCAP").is_some() {
+                    if crate::core::diag::diag().nucap {
                         // Log ONLY the suspicious state, not every activation:
                         // all three inputs drained (frontier empty => no more
                         // input can ever arrive) while this operator STILL

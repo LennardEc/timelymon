@@ -11,10 +11,30 @@ pub struct Diag {
     /// input's tail, whose gap below would reach past that tail if a reader
     /// did not clip it there (`SettledView::reread`).
     pub clamp_hit: bool,
+    /// `TIMELYMON_COVERPROBE`: report a covering emission whose payload is
+    /// relabelled up to the floor of the lowest open element (`cover_target`),
+    /// and, in a partitioned emission, a span that no held capability covers
+    /// and a span for which no cover can be minted at all.
+    pub cover_probe: bool,
+    /// `TIMELYMON_PARKPROBE`: report an aggregate of the EVENTUALLY
+    /// aggregation that is still parked below the floor the operator
+    /// publishes.
+    pub park_probe: bool,
+    /// `TIMELYMON_NUCAP`: report a NOT UNTIL that still holds its capability
+    /// once all three of its inputs are drained.
+    pub nucap: bool,
 }
 
 /// The probes of this process, read from the environment on first use.
 pub fn diag() -> &'static Diag {
     static DIAG: OnceLock<Diag> = OnceLock::new();
-    DIAG.get_or_init(|| Diag { clamp_hit: std::env::var_os("TIMELYMON_CLAMPHIT").is_some() })
+    DIAG.get_or_init(|| {
+        let on = |name: &str| std::env::var_os(name).is_some();
+        Diag {
+            clamp_hit: on("TIMELYMON_CLAMPHIT"),
+            cover_probe: on("TIMELYMON_COVERPROBE"),
+            park_probe: on("TIMELYMON_PARKPROBE"),
+            nucap: on("TIMELYMON_NUCAP"),
+        }
+    })
 }

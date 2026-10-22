@@ -1573,7 +1573,7 @@ pub fn cover_target<I: IntoIterator<Item = (usize, usize)>>(
         // and abort the worker -- silent until it aborts, and on a LETPAST
         // cycle the waiver's stated precondition (terminal consumers) does not
         // hold at all.
-        if lo2 != lo && std::env::var_os("TIMELYMON_COVERPROBE").is_some() {
+        if lo2 != lo && crate::core::diag::diag().cover_probe {
             eprintln!("[CLAMP] payload [{lo},{hi}] relabelled to [{lo2},{hi2}] els={els:?}");
         }
         Some(TDataTime::covering(lo2, hi2))
@@ -2053,7 +2053,7 @@ pub fn emit_cover_partitioned(
             // env-gated print rather than a debug_assert because HEAD relies on
             // this path today; the fix that removes that reliance is verified by
             // requiring this to stay silent.
-            if std::env::var_os("TIMELYMON_COVERPROBE").is_some() {
+            if crate::core::diag::diag().cover_probe {
                 eprintln!(
                     "[WAIVER] uncovered span [{lo},{hi}] caps={:?}",
                     caps.iter().map(|c| c.time().clone()).collect::<Vec<_>>()
@@ -2070,7 +2070,7 @@ pub fn emit_cover_partitioned(
         if let Some(cap) = cap {
             out.push((cap, bucket));
         } else {
-            if std::env::var_os("TIMELYMON_COVERPROBE").is_some() {
+            if crate::core::diag::diag().cover_probe {
                 eprintln!("[DROPPED] span [{lo},{hi}] caps={:?}",
                     caps.iter().map(|c| c.time().clone()).collect::<Vec<_>>());
             }
