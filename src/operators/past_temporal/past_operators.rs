@@ -538,7 +538,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         if let Some(m) = TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))) {
                             obs_seq.name(&m);
                             if !sweeps && !cfg!(test) {
-                                due.dated(m.ts_hi(), alphas.raw_parts_for_due_clean().0, &mut obs_seq);
+                                due.dated(m.ts_hi(), &mut alphas, &mut obs_seq);
                                 return;
                             }
 
@@ -577,7 +577,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 }
                             }
                             // A window whose end waited for this date.
-                            due.dated(m.ts_hi(), alphas.raw_parts_for_due_clean().0, &mut obs_seq);
+                            due.dated(m.ts_hi(), &mut alphas, &mut obs_seq);
                         }
                     });
 
@@ -669,8 +669,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // agenda entry at its slot.
                     let ports = [lhs_frontier.frontier(), rhs_frontier.frontier()];
                     all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::DATA);
-                    let (states, agenda) = alphas.raw_parts_for_due_clean();
-                    due.clean(&all, states, agenda, &mut obs_seq);
+                    due.clean(&all, &mut alphas, &mut obs_seq);
 
                     // Downgrade after every emission of this activation to the
                     // owed HULLS, so gaps in any input pass THROUGH instead of
@@ -801,7 +800,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 }
                             }
                             // A window whose end waited for this date.
-                            due.dated(m.ts_hi(), alphas.raw_parts_for_due_clean().0, &mut obs_seq);
+                            due.dated(m.ts_hi(), &mut alphas, &mut obs_seq);
                         }
                     });
 
@@ -886,8 +885,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // input's included, covers.
                     let ports = [lhs_frontier.frontier(), rhs_frontier.frontier()];
                     all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::DATA);
-                    let (states, agenda) = alphas.raw_parts_for_due_clean();
-                    due.clean(&all, states, agenda, &mut obs_seq);
+                    due.clean(&all, &mut alphas, &mut obs_seq);
 
                     // Downgrade after every emission of this activation to the
                     // owed HULLS, so gaps in any input pass THROUGH instead of
@@ -1023,7 +1021,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             notifier.register_time_points(m.lo, m.hi);
                             obs_seq.name(&m);
                             if !sweeps && !cfg!(test) {
-                                due.dated(m.ts_hi(), alphas.raw_parts_for_due_clean().0, &mut obs_seq);
+                                due.dated(m.ts_hi(), &mut alphas, &mut obs_seq);
                                 return;
                             }
 
@@ -1070,7 +1068,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 }
                             }
                             // A window whose end waited for this date.
-                            due.dated(m.ts_hi(), alphas.raw_parts_for_due_clean().0, &mut obs_seq);
+                            due.dated(m.ts_hi(), &mut alphas, &mut obs_seq);
                         }
                     });
 
@@ -1219,8 +1217,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // settled set of the inputs, the time input's included,
                     // covers (`all`, read before the erosion). A visit keeps the
                     // visited key's agenda entry at its slot.
-                    let (states, agenda) = alphas.raw_parts_for_due_clean();
-                    due.clean(&all, states, agenda, &mut obs_seq);
+                    due.clean(&all, &mut alphas, &mut obs_seq);
 
                     notificator.for_each(
                         &[&time_frontier, &lhs_frontier, &rhs_frontier],
@@ -1405,7 +1402,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 }
                             }
                             // A window whose end waited for this date.
-                            due.dated(m.ts_hi(), alphas.raw_parts_for_due_clean().0, &mut obs_seq);
+                            due.dated(m.ts_hi(), &mut alphas, &mut obs_seq);
                         }
                     });
 
@@ -1605,8 +1602,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // settled set of the inputs, the time input's included,
                     // covers (`all`, read before the erosion). A visit keeps the
                     // visited key's agenda entry at its slot.
-                    let (states, agenda) = alphas.raw_parts_for_due_clean();
-                    due.clean(&all, states, agenda, &mut obs_seq);
+                    due.clean(&all, &mut alphas, &mut obs_seq);
 
                     // Tail over time+lhs only (the rhs can carry the LETPAST
                     // feedback; a tail waiting on the loop's own output
@@ -1950,7 +1946,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             obs_seq.name(&m);
                             // A timestamp can make window ends known (tp = ts
                             // knows them all from the start).
-                            due.dated(m.ts_hi(), betas.raw_parts_for_due_clean().0, &mut obs_seq);
+                            due.dated(m.ts_hi(), &mut betas, &mut obs_seq);
                             if !sweeps && !cfg!(test) {
                                 return;
                             }
@@ -2052,8 +2048,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // sweep reads it).
                     let ports = [data_frontier.frontier()];
                     all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::ALPHA);
-                    let (states, agenda) = betas.raw_parts_for_due_clean();
-                    due.clean(&all, states, agenda, &mut obs_seq);
+                    due.clean(&all, &mut betas, &mut obs_seq);
 
                     // Downgrade after every emission of this activation to the
                     // owed HULLS: the dilated claims of the inputs' live
@@ -2376,7 +2371,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             }
                             // A timestamp can make window ends known.
                             if let Some(due) = due.as_mut() {
-                                due.dated(m.ts_hi(), betas.raw_parts_for_due_clean().0, &mut obs_seq);
+                                due.dated(m.ts_hi(), &mut betas, &mut obs_seq);
                             }
                         }
                     });
@@ -2516,8 +2511,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // was read before the erosion: `due` is set exactly for a
                     // finite window.
                     if let Some(due) = due.as_mut() {
-                        let (states, agenda) = betas.raw_parts_for_due_clean();
-                        due.clean(&all, states, agenda, &mut obs_seq);
+                        due.clean(&all, &mut betas, &mut obs_seq);
                     }
 
                     // Publish the owed HULLS as the last statement of the
@@ -3001,7 +2995,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             if !(interval.is_infinite() && interval.get_start() == 0) {
                                 obs_seq.name(&m);
                                 // A window whose end waited for this timestamp.
-                                due.dated(m.ts_hi(), alphas.raw_parts_for_due_clean().0, &mut obs_seq);
+                                due.dated(m.ts_hi(), &mut alphas, &mut obs_seq);
                             }
                         }
                     });
@@ -3163,8 +3157,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // design.
                     let ports = [lhs_frontier.frontier(), rhs_frontier.frontier()];
                     all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::DATA);
-                    let (states, agenda) = alphas.raw_parts_for_due_clean();
-                    due.clean(&all, states, agenda, &mut obs_seq);
+                    due.clean(&all, &mut alphas, &mut obs_seq);
 
                     // Last statement on purpose: every emission above minted
                     // from the pre-downgrade set. None (no floors anywhere)

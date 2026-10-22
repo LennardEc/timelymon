@@ -164,10 +164,10 @@ impl<K: AgendaKey> KeyAgenda<K> {
         }
     }
 
-    /// The pairs (slot, key) themselves, for the store's transitional
-    /// hand-over to the clean-up (`KeyedStore::raw_parts_for_due_clean`).
-    pub(super) fn raw_pairs(&mut self) -> &mut BTreeSet<(usize, K)> {
-        &mut self.slots
+    /// The pairs (slot, key), for the tests of the store.
+    #[cfg(test)]
+    pub(super) fn pairs(&self) -> &BTreeSet<(usize, K)> {
+        &self.slots
     }
 
     /// Visits, in the agenda's order, the keys filed at `lo` or above whose

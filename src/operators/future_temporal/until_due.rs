@@ -811,7 +811,7 @@ mod until_due_tests {
                 got.extend(g);
                 want.extend(w);
                 let f = frontier(&[(0, 0), open(tp + 1)]);
-                due.clean_frontiers(&[f.borrow()], &mut store, None, &mut obs);
+                due.clean_frontiers(&[f.borrow()], &mut store, &mut obs);
                 assert_eq!(due.len(), store.len());
                 most = most.max(store.len());
             }
@@ -861,7 +861,7 @@ mod until_due_tests {
             want.extend(w);
         }
         let f = frontier(&[(18, 18), open(81)]);
-        due.clean_frontiers(&[f.borrow()], &mut store, None, &mut obs);
+        due.clean_frontiers(&[f.borrow()], &mut store, &mut obs);
         assert!(store.contains_key(&key(5)), "the run reaching the island went");
         let (g, w) = feed_until((&mut store, &mut never), &mut due, (&mut obs, &mut obs_never), interval, 18, &[5], &[5]);
         got.extend(g);
@@ -872,7 +872,7 @@ mod until_due_tests {
         assert_eq!(got, (10..=30).map(|p| (p, 5)).collect::<Vec<_>>());
         // the island settles: the key goes
         let f = frontier(&[open(81)]);
-        due.clean_frontiers(&[f.borrow()], &mut store, None, &mut obs);
+        due.clean_frontiers(&[f.borrow()], &mut store, &mut obs);
         assert!(!store.contains_key(&key(5)));
     }
 
@@ -896,13 +896,13 @@ mod until_due_tests {
         store.insert(key(1), seq);
         due.register_time(&TDataTime::TimePoint(20));
         let f = frontier(&[open(21)]);
-        due.clean_frontiers(&[f.borrow()], &mut store, None, &mut obs);
+        due.clean_frontiers(&[f.borrow()], &mut store, &mut obs);
         assert!(store.contains_key(&key(1)), "removed with its window's end unknown");
         obs.insert(21, 30);
         due.register_time(&TDataTime::TimePoint(21));
         due.dated(30, &mut store, &mut obs);
         let f = frontier(&[open(22)]);
-        due.clean_frontiers(&[f.borrow()], &mut store, None, &mut obs);
+        due.clean_frontiers(&[f.borrow()], &mut store, &mut obs);
         assert!(!store.contains_key(&key(1)));
     }
 
@@ -938,7 +938,7 @@ mod until_due_tests {
                 store.insert(key(7), seq);
                 // the hole above the alphas settles too
                 let f = frontier(&[open(5)]);
-                due.clean_frontiers(&[f.borrow()], &mut store, None, &mut obs);
+                due.clean_frontiers(&[f.borrow()], &mut store, &mut obs);
                 let flushed = store
                     .get_mut(&key(7))
                     .map(|seq| seq.flush_parked(&mut obs))
@@ -973,7 +973,7 @@ mod until_due_tests {
         // 15 is live: an alpha there would join the runs
         let f = frontier(&[(15, 15), open(61)]);
         for _ in 0..3 {
-            due.clean_frontiers(&[f.borrow()], &mut store, None, &mut obs);
+            due.clean_frontiers(&[f.borrow()], &mut store, &mut obs);
         }
         let seq = store.get(&key(1)).unwrap();
         assert_eq!(seq.oldest_tp(), Some(10), "state went while the island could still join it");
@@ -981,7 +981,7 @@ mod until_due_tests {
         // the alphas at 10..14 lie between 9 and 15
         let f = frontier(&[open(61)]);
         for _ in 0..3 {
-            due.clean_frontiers(&[f.borrow()], &mut store, None, &mut obs);
+            due.clean_frontiers(&[f.borrow()], &mut store, &mut obs);
         }
         assert!(!store.contains_key(&key(1)));
     }
@@ -1073,7 +1073,7 @@ mod until_due_tests {
                     got.extend(g);
                     want.extend(w);
                     let f = frontier(&[(island, island), open(tp + 1)]);
-                    due.clean_frontiers(&[f.borrow()], &mut store, None, &mut obs);
+                    due.clean_frontiers(&[f.borrow()], &mut store, &mut obs);
                     assert_eq!(due.len(), store.len());
                     most = most.max(store.len());
                 }
@@ -1106,7 +1106,7 @@ mod until_due_tests {
         let swept = alpha.cut(0);
         let _ = feed_neg((&mut store, &mut never), &mut due, (&mut obs, &mut obs_never), interval, 50, &[3], &[], &swept);
         let f = frontier(&[(55, 55), open(101)]);
-        due.clean_frontiers(&[f.borrow()], &mut store, None, &mut obs);
+        due.clean_frontiers(&[f.borrow()], &mut store, &mut obs);
         assert!(store.contains_key(&key(3)), "a presence a live beta can read went");
         let alpha = view_of(&[open(101)]);
         let swept = alpha.cut(0);

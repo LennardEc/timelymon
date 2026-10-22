@@ -136,9 +136,9 @@ use crate::operators::data_structures::types::CleanUp;
 use crate::parser::formula_syntax_tree::Constant;
 use crate::progress::settled::{SettledCut, TimedView};
 use crate::state::agenda::AgendaSlot;
+use crate::state::store::KeyedStore;
 use crate::timeunits::TimeInterval;
 use crate::types::TDataTime;
-use std::collections::BTreeSet;
 
 /// What a due-window visit needs from a key's state. A visit that moves the
 /// state's slot (`AgendaSlot`) refiles the key in the operator's time-path
@@ -179,6 +179,47 @@ pub(crate) trait DueSeq: AgendaSlot {
     fn first_read(&mut self) -> Option<usize> {
         None
     }
+}
+
+/// The keyed states the due windows visit (`DueClean::clean`,
+/// `DueClean::dated`): an operator's `KeyedStore`, which refiles a visited key
+/// in its agenda when the visit moved its slot, and in the tests a map without
+/// an agenda.
+pub(crate) trait DueStates<S: ?Sized> {
+    /// Runs `f` on the state of `key` and keeps the key when it returns true;
+    /// otherwise the key goes. `None` when no state is held for `key`.
+    fn visit(&mut self, key: &Vec<Constant>, f: impl FnOnce(&mut S) -> bool) -> Option<bool>;
+}
+
+impl<S: AgendaSlot + ?Sized> DueStates<S> for KeyedStore<Vec<Constant>, Box<S>> {
+    fn visit(&mut self, key: &Vec<Constant>, f: impl FnOnce(&mut S) -> bool) -> Option<bool> {
+        self.retain_key(key, |state| f(state.as_mut()))
+    }
+}
+
+#[cfg(test)]
+impl<S: ?Sized> DueStates<S> for HashMap<Vec<Constant>, Box<S>> {
+    fn visit(&mut self, key: &Vec<Constant>, f: impl FnOnce(&mut S) -> bool) -> Option<bool> {
+        let keep = f(self.get_mut(key)?.as_mut());
+        if !keep {
+            self.remove(key);
+        }
+        Some(keep)
+    }
+}
+
+/// What becomes of a visited key in the due index, applied once the visit is
+/// through (`DueClean::clean`).
+enum Filing {
+    /// The key goes.
+    Release,
+    /// The key is filed under this window.
+    Under(Option<DueWindow>),
+    /// The clean-up rule ran on the key up to `high` and kept it: it is
+    /// filed under `window`, reaching the pacing floor after the visit,
+    /// which a bounded window has computed in the visit (`floor`) and an
+    /// unbounded one takes from the index (`DueClean::unbounded_floor`).
+    Paced { window: Option<DueWindow>, high: usize, removed: bool, floor: Option<Finish> },
 }
 
 /// The end of a window that reaches timestamp `ts`: the last time point that
@@ -591,55 +632,63 @@ impl DueClean {
     pub(crate) fn dated<S: DueSeq + ?Sized>(
         &mut self,
         ts: usize,
-        alphas: &mut HashMap<Vec<Constant>, Box<S>>,
+        states: &mut impl DueStates<S>,
         obs_seq: &mut ObservationSequence,
     ) {
         let mut ids = std::mem::take(&mut self.ids);
         self.index.wake(ts, &mut ids);
         for id in ids.drain(..) {
-            let Some(alpha) = alphas.get_mut(self.index.key(id)) else {
+            // The visit computes the key's floor and window from its state;
+            // the index files the key once the visit is through.
+            let mut filing = None;
+            states.visit(self.index.key(id), |alpha| {
+                let floor = match self.floor[id as usize] {
+                    Finish::Unknown { wake } if wake <= ts => finish_by_ts(obs_seq, wake - 1),
+                    floor => floor,
+                };
+                let window = alpha.due_window(obs_seq);
+                filing = Some((floor, self.filed_now(alpha, window)));
+                true
+            });
+            let Some((floor, window)) = filing else {
                 let key = self.index.release(id);
                 self.key_ids.remove(&key);
                 continue;
             };
-            let floor = match self.floor[id as usize] {
-                Finish::Unknown { wake } if wake <= ts => finish_by_ts(obs_seq, wake - 1),
-                floor => floor,
-            };
             self.floor[id as usize] = floor;
-            let window = alpha.due_window(obs_seq);
-            let window = self.filed_now(alpha.as_mut(), window);
             self.index.refile(id, window.map(|w| w.reaching(floor)));
         }
         self.ids = ids;
     }
 
-    /// The pacing floor after a visit at `high`: half a window past `high`'s
-    /// timestamp for a bounded window; for an unbounded one as far past
-    /// `high` as the key has gone unchanged, or one time point when the visit
-    /// removed something.
-    fn floor_after(&mut self, id: u32, high: usize, removed: bool, obs_seq: &mut ObservationSequence) -> Finish {
-        match self.window_end {
-            Some(b) => match obs_seq.new_associated_interval_tp(high) {
-                Some((ts, _)) => finish_by_ts(obs_seq, ts + self.pace_ts(b)),
-                None => Finish::At(high + 1),
-            },
-            None => {
-                let pace = if removed {
-                    self.index.renew(id, high);
-                    1
-                } else {
-                    self.index.age(id, high).max(1)
-                };
-                Finish::At(high + pace)
-            }
-        }
+    /// The pacing floor after a visit at `high` for a bounded window: half a
+    /// window past `high`'s timestamp. `None` for an unbounded window, whose
+    /// floor the index gives (`unbounded_floor`).
+    fn bounded_floor(&self, high: usize, obs_seq: &mut ObservationSequence) -> Option<Finish> {
+        let b = self.window_end?;
+        Some(match obs_seq.new_associated_interval_tp(high) {
+            Some((ts, _)) => finish_by_ts(obs_seq, ts + self.pace_ts(b)),
+            None => Finish::At(high + 1),
+        })
+    }
+
+    /// The pacing floor after a visit at `high` for an unbounded window: as
+    /// far past `high` as the key has gone unchanged, or one time point when
+    /// the visit removed something.
+    fn unbounded_floor(&mut self, id: u32, high: usize, removed: bool) -> Finish {
+        let pace = if removed {
+            self.index.renew(id, high);
+            1
+        } else {
+            self.index.age(id, high).max(1)
+        };
+        Finish::At(high + pace)
     }
 
     /// Visit the keys whose window the settled set of the operator's inputs
-    /// (`view`) covers: apply the clean-up rule, drop emptied keys (also from
-    /// the time-path index, when there is one) and file the survivors under
-    /// their next window. Returns the settled set when a pass ran.
+    /// (`view`) covers: apply the clean-up rule, drop emptied keys (a store
+    /// takes them out of its agenda too) and file the survivors under their
+    /// next window. Returns the settled set when a pass ran.
     ///
     /// `view` reads the TIME input together with every data input (its type
     /// says so): a time point settled on the data inputs can still get its
@@ -659,8 +708,7 @@ impl DueClean {
     pub(crate) fn clean<'v, S: DueSeq + ?Sized>(
         &mut self,
         view: &'v TimedView,
-        alphas: &mut HashMap<Vec<Constant>, Box<S>>,
-        mut key_index: Option<&mut BTreeSet<(usize, Vec<Constant>)>>,
+        states: &mut impl DueStates<S>,
         obs_seq: &mut ObservationSequence,
     ) -> Option<SettledCut<'v>> {
         let cut = self.index.settled(view)?;
@@ -668,71 +716,67 @@ impl DueClean {
         let mut ids = std::mem::take(&mut self.ids);
         self.index.take_due(&cut, &mut ids);
         for id in ids.drain(..) {
-            let Some(alpha) = alphas.get_mut(self.index.key(id)) else {
-                let key = self.index.release(id);
-                self.key_ids.remove(&key);
-                continue;
-            };
-            let old_slot = alpha.slot();
-            let verdict = match self.index.window(id) {
-                Some(filed) => match alpha.due_window(obs_seq) {
-                    Some(now) if !now.settled_in(&cut) => {
-                        let now = self.filed(now, alpha.first_read());
-                        self.index.refile(id, Some(now.reaching(self.floor[id as usize])));
-                        CleanUp::Keep
-                    }
-                    now => {
-                        // `None`: nothing protected is left, the rule decides
-                        let w = now.unwrap_or(filed);
-                        let high = cut.bound_from(w.start) - 1;
-                        let oldest = alpha.oldest();
-                        let verdict = alpha.clean_up_at(w.start, high, &cut, obs_seq);
-                        if verdict == CleanUp::Keep {
-                            let removed = alpha.oldest() != oldest;
-                            let floor = self.floor_after(id, high, removed, obs_seq);
-                            self.floor[id as usize] = floor;
-                            let window = alpha.due_window(obs_seq);
-                            let window = self.filed_now(alpha.as_mut(), window);
-                            self.index.refile(id, window.map(|w| w.reaching(floor)));
-                        }
-                        verdict
-                    }
-                },
-                // Filed holding nothing: it goes unless state arrived since.
-                None => match alpha.due_window(obs_seq) {
-                    None => CleanUp::CleanUp,
-                    window => {
-                        let window = self.filed_now(alpha.as_mut(), window);
-                        self.index.refile(id, window);
-                        CleanUp::Keep
-                    }
-                },
-            };
-            if verdict == CleanUp::CleanUp {
-                let key = self.index.release(id);
-                let _ = alphas.remove(&key);
-                self.key_ids.remove(&key);
-                if let (Some(index), Some(slot)) = (key_index.as_deref_mut(), old_slot) {
-                    index.remove(&(slot, key));
+            // The visit runs the clean-up rule on the key's state, and the
+            // states drop the key or keep it; the index files a kept key once
+            // the visit is through.
+            let mut filing = Filing::Release;
+            states.visit(self.index.key(id), |alpha| {
+                filing = self.visit_due(id, alpha, &cut, obs_seq);
+                !matches!(filing, Filing::Release)
+            });
+            match filing {
+                Filing::Release => {
+                    let key = self.index.release(id);
+                    self.key_ids.remove(&key);
                 }
-                continue;
-            }
-            if let Some(index) = key_index.as_deref_mut() {
-                let alpha = alphas.get_mut(self.index.key(id)).expect("due clean: visited key");
-                let new_slot = alpha.slot();
-                if new_slot != old_slot {
-                    let key = self.index.key(id).clone();
-                    if let Some(slot) = old_slot {
-                        index.remove(&(slot, key.clone()));
-                    }
-                    if let Some(slot) = new_slot {
-                        index.insert((slot, key));
-                    }
+                Filing::Under(window) => self.index.refile(id, window),
+                Filing::Paced { window, high, removed, floor } => {
+                    let floor = floor.unwrap_or_else(|| self.unbounded_floor(id, high, removed));
+                    self.floor[id as usize] = floor;
+                    self.index.refile(id, window.map(|w| w.reaching(floor)));
                 }
             }
         }
         self.ids = ids;
         Some(cut)
+    }
+
+    /// The visit of due key `id`'s state (`clean`): the clean-up rule, or the
+    /// window the key's current state gives when it is not settled yet, and
+    /// how the index files the key after (`Filing::Release`: it goes).
+    fn visit_due<S: DueSeq + ?Sized>(
+        &self,
+        id: u32,
+        alpha: &mut S,
+        cut: &SettledCut,
+        obs_seq: &mut ObservationSequence,
+    ) -> Filing {
+        match self.index.window(id) {
+            Some(filed) => match alpha.due_window(obs_seq) {
+                Some(now) if !now.settled_in(cut) => {
+                    let now = self.filed(now, alpha.first_read());
+                    Filing::Under(Some(now.reaching(self.floor[id as usize])))
+                }
+                now => {
+                    // `None`: nothing protected is left, the rule decides
+                    let w = now.unwrap_or(filed);
+                    let high = cut.bound_from(w.start) - 1;
+                    let oldest = alpha.oldest();
+                    if alpha.clean_up_at(w.start, high, cut, obs_seq) == CleanUp::CleanUp {
+                        return Filing::Release;
+                    }
+                    let removed = alpha.oldest() != oldest;
+                    let floor = self.bounded_floor(high, obs_seq);
+                    let window = alpha.due_window(obs_seq);
+                    Filing::Paced { window: self.filed_now(alpha, window), high, removed, floor }
+                }
+            },
+            // Filed holding nothing: it goes unless state arrived since.
+            None => match alpha.due_window(obs_seq) {
+                None => Filing::Release,
+                window => Filing::Under(self.filed_now(alpha, window)),
+            },
+        }
     }
 
     /// `clean` under the frontiers `fs`, the time input's first, for the
@@ -741,11 +785,10 @@ impl DueClean {
     pub(crate) fn clean_frontiers<S: DueSeq + ?Sized>(
         &mut self,
         fs: &[timely::progress::frontier::AntichainRef<'_, TDataTime>],
-        alphas: &mut HashMap<Vec<Constant>, Box<S>>,
-        key_index: Option<&mut BTreeSet<(usize, Vec<Constant>)>>,
+        states: &mut impl DueStates<S>,
         obs_seq: &mut ObservationSequence,
     ) -> bool {
-        self.clean(&TimedView::read(fs), alphas, key_index, obs_seq).is_some()
+        self.clean(&TimedView::read(fs), states, obs_seq).is_some()
     }
 
     /// The last time point whose date no stored state reads any more: the
@@ -880,7 +923,7 @@ mod due_clean_tests {
 
     fn clean(due: &mut DueClean, store: &mut Store, obs: &mut ObservationSequence, live: &[(usize, usize)]) {
         let f = frontier(live);
-        due.clean_frontiers(&[f.borrow()], store, None, obs);
+        due.clean_frontiers(&[f.borrow()], store, obs);
     }
 
     /// A new key at every time point, each holding one beta, while time point
@@ -1029,7 +1072,7 @@ mod due_clean_tests {
         due.file(vec![Int(1)], Some(DueWindow::new(0, 0)));
         for tail in 1..=200 {
             let f = frontier(&[open(tail)]);
-            due.clean_frontiers(&[f.borrow()], &mut store, None, &mut obs);
+            due.clean_frontiers(&[f.borrow()], &mut store, &mut obs);
         }
         let visits = &store[&vec![Int(1)]].visits;
         assert_eq!(visits, &vec![0, 1, 2, 4, 8, 16, 32, 64, 128]);
@@ -1296,9 +1339,9 @@ mod due_clean_tests {
             let data = frontier(&[open(50)]);
             let mut pass = |store: &mut Store, time: Antichain<TDataTime>| {
                 if apart {
-                    due.clean_frontiers(&[time.borrow(), data.borrow()], store, None, &mut obs)
+                    due.clean_frontiers(&[time.borrow(), data.borrow()], store, &mut obs)
                 } else {
-                    due.clean_frontiers(&[data.borrow(), time.borrow()], store, None, &mut obs)
+                    due.clean_frontiers(&[data.borrow(), time.borrow()], store, &mut obs)
                 }
             };
             pass(&mut store, frontier(&[(12, 12), open(50)]));
@@ -1436,7 +1479,7 @@ mod due_clean_tests {
 
         fn clean(&mut self, live: &[(usize, usize)]) {
             let f = frontier(live);
-            self.due.clean_frontiers(&[f.borrow()], &mut self.store, None, &mut self.obs);
+            self.due.clean_frontiers(&[f.borrow()], &mut self.store, &mut self.obs);
         }
 
         fn held(&self, k: i64) -> bool {
@@ -1570,11 +1613,11 @@ mod due_clean_tests {
         due.file(key.clone(), Some(DueWindow::new(20, 40)));
         store.get_mut(&key).unwrap().window = DueWindow::new(15, 40);
         let f = frontier(&[(18, 18), open(100)]);
-        due.clean_frontiers(&[f.borrow()], &mut store, None, &mut obs);
+        due.clean_frontiers(&[f.borrow()], &mut store, &mut obs);
         assert_eq!(store[&key].visits, 0);
         assert_eq!(due.len(), 1);
         let f = frontier(&[open(100)]);
-        due.clean_frontiers(&[f.borrow()], &mut store, None, &mut obs);
+        due.clean_frontiers(&[f.borrow()], &mut store, &mut obs);
         assert!(store.is_empty());
         assert_eq!(due.len(), 0);
     }

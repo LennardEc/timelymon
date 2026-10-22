@@ -189,7 +189,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             named.name_range(m.lo, m.hi);
                             obs_seq.name(&m);
                             if !sweeps && !cfg!(test) {
-                                due.dated(m.ts_hi(), alphas.raw_parts_for_due_clean().0, &mut obs_seq);
+                                due.dated(m.ts_hi(), &mut alphas, &mut obs_seq);
                                 return;
                             }
 
@@ -223,7 +223,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                 }
                             }
                             // The timestamp can make the end of a window known.
-                            due.dated(m.ts_hi(), alphas.raw_parts_for_due_clean().0, &mut obs_seq);
+                            due.dated(m.ts_hi(), &mut alphas, &mut obs_seq);
                         }
                     });
 
@@ -282,8 +282,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     // set covers and keeps the agenda index in sync per key.
                     let ports = [lhs_frontier.frontier(), rhs_frontier.frontier()];
                     all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::DATA);
-                    let (map, pairs) = alphas.raw_parts_for_due_clean();
-                    if let Some(cut) = due.clean(&all, map, pairs, &mut obs_seq) {
+                    if let Some(cut) = due.clean(&all, &mut alphas, &mut obs_seq) {
                         if let Some(bound) = prune.as_mut().and_then(|p| p.bound(&due, &cut, &mut obs_seq)) {
                             obs_seq.clean_up_tp(bound);
                         }
@@ -443,7 +442,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             notificator.notify_at(time.delayed(&TimePoint(m.hi), 0));
                             obs_seq.name(&m);
                             // The timestamp can make the end of a window known.
-                            due.dated(m.ts_hi(), alphas.raw_parts_for_due_clean().0, &mut obs_seq);
+                            due.dated(m.ts_hi(), &mut alphas, &mut obs_seq);
 
                             if interval.get_start() != 0 && (sweeps || cfg!(test)) {
                                 if let Some(relevant_range) = until_message_selector(&m, interval, &mut obs_seq) {
@@ -524,8 +523,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     // set covers.
                     let ports = [lhs_frontier.frontier(), rhs_frontier.frontier()];
                     all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::DATA);
-                    let (map, pairs) = alphas.raw_parts_for_due_clean();
-                    if let Some(cut) = due.clean(&all, map, pairs, &mut obs_seq) {
+                    if let Some(cut) = due.clean(&all, &mut alphas, &mut obs_seq) {
                         if let Some(bound) = prune.as_mut().and_then(|p| p.bound(&due, &cut, &mut obs_seq)) {
                             obs_seq.clean_up_tp(bound);
                         }
@@ -717,7 +715,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             notifier.register_time_points(m.lo, m.hi);
                             obs_seq.name(&m);
                             if !sweeps && !cfg!(test) {
-                                due.dated(m.ts_hi(), alphas.raw_parts_for_due_clean().0, &mut obs_seq);
+                                due.dated(m.ts_hi(), &mut alphas, &mut obs_seq);
                                 return;
                             }
 
@@ -769,7 +767,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                 }
                             }
                             // The timestamp can make the end of a window known.
-                            due.dated(m.ts_hi(), alphas.raw_parts_for_due_clean().0, &mut obs_seq);
+                            due.dated(m.ts_hi(), &mut alphas, &mut obs_seq);
                         }
                     });
 
@@ -1012,8 +1010,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     // Clean-up visits only the keys whose due window the settled
                     // set covers (and keeps the agenda index in sync per key);
                     // `all` was read before the erosion.
-                    let (map, pairs) = alphas.raw_parts_for_due_clean();
-                    if let Some(cut) = due.clean(&all, map, pairs, &mut obs_seq) {
+                    if let Some(cut) = due.clean(&all, &mut alphas, &mut obs_seq) {
                         if let Some(bound) = prune.as_mut().and_then(|p| p.bound(&due, &cut, &mut obs_seq)) {
                             obs_seq.clean_up_tp(bound);
                         }
@@ -1430,7 +1427,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             named.name_range(m.lo, m.hi);
                             obs_seq.name(&m);
                             // A window end waiting for this timestamp can be known now.
-                            due.dated(m.ts_hi(), betas.raw_parts_for_due_clean().0, &mut obs_seq);
+                            due.dated(m.ts_hi(), &mut betas, &mut obs_seq);
                             if !sweeps && !cfg!(test) {
                                 return;
                             }
@@ -1526,8 +1523,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     // the tp-axis obs_seq truncation cannot orphan it.
                     let ports = [data_frontier.frontier()];
                     all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::ALPHA);
-                    let (map, pairs) = betas.raw_parts_for_due_clean();
-                    if let Some(cut) = due.clean(&all, map, pairs, &mut obs_seq) {
+                    if let Some(cut) = due.clean(&all, &mut betas, &mut obs_seq) {
                         if let Some(bound) =
                             history.as_mut().and_then(|h| h.bound_open(parked.lowest(), &cut, &mut obs_seq))
                         {
@@ -1811,7 +1807,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             obs_seq.name(&m);
                             if agenda_on {
                                 // A window end waiting for this timestamp can be known now.
-                                due.dated(m.ts_hi(), betas.raw_parts_for_due_clean().0, &mut obs_seq);
+                                due.dated(m.ts_hi(), &mut betas, &mut obs_seq);
                             }
                             if !sweeps && !cfg!(test) {
                                 return;
@@ -2039,8 +2035,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         // covers (`all`, read before the erosion); the agenda
                         // index (kept for finite windows, as here) follows each
                         // visited key's slot.
-                        let (map, pairs) = betas.raw_parts_for_due_clean();
-                        if let Some(cut) = due.clean(&all, map, pairs, &mut obs_seq) {
+                        if let Some(cut) = due.clean(&all, &mut betas, &mut obs_seq) {
                             if let Some(bound) = history
                                 .as_mut()
                                 .and_then(|h| h.bound_open(parked.lowest(), &cut, &mut obs_seq))
@@ -2320,7 +2315,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             clean_up_notificator.notify_at(time.delayed(&TimePoint(m.hi), 0));
                             obs_seq.name(&m);
                             // The timestamp can make the end of a window known.
-                            due.dated(m.ts_hi(), alphas.raw_parts_for_due_clean().0, &mut obs_seq);
+                            due.dated(m.ts_hi(), &mut alphas, &mut obs_seq);
                         }
                     });
 
@@ -2458,8 +2453,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     // by the earliest) in sync per visited key.
                     let ports = [lhs_frontier.frontier(), rhs_frontier.frontier()];
                     all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::DATA);
-                    let (map, pairs) = alphas.raw_parts_for_due_clean();
-                    if let Some(cut) = due.clean(&all, map, pairs, &mut obs_seq) {
+                    if let Some(cut) = due.clean(&all, &mut alphas, &mut obs_seq) {
                         if let Some(bound) = prune.as_mut().and_then(|p| p.bound(&due, &cut, &mut obs_seq)) {
                             obs_seq.clean_up_tp(bound);
                         }

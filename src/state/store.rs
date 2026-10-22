@@ -15,8 +15,6 @@
 //! key, `for_each_mut` and `retain` follow, is therefore the order the
 //! operator's own map had under the same inserts and removes.
 
-use std::collections::BTreeSet;
-
 use crate::building_blocks::fast_hash::FastMap;
 use crate::state::agenda::{AgendaKey, AgendaSlot, Banded, KeyAgenda, Stale};
 
@@ -139,15 +137,6 @@ impl<K: AgendaKey, S: AgendaSlot> KeyedStore<K, S> {
         }
     }
 
-    /// Transitional: the map and, when the store keeps an agenda, its pairs
-    /// (slot, key), for `DueClean::clean` and `DueClean::dated`, which keep
-    /// their own refile of the keys they visit until they take the store.
-    /// Whoever changes a state through them refiles its key as the clean-up
-    /// does.
-    pub fn raw_parts_for_due_clean(&mut self) -> (&mut FastMap<K, S>, Option<&mut BTreeSet<(usize, K)>>) {
-        (&mut self.map, self.agenda.as_mut().map(KeyAgenda::raw_pairs))
-    }
-
     /// Runs `f` on every key, in the map's order; with an agenda, passes over
     /// the keys `skip` rejects and refiles each visited key whose slot moved.
     fn each(&mut self, mut skip: impl FnMut(&S) -> bool, mut f: impl FnMut(&K, &mut S)) {
@@ -227,7 +216,7 @@ mod tests {
 
     use super::{Entry, KeyedStore};
     use crate::building_blocks::fast_hash::FastMap;
-    use crate::state::agenda::{AgendaKey, Stale};
+    use crate::state::agenda::{AgendaKey, KeyAgenda, Stale};
     use crate::state::legacy;
     use crate::state::test_states::{visit, Cell, Key};
 
@@ -302,7 +291,7 @@ mod tests {
             let ours: Vec<(Key, Cell)> = self.store.iter_mut().map(|(k, c)| (*k, c.clone())).collect();
             let theirs: Vec<(Key, Cell)> = self.map.iter().map(|(k, c)| (*k, c.clone())).collect();
             assert_eq!(ours, theirs, "map: {}", ctx());
-            match self.store.raw_parts_for_due_clean().1 {
+            match self.store.agenda.as_ref().map(KeyAgenda::pairs) {
                 Some(pairs) => assert_eq!(*pairs, self.pairs, "agenda: {}", ctx()),
                 None => assert!(self.pairs.is_empty(), "pairs without an agenda: {}", ctx()),
             }
@@ -412,7 +401,7 @@ mod tests {
                 cell.slot = cell.next;
             }
             assert_eq!(yielded, order, "iter_mut: {}", ctx());
-            assert_eq!(*twins.store.raw_parts_for_due_clean().1.unwrap(), pairs_before, "iter_mut refiled: {}", ctx());
+            assert_eq!(*twins.store.agenda.as_ref().map(KeyAgenda::pairs).unwrap(), pairs_before, "iter_mut refiled: {}", ctx());
             // back to the slots the agenda files
             for (key, cell) in twins.store.iter_mut() {
                 cell.slot = twins.map[key].slot;

@@ -70,19 +70,17 @@
 //! `PastHistoryCut`, which the SINCE family shares (it files its starts as
 //! computed).
 
-use crate::building_blocks::fast_hash::FastMap as HashMap;
 use crate::building_blocks::state_cleaner_data_structures::due_index::{DueWindow, Finish};
 use crate::operators::data_structures::observation_sequence::{
     InfinityIntervals, InfinityIntervalsReturn, ObservationSequence, TimeSeq,
 };
 use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::OverlapFreeSequencesPast as OnceSeq;
 use crate::operators::data_structures::types::CleanUp;
-use crate::operators::due_clean::{ts_bounds, DueClean, DueSeq, PastHistoryCut};
+use crate::operators::due_clean::{ts_bounds, DueClean, DueSeq, DueStates, PastHistoryCut};
 use crate::parser::formula_syntax_tree::Constant;
 use crate::progress::settled::{SettledCut, TimedView};
 use crate::timeunits::TimeInterval;
 use crate::types::TDataTime;
-use std::collections::BTreeSet;
 
 /// The last dated time point at or below `tp`.
 fn last_dated(obs_seq: &ObservationSequence, tp: usize) -> Option<usize> {
@@ -273,7 +271,7 @@ impl OnceDue {
     pub(crate) fn dated(
         &mut self,
         ts: usize,
-        betas: &mut HashMap<Vec<Constant>, Box<dyn OnceSeq>>,
+        betas: &mut impl DueStates<dyn OnceSeq>,
         obs_seq: &mut ObservationSequence,
     ) {
         self.due.dated(ts, betas, obs_seq);
@@ -285,11 +283,10 @@ impl OnceDue {
     pub(crate) fn clean(
         &mut self,
         view: &TimedView,
-        betas: &mut HashMap<Vec<Constant>, Box<dyn OnceSeq>>,
-        key_index: Option<&mut BTreeSet<(usize, Vec<Constant>)>>,
+        betas: &mut impl DueStates<dyn OnceSeq>,
         obs_seq: &mut ObservationSequence,
     ) {
-        let Some(cut) = self.due.clean(view, betas, key_index, obs_seq) else {
+        let Some(cut) = self.due.clean(view, betas, obs_seq) else {
             return;
         };
         if let Some(bound) = self.history.bound(&self.due, &cut, obs_seq) {
@@ -303,11 +300,10 @@ impl OnceDue {
     pub(crate) fn clean_frontiers(
         &mut self,
         fs: &[timely::progress::frontier::AntichainRef<'_, TDataTime>],
-        betas: &mut HashMap<Vec<Constant>, Box<dyn OnceSeq>>,
-        key_index: Option<&mut BTreeSet<(usize, Vec<Constant>)>>,
+        betas: &mut impl DueStates<dyn OnceSeq>,
         obs_seq: &mut ObservationSequence,
     ) {
-        self.clean(&TimedView::read(fs), betas, key_index, obs_seq);
+        self.clean(&TimedView::read(fs), betas, obs_seq);
     }
 
     /// Number of keys held; equals the operator's key count between cleans.
@@ -437,7 +433,7 @@ mod once_due_tests {
         /// `live` is live on the time input and the data input alike.
         fn clean(&mut self, live: &[(usize, usize)]) {
             let f = frontier(live);
-            self.due.clean_frontiers(&[f.borrow(), f.borrow()], &mut self.betas, None, &mut self.obs);
+            self.due.clean_frontiers(&[f.borrow(), f.borrow()], &mut self.betas, &mut self.obs);
             assert_eq!(self.due.len(), self.betas.len());
             self.most = self.most.max(self.betas.len());
         }
@@ -590,10 +586,10 @@ mod once_due_tests {
         op.beta(1, 10);
         let data = frontier(&[open(31)]);
         let time = frontier(&[(12, 12), open(31)]);
-        op.due.clean_frontiers(&[time.borrow(), data.borrow()], &mut op.betas, None, &mut op.obs);
+        op.due.clean_frontiers(&[time.borrow(), data.borrow()], &mut op.betas, &mut op.obs);
         assert!(op.betas.contains_key(&vec![Int(1)]), "the run went while 12 is live on the time input");
         let time = frontier(&[open(31)]);
-        op.due.clean_frontiers(&[time.borrow(), data.borrow()], &mut op.betas, None, &mut op.obs);
+        op.due.clean_frontiers(&[time.borrow(), data.borrow()], &mut op.betas, &mut op.obs);
         assert!(op.betas.is_empty());
         op.check_emitted();
     }

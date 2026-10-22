@@ -83,7 +83,6 @@
 //! keeps its history. The cut is the core's `PastHistoryCut`, which ONCE
 //! shares.
 
-use crate::building_blocks::fast_hash::FastMap as HashMap;
 use crate::building_blocks::state_cleaner_data_structures::due_index::{DueWindow, Finish};
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::OverlapFreePartialSequencesPast as NegSinceSeq;
@@ -91,13 +90,12 @@ use crate::operators::data_structures::overlap_free_partial_sequences::past_shar
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::OverlapFreePartialSequencesPast as SinceSeq;
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::due_clean::{
-    dated_at_or_below, finish_by_ts, start_by_ts, ts_bounds, DueClean, DueSeq, PastHistoryCut,
+    dated_at_or_below, finish_by_ts, start_by_ts, ts_bounds, DueClean, DueSeq, DueStates, PastHistoryCut,
 };
 use crate::parser::formula_syntax_tree::Constant;
 use crate::progress::settled::{SettledCut, TimedView};
 use crate::timeunits::TimeInterval;
 use crate::types::TDataTime;
-use std::collections::BTreeSet;
 
 /// The first time point whose beta can reach `tp` under a window ending at b:
 /// the one after the last time point dated before `lo(tp) - b`.
@@ -328,10 +326,10 @@ impl SinceDue {
     pub(crate) fn dated<S: DueSeq + ?Sized>(
         &mut self,
         ts: usize,
-        alphas: &mut HashMap<Vec<Constant>, Box<S>>,
+        states: &mut impl DueStates<S>,
         obs_seq: &mut ObservationSequence,
     ) {
-        self.due.dated(ts, alphas, obs_seq);
+        self.due.dated(ts, states, obs_seq);
     }
 
     /// Visit the keys whose window the settled set of the inputs covers, the
@@ -341,11 +339,10 @@ impl SinceDue {
     pub(crate) fn clean<S: DueSeq + ?Sized>(
         &mut self,
         view: &TimedView,
-        alphas: &mut HashMap<Vec<Constant>, Box<S>>,
-        key_index: Option<&mut BTreeSet<(usize, Vec<Constant>)>>,
+        states: &mut impl DueStates<S>,
         obs_seq: &mut ObservationSequence,
     ) {
-        let Some(cut) = self.due.clean(view, alphas, key_index, obs_seq) else {
+        let Some(cut) = self.due.clean(view, states, obs_seq) else {
             return;
         };
         if let Some(bound) = self.history.bound(&self.due, &cut, obs_seq) {
@@ -359,11 +356,10 @@ impl SinceDue {
     pub(crate) fn clean_frontiers<S: DueSeq + ?Sized>(
         &mut self,
         fs: &[timely::progress::frontier::AntichainRef<'_, TDataTime>],
-        alphas: &mut HashMap<Vec<Constant>, Box<S>>,
-        key_index: Option<&mut BTreeSet<(usize, Vec<Constant>)>>,
+        states: &mut impl DueStates<S>,
         obs_seq: &mut ObservationSequence,
     ) {
-        self.clean(&TimedView::read(fs), alphas, key_index, obs_seq);
+        self.clean(&TimedView::read(fs), states, obs_seq);
     }
 
     /// Number of keys held; equals the operator's key count between cleans.
@@ -536,7 +532,7 @@ mod since_due_tests {
 
         fn clean(&mut self, live: &[(usize, usize)]) {
             let f = frontier(live);
-            self.due.clean_frontiers(&[f.borrow(), f.borrow()], &mut self.keys, None, &mut self.obs);
+            self.due.clean_frontiers(&[f.borrow(), f.borrow()], &mut self.keys, &mut self.obs);
             assert_eq!(self.due.len(), self.keys.len());
             self.most = self.most.max(self.keys.len());
         }
@@ -646,7 +642,7 @@ mod since_due_tests {
                     record(&mut self.reference, &val, &vals);
                 }
             }
-            self.due.clean_frontiers(&[f.borrow(), f.borrow()], &mut self.keys, None, &mut self.obs);
+            self.due.clean_frontiers(&[f.borrow(), f.borrow()], &mut self.keys, &mut self.obs);
             assert_eq!(self.due.len(), self.keys.len());
             self.most = self.most.max(self.keys.len());
         }
@@ -809,10 +805,10 @@ mod since_due_tests {
         op.beta(1, 0, 10);
         let data = frontier(&[open(31)]);
         let time = frontier(&[(12, 12), open(31)]);
-        op.due.clean_frontiers(&[time.borrow(), data.borrow()], &mut op.keys, None, &mut op.obs);
+        op.due.clean_frontiers(&[time.borrow(), data.borrow()], &mut op.keys, &mut op.obs);
         assert!(op.has(1), "the run went while 12 is live on the time input");
         let time = frontier(&[open(31)]);
-        op.due.clean_frontiers(&[time.borrow(), data.borrow()], &mut op.keys, None, &mut op.obs);
+        op.due.clean_frontiers(&[time.borrow(), data.borrow()], &mut op.keys, &mut op.obs);
         assert!(!op.has(1));
         op.check();
     }
