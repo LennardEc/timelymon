@@ -17,8 +17,8 @@ use timely::progress::Timestamp;
 
 use super::cell::Cell;
 use super::run::{record_verdicts, CapturedRun, OutputEvent};
-use crate::operators::relational::relational_operators::settled_set_of;
 use crate::operators::support::support_operators::format_record_ref;
+use crate::progress::settled::SettledView;
 use crate::progress::SourceCounters;
 use crate::tools::verdicts::{Normalize, VerdictMultiset};
 use crate::types::{Intervals, TDataTime};
@@ -36,9 +36,11 @@ pub struct SettledViolation {
 }
 
 /// One worker's output frontier as its capture operator reported it, and the
-/// settled set (the complement of the frontier's live islands) derived from it.
+/// settled set (the complement of the frontier's live islands) derived from it
+/// through the monitor's own reader of a frontier, `view`.
 struct WorkerFrontier {
     frontier: MutableAntichain<TDataTime>,
+    view: SettledView,
     settled: Vec<Intervals>,
 }
 
@@ -46,13 +48,20 @@ impl WorkerFrontier {
     /// Timely's replay protocol: the minimum, held once.
     fn new() -> Self {
         let frontier = MutableAntichain::from_elem(TDataTime::minimum());
-        let settled = settled_set_of(frontier.frontier());
-        WorkerFrontier { frontier, settled }
+        let mut worker = WorkerFrontier { frontier, view: SettledView::new(), settled: Vec::new() };
+        worker.reread();
+        worker
     }
 
     fn advance(&mut self, changes: &[(TDataTime, i64)]) {
         self.frontier.update_iter(changes.iter().cloned());
-        self.settled = settled_set_of(self.frontier.frontier());
+        self.reread();
+    }
+
+    /// The settled set of the frontier as it now is.
+    fn reread(&mut self) {
+        self.view.reread([self.frontier.frontier()]);
+        self.view.intervals_into(&mut self.settled);
     }
 
     /// `settled` is sorted and disjoint.
