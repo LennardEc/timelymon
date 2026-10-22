@@ -187,6 +187,13 @@ pub(crate) fn relational_owed(data: &SettledView, eos: usize) -> Vec<TDataTime> 
 /// anti-joins and the cross product on the loop): its owed set becomes what it
 /// still owes, or empty once it is `finished`.
 ///
+/// An emptied set stays empty: the operator then holds no capability to emit
+/// under, so it owes nothing more, whatever `finished` reads later. The
+/// anti-joins' end-of-input test can read false again after it emptied the
+/// set: with nothing published, `CycleInputs::loop_busy` counts the
+/// operator's own capability still coming back on the feedback input as
+/// something else still to come.
+///
 /// It owes every time point that is not settled on both inputs (`settled`
 /// lists the settled stretches below the inputs' tail, ascending) and every
 /// time point at which it still holds a parked alpha (`parked`, the alpha
@@ -223,7 +230,7 @@ pub(crate) fn downgrade_letpast_relational<'a, P>(
 ) where
     P: IntoIterator<Item = &'a dyn AntiSatisfactionSequenceAlpha> + Clone,
 {
-    let owed = if finished { Vec::new() } else { letpast_owed(settled, parked.clone(), ceiling) };
+    let owed = if finished || caps.is_empty() { Vec::new() } else { letpast_owed(settled, parked.clone(), ceiling) };
     crate::types::downgrade_owed_hulls(caps, (owed, Vec::new()));
     #[cfg(any(test, debug_assertions, feature = "checks"))]
     {
@@ -2947,13 +2954,14 @@ mod relational_owed_set {
 mod letpast_owed_set {
     //! The owed set of the LETPAST relational operators: what is not settled
     //! on both inputs, and every time point at which an alpha is still parked.
-    use super::letpast_owed;
+    use super::{downgrade_letpast_relational, letpast_owed};
     use crate::operators::data_structures::satisfaction_sequence::anti_satisfaction_sequence::{
         init_anti_satisfaction_sequence_alpha, AntiSatisfactionSequenceAlpha,
     };
     use crate::operators::data_structures::satisfaction_sequence::types::BetaFrontierInfo::NoneElapsed;
     use crate::types::TDataTime::{self, TimePoint};
     use crate::types::TransmissionRange::{self, Multiple, Single};
+    use timely::dataflow::operators::CapabilitySet;
     use timely::order::PartialOrder;
 
     /// An alpha half with `stretches` parked: nothing of the negated side is
@@ -2997,6 +3005,22 @@ mod letpast_owed_set {
             owed(&[(0, 18)], &alphas, None),
             vec![TDataTime::covering(8, 12), TDataTime::open(17)]
         );
+    }
+
+    /// The traced activation (`LETPAST rec(x0,x1) = (ONCE [1,3] A(x0,x1)) AND
+    /// NOT PREVIOUS [1,1] rec(x0,x1) IN rec(x0,x1)`, one worker): the
+    /// anti-join's end-of-input test emptied the set with both inputs settled
+    /// up to 30 and the time domain closed at 35. In the next activation the
+    /// feedback input still held `open(31)`, the operator's own `open(30)`
+    /// coming back raised by PREVIOUS before the loop retracted it, which with
+    /// nothing published counts as still to come: the test read false and the
+    /// set was asked for `open(31)`. An emptied set stays empty.
+    #[test]
+    fn an_emptied_owed_set_stays_empty() {
+        let mut caps = CapabilitySet::<TDataTime>::new();
+        let nothing_parked = std::iter::empty::<&dyn AntiSatisfactionSequenceAlpha>();
+        downgrade_letpast_relational(&mut caps, &[(0, 30)], nothing_parked, Some(35), false);
+        assert!(caps.is_empty(), "{caps:?}");
     }
 
     /// A parked stretch that starts in a live stretch and reaches into the
