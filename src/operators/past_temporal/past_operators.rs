@@ -91,6 +91,21 @@ fn insert_once_record(
     }
 }
 
+/// Cuts `ranges` at `ceiling`: the time points above it go. Returns whether
+/// any time point is left.
+fn cut_above(ranges: &mut Vec<TransmissionRange>, ceiling: usize) -> bool {
+    ranges.retain_mut(|range| {
+        if range.start() > ceiling {
+            return false;
+        }
+        if range.end() > ceiling {
+            range.set_range(range.start(), ceiling);
+        }
+        true
+    });
+    !ranges.is_empty()
+}
+
 /// The past temporal operators' owed antichain on a gapped input: one bounded
 /// claim per pending input island, dilated to a SOUND bound on its emission
 /// reach, plus the time-driven open tail (joined by the open floor of the
@@ -2026,6 +2041,20 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             }
                         }
                     });
+
+                    // An operator emits only at time points that exist: once
+                    // the time domain is closed, none above its ceiling. A
+                    // bounded ONCE that answers by arithmetic (tp = ts under a
+                    // domain cut) answers for the time points after the trace
+                    // too; its consumer discards those, and the owed set, cut
+                    // at the ceiling, holds no capability for them.
+                    if !results.is_empty() {
+                        if let Some(ceiling) =
+                            time_domain_ceiling(time_frontier.frontier(), || obs_seq.highest_resolved_tp())
+                        {
+                            results.retain(|_, ranges| cut_above(ranges, ceiling));
+                        }
+                    }
 
                     if !results.is_empty() {
                         let lowest_tp =

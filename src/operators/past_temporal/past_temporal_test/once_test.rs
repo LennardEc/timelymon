@@ -2033,4 +2033,90 @@ mod test {
             assert_eq!(got, expected, "verdicts of ONCE {interval:?} under an island");
         }
     }
+
+    /// A bounded ONCE that answers by arithmetic (tp = ts under a domain cut)
+    /// answers for the time points after the trace too, but once the time
+    /// domain is closed it gives no verdict above its last time point. Here
+    /// the time input names 0..=35 and closes while the data input still
+    /// holds 35, so the owed set is cut at 35; the beta at 35 arrives after
+    /// that. ONCE [1,3] answers 36..=38 for it by arithmetic, where no
+    /// capability is left (debug builds reported "partitioned emission with
+    /// no mintable cover"). Every verdict lies inside the trace, at the
+    /// positions a beta within the window satisfies.
+    #[test]
+    fn once_by_arithmetic_gives_no_verdict_above_a_closed_time_domain() {
+        use crate::operators::data_structures::observation_sequence::TimestampLookup;
+        use crate::types::TransmissionRange::Single;
+        use crate::types::TransmissionType;
+        use std::collections::BTreeSet;
+
+        let last = 35usize;
+        let interval = TimeInterval::new(1, TS::new(3));
+        // betas at every fifth time point below the last, and one at the last
+        let early: Vec<usize> = (0..last).step_by(5).collect();
+        let attrs: Vec<String> = vec!["x0".into(), "x1".into()];
+        let (send, recv) = std::sync::mpsc::channel();
+        let send = std::sync::Arc::new(std::sync::Mutex::new(send));
+        let (early_w, attrs_w) = (early.clone(), attrs.clone());
+        timely::execute(timely::Config::process(1), move |worker| {
+            let send = send.lock().unwrap().clone();
+            let mut options = default_options();
+            options.set_lookup(TimestampLookup::Identity);
+            let ((mut data_in, cap_data), (mut time_in, cap_time)) = worker.dataflow::<TDataTime, _, _>(|scope| {
+                let (time_input, time_stream) = scope.new_unordered_input::<usize>();
+                let (data_input, data_stream) = scope.new_unordered_input::<TransmissionType>();
+                data_stream
+                    .distribute(LHS, Temporal, DistributeOperatorType::Other, &attrs_w, &vec![])
+                    .once_finite(time_stream.broadcast(), &attrs_w, interval, options)
+                    .1
+                    .sink_costume(default_options())
+                    .capture_into(send);
+                (data_input, time_input)
+            });
+            let held = cap_data.delayed(&TimePoint(last));
+            let mut tail = cap_data.delayed(&TDataTime::open(0));
+            drop(cap_data);
+            let mut clock = cap_time;
+            for tp in 0..=last {
+                time_in.activate().session(&clock.delayed(&TimePoint(tp))).give(tp);
+                if early_w.contains(&tp) {
+                    let at = tail.delayed(&TimePoint(tp));
+                    data_in.activate().session(&at).give((vec![Int(tp as i64), Int(1)], vec![Single(tp)]));
+                }
+                clock.downgrade(&TDataTime::open(tp + 1));
+                tail = tail.delayed(&TDataTime::open(tp + 1));
+                worker.step();
+            }
+            // The time domain closes at 35; the data input holds only 35.
+            drop(clock);
+            drop(tail);
+            for _ in 0..3 {
+                worker.step();
+            }
+            data_in.activate().session(&held).give((vec![Int(last as i64), Int(0)], vec![Single(last)]));
+            drop(held);
+            for _ in 0..3 {
+                worker.step();
+            }
+        })
+        .unwrap();
+
+        let mut got: BTreeSet<(usize, Vec<Constant>)> = BTreeSet::new();
+        for event in recv {
+            if let Event::Messages(_time, data) = event {
+                for (val, tps) in data {
+                    for tp in flatten_transmission_ranges(tps) {
+                        got.insert((tp, val.clone()));
+                    }
+                }
+            }
+        }
+        let mut expected: BTreeSet<(usize, Vec<Constant>)> = BTreeSet::new();
+        for j in early {
+            for i in j + 1..=(j + 3).min(last) {
+                expected.insert((i, vec![Int(j as i64), Int(1)]));
+            }
+        }
+        assert_eq!(got, expected, "verdicts of ONCE [1,3] by arithmetic over a trace ending at {last}");
+    }
 }
