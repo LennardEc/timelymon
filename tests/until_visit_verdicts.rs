@@ -1,9 +1,11 @@
-//! UNTIL with an unbounded window, through the binary: a due visit converts a
-//! parked beta whose outcome is final, as the end-of-stream flush would.
-//! Before, the visit kept the verdict for that flush while the held
-//! capability passed its time point in the same activation: the verdict came
-//! at the end of the input, after the `SETTLED` line covering it. A verdict a
-//! visit converts goes out in the activation of the visit.
+//! UNTIL with an unbounded window, through the binary: every verdict comes
+//! before the `SETTLED` line that covers its time point. On this input the
+//! beta at 88 once parked, a due visit converted it, and its verdict came at
+//! the end of the input, after that line, until a verdict a visit converts
+//! went out in the activation of the visit. Now the beta's own insert (line
+//! 69) gives the verdict, and no visit converts a parked beta here: the
+//! conversion path is pinned below the operator (`future_operators`'
+//! `a_due_pass_hands_out_the_verdicts_its_visits_convert`).
 //!
 //! The input is verify's one-worker cell ooo-epoch/with-facts/watermark on
 //! t11_rand (the facts shuffled, each with its timestamp, and one watermark at
@@ -187,11 +189,11 @@ tp=4, ts=54
 >WATERMARK 163<
 ";
 
-/// The watermark settles the parked beta at 88, a visit converts it, and its
-/// verdict (3,4) at 87 comes in the watermark's step, before the `SETTLED`
-/// line covering 87.
+/// The verdict (3,4) at 87 comes no later than the step of the watermark
+/// that settles everything (line 164), and before the `SETTLED` line
+/// covering 87.
 #[test]
-fn a_verdict_a_visit_converts_comes_before_its_settled_line() {
+fn every_verdict_comes_before_its_settled_line() {
     let want = [(23, "(7,8)"), (24, "(7,8)"), (87, "(3,4)"), (140, "(3,4)")];
     check_stepped("B(x,y) UNTIL [1,*) A(x,y)", INPUT, &want, &[(87, "(3,4)", 164)]);
 }
