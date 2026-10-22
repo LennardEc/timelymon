@@ -42,11 +42,13 @@
 //! window that ends late keeps dead state longer and one that ends early costs
 //! a visit that files the key again; neither changes a verdict.
 
+use crate::core::counted::CountedSet;
+use crate::core::high_water::{HighWater, RegisteredStamps};
 use crate::core::run::{Run, RunSet};
 use crate::parser::formula_syntax_tree::Constant;
 use crate::progress::settled::{SettledCut, SettledView};
 use crate::types::TDataTime;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 /// Where a due window ends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -199,9 +201,10 @@ pub struct DueIndex {
     /// Key id -> time point a visit last removed something from it at (or the
     /// one its pacing counts from when it was filed).
     changed: Vec<usize>,
-    /// Highest time point registered: with no input tail left, every time
-    /// point up to it is settled outside the remaining live stretches.
-    highest: Option<usize>,
+    /// Highest time point registered, the upper bound of every stamp folded
+    /// in: with no input tail left, every time point up to it is settled
+    /// outside the remaining live stretches.
+    highest: HighWater<RegisteredStamps>,
     /// The settled set the last pass ran under, as the pass decision
     /// compares it.
     last_cut: Option<RawCut>,
@@ -216,9 +219,9 @@ pub struct DueIndex {
     settled_now: RunSet,
     /// The stretches a pass settled since the last one.
     newly_settled: RunSet,
-    /// Window start -> number of keys whose window starts there, kept when
-    /// the operator asks for `lowest_start`.
-    starts: Option<BTreeMap<usize, u32>>,
+    /// The window start of every key held, counted, kept when the operator
+    /// asks for `lowest_start`.
+    starts: Option<CountedSet>,
     /// Blocked entries the passes have looked at, for the tests.
     checked: u64,
 }
@@ -236,7 +239,7 @@ impl DueIndex {
             free: Vec::new(),
             live: 0,
             changed: Vec::new(),
-            highest: None,
+            highest: HighWater::default(),
             last_cut: None,
             highest_scan_end: 0,
             last_settled: RunSet::new(),
@@ -249,7 +252,7 @@ impl DueIndex {
 
     /// Also keep the lowest window start of the keys held (`lowest_start`).
     pub fn tracking_starts(mut self) -> Self {
-        self.starts = Some(BTreeMap::new());
+        self.starts = Some(CountedSet::default());
         self
     }
 
@@ -258,15 +261,10 @@ impl DueIndex {
         let i = id as usize;
         if let Some(starts) = self.starts.as_mut() {
             if let Some(old) = self.window[i] {
-                if let Some(n) = starts.get_mut(&old.start) {
-                    *n -= 1;
-                    if *n == 0 {
-                        starts.remove(&old.start);
-                    }
-                }
+                starts.remove(old.start);
             }
             if let Some(new) = window {
-                *starts.entry(new.start).or_insert(0) += 1;
+                starts.add(new.start);
             }
         }
         self.window[i] = window;
@@ -277,7 +275,7 @@ impl DueIndex {
     /// the time points of every input `settled` reads, the time input's too.
     pub fn register_time(&mut self, time: &TDataTime) {
         if let Some((_, hi)) = time.bounds() {
-            self.highest = Some(self.highest.map_or(hi, |h| h.max(hi)));
+            self.highest.observe(hi);
         }
     }
 
@@ -312,7 +310,7 @@ impl DueIndex {
         if view.has_tail() {
             0
         } else {
-            self.highest.map_or(0, |h| h + 1).max(self.highest_scan_end)
+            self.highest.eos().max(self.highest_scan_end)
         }
     }
 
@@ -547,7 +545,7 @@ impl DueIndex {
     /// keeps them (`tracking_starts`): no key's state reads a time point below
     /// it.
     pub fn lowest_start(&self) -> Option<usize> {
-        self.starts.as_ref()?.keys().next().copied()
+        self.starts.as_ref()?.min()
     }
 }
 
