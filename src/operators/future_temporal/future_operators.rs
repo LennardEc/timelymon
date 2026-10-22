@@ -2268,7 +2268,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
 
         // Result: save time together with data, in each iteration iterate of each non empty entrance and send data
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
-        // The time points the operands named.
+        // The time points the operands' records hold (`name_record`).
         let mut named = TraceDomain::default();
 
         let output_stream = self.future_ternary_frontier(
@@ -2327,9 +2327,9 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     lhs_input.for_each_time(|time, data| {
                         due.register_time(time.time());
                         if let Some((tp, _)) = time.time().bounds() {
-                            named.name(tp);
                             clean_up_notificator.notify_at(time.delayed(&TimePoint(tp), 0));
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
+                                name_record(&mut named, &sats);
                                 // An alpha changes no subscriber, so the key keeps its
                                 // slot (a new key has none and stays out of the agenda).
                                 alphas.upsert(&tuple, || init_overlap_free_future_neg_until(interval), |pseq, entry| {
@@ -2353,9 +2353,9 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     rhs_input.for_each_time(|time, data| {
                         due.register_time(time.time());
                         if let Some((tp, _)) = time.time().bounds() {
-                            named.name(tp);
                             clean_up_notificator.notify_at(time.delayed(&TimePoint(tp), 0));
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
+                                name_record(&mut named, &sats);
                                 let key_assignments =
                                     split_keys_values(tuple.clone(), &rhs_index_location);
                                 // The store refiles the key at its earliest pending beta.
@@ -2691,6 +2691,18 @@ fn next_owed(all: &SettledView, floor_hwm: &mut usize) -> Vec<TDataTime> {
     }
     owed.extend(open_floor.map(TDataTime::open));
     owed
+}
+
+/// The time points of a record of NOT UNTIL's operands join `named`. Its
+/// highest one ends the stream that the sweep and the rule floor read, so that
+/// end lies above every time point a record delivered and the sweep reaches
+/// every stored beta. The first time point of the record's stamp is not
+/// enough: an operand that another operator derives delivers records under
+/// range stamps, whose time points reach the top of the range.
+fn name_record(named: &mut TraceDomain, ranges: &[TransmissionRange]) {
+    for r in ranges.iter().filter_map(TransmissionRange::time_points) {
+        named.name_range(r.lo, r.hi);
+    }
 }
 
 /// Verdict dedup for an operator that can RE-DERIVE ranges it already emitted
