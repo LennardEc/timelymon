@@ -50,6 +50,12 @@ pub(super) enum Feed {
     /// after a later one, so the nearest timestamp delivered after a time
     /// point without one need not be its neighbour's yet.
     MissingTimestampsShuffled(u64, u64),
+    /// In order, the rounds whose bit is set in the mask without a timestamp
+    /// (the last one keeps its own).
+    Undated(u64),
+    /// The rounds of `Undated(mask)` in a random order (the seed), each input
+    /// settling exactly the time points it has received, as `Elapsed`.
+    UndatedElapsed(u64, u64),
 }
 
 pub(super) struct XorShift(pub(super) u64);
@@ -142,7 +148,7 @@ pub(super) fn run(policy: &str, rounds: &[Round], workers: usize, feed: Feed, la
     let send = std::sync::Arc::new(std::sync::Mutex::new(send));
     let policy_owned = policy.to_string();
     let mut order: Vec<usize> = (0..rounds.len()).collect();
-    if let Feed::Shuffled(seed) | Feed::Elapsed(seed) = feed {
+    if let Feed::Shuffled(seed) | Feed::Elapsed(seed) | Feed::UndatedElapsed(_, seed) = feed {
         let mut rng = XorShift(seed | 1);
         for i in (1..order.len()).rev() {
             order.swap(i, rng.below(i + 1));
@@ -180,7 +186,7 @@ pub(super) fn run(policy: &str, rounds: &[Round], workers: usize, feed: Feed, la
         if worker.index() == 0 {
             // Each input's frontier follows what it has not received yet, as
             // claims would, so verdicts are released while the feed runs.
-            let gapped = matches!(feed, Feed::Elapsed(_));
+            let gapped = matches!(feed, Feed::Elapsed(_) | Feed::UndatedElapsed(..));
             let mut data_caps = vec![cap];
             let mut time_caps = vec![time_cap];
             let mut data_given = vec![false; rounds.len()];
@@ -192,7 +198,9 @@ pub(super) fn run(policy: &str, rounds: &[Round], workers: usize, feed: Feed, la
                 | Feed::Shuffled(_)
                 | Feed::Elapsed(_)
                 | Feed::MissingTimestamps(_)
-                | Feed::MissingTimestampsShuffled(..) => {
+                | Feed::MissingTimestampsShuffled(..)
+                | Feed::Undated(_)
+                | Feed::UndatedElapsed(..) => {
                     steps.extend(order.iter().map(|&round| (Some(round), Some(round))));
                 }
                 Feed::DataThenTime => {
@@ -231,12 +239,16 @@ pub(super) fn run(policy: &str, rounds: &[Round], workers: usize, feed: Feed, la
     })
     .unwrap();
 
+    // Every batch goes out under a capability that covers its time points:
+    // none is relabelled upward (the waiver), where a consumer could have
+    // settled them before it arrives.
     let mut out: Verdicts = BTreeSet::new();
     for event in recv {
-        if let Event::Messages(_time, data) = event {
+        if let Event::Messages(time, data) = event {
             for (val, tps) in data {
                 let rendered = val.iter().map(|c| c.to_string()).collect::<Vec<_>>().join(",");
                 for tp in flatten_transmission_ranges(tps) {
+                    assert!(time.covers(tp), "`{policy}`, {workers} worker(s), {feed:?}: ({rendered}) at {tp} went out under {time:?}");
                     if tp < LEN {
                         out.insert((rendered.clone(), tp));
                     }
@@ -254,6 +266,9 @@ pub(super) fn rounds_without_timestamp(feed: Feed, rounds: &[Round]) -> Vec<bool
         Feed::MissingTimestamps(seed) | Feed::MissingTimestampsShuffled(seed, _) => {
             let mut rng = XorShift(seed.wrapping_mul(0x2545_F491_4F6C_DD1D) | 1);
             without.iter_mut().for_each(|u| *u = rng.below(5) == 0);
+        }
+        Feed::Undated(mask) | Feed::UndatedElapsed(mask, _) => {
+            without.iter_mut().enumerate().for_each(|(round, u)| *u = round < 64 && mask >> round & 1 == 1);
         }
         _ => {}
     }

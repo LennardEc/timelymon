@@ -68,7 +68,7 @@ mod tests {
         }
     }
 
-    fn check(policy: &str, nonempty: &mut usize, skipped: &mut usize) {
+    fn check(policy: &str, nonempty: &mut usize) {
         for seed in 1..=3u64 {
             for ts_is_tp in [false, true] {
                 let rounds = trace(seed, ts_is_tp);
@@ -100,7 +100,7 @@ mod tests {
                     }
                 }
                 if !ts_is_tp {
-                    check_missing_timestamps(policy, &rounds, seed, skipped);
+                    check_missing_timestamps(policy, &rounds, seed);
                 }
             }
         }
@@ -119,27 +119,12 @@ mod tests {
         (FORMULAS[8], "(NOT A2(x0,x1)) SINCE [0,*) C2(x0,x1)"),
     ];
 
-    /// The plain plan, None where its negated SINCE panics: an unwrap in the
-    /// [a,b] clean-up on a C without a timestamp (fixed on development in the
-    /// plain operator by 7ac6301d, not on this line).
-    fn plain_unless_it_panics(policy: &str, rounds: &[Round], workers: usize, feed: Feed) -> Option<Verdicts> {
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(policy, rounds, workers, feed, false, false))).ok()
-    }
-
-    /// Time points without a timestamp. The plain plan is no reference there
-    /// on this line: its negated SINCE answers a bounded window at a time
-    /// point without a timestamp once a later timestamp bounds it, after its
-    /// owed set has passed that time point, so the verdict leaves relabelled
-    /// upward (the waiver) and the join has closed the time point already, at
-    /// one worker always, at two on some schedules; and its [a,b] clean-up
-    /// panics (see `plain_unless_it_panics`). Development fixed both in the
-    /// plain operator (7ac6301d). So the lazy join must give the same
+    /// Time points without a timestamp: the lazy join must give the same
     /// verdicts at one and two workers, and with the time points (timestamps
-    /// included) in a random order, those of the plain SINCE alone (whose
-    /// verdicts keep their time points through the relabelling) joined with B
-    /// where the formula is a plain shape, and every verdict the plain plan
-    /// keeps where the formula is monotone in them (not under CNT).
-    fn check_missing_timestamps(policy: &str, rounds: &[Round], seed: u64, skipped: &mut usize) {
+    /// included) in a random order, those of the plain SINCE alone joined
+    /// with B where the formula is a plain shape, and those of the plain plan
+    /// at one and at two workers where it has no aggregation.
+    fn check_missing_timestamps(policy: &str, rounds: &[Round], seed: u64) {
         let feed = Feed::MissingTimestamps(seed);
         let worker_counts: &[usize] = if policy == ONE_WORKER_ONLY { &[1] } else { &[1, 2] };
         let lazy = run(policy, rounds, 1, feed, true, false);
@@ -169,31 +154,30 @@ mod tests {
             }
         }
         if let Some((_, since)) = SINCE_ALONE.iter().find(|(f, _)| *f == policy) {
-            match plain_unless_it_panics(since, rounds, 1, feed) {
-                Some(holds) => {
-                    let expected = joined_with_b(rounds, &holds);
-                    assert_eq!(
-                        expected, lazy,
-                        "`{policy}`, seed {seed}, {feed:?}: against `{since}` joined with B, \
-                         lazy misses {:?}, adds {:?}",
-                        expected.difference(&lazy).collect::<Vec<_>>(),
-                        lazy.difference(&expected).collect::<Vec<_>>()
-                    );
-                }
-                None => *skipped += 1,
-            }
+            let expected = joined_with_b(rounds, &run(since, rounds, 1, feed, false, false));
+            assert_eq!(
+                expected, lazy,
+                "`{policy}`, seed {seed}, {feed:?}: against `{since}` joined with B, \
+                 lazy misses {:?}, adds {:?}",
+                expected.difference(&lazy).collect::<Vec<_>>(),
+                lazy.difference(&expected).collect::<Vec<_>>()
+            );
         }
-        if !policy.contains("CNT") {
-            for &workers in worker_counts {
-                match plain_unless_it_panics(policy, rounds, workers, feed) {
-                    Some(plain) => assert!(
-                        plain.is_subset(&lazy),
-                        "`{policy}`, seed {seed}, {workers} worker(s), {feed:?}: lazy misses {:?}",
-                        plain.difference(&lazy).collect::<Vec<_>>()
-                    ),
-                    None => *skipped += 1,
-                }
-            }
+        // Under CNT the plain plan is no reference here: its aggregation
+        // releases a time point at a notification there, which a time point
+        // without a timestamp gets only from a batch stamped at it alone, so
+        // the aggregate of a batch sent under a wider stamp is never released.
+        if policy.contains("CNT") {
+            return;
+        }
+        for &workers in worker_counts {
+            let plain = run(policy, rounds, workers, feed, false, false);
+            assert_eq!(
+                plain, lazy,
+                "`{policy}`, seed {seed}, {workers} worker(s), {feed:?}: against the plain plan, lazy misses {:?}, adds {:?}",
+                plain.difference(&lazy).collect::<Vec<_>>(),
+                lazy.difference(&plain).collect::<Vec<_>>()
+            );
         }
     }
 
@@ -218,11 +202,9 @@ mod tests {
     #[test]
     fn lazy_join_keeps_every_verdict_of_the_plain_plan() {
         let mut nonempty = 0;
-        let mut skipped = 0;
         for policy in FORMULAS {
-            check(policy, &mut nonempty, &mut skipped);
+            check(policy, &mut nonempty);
         }
-        eprintln!("note: the plain plan panicked on {skipped} runs with time points without a timestamp");
         // Not vacuous: most references hold verdicts.
         assert!(nonempty > FORMULAS.len() * 4, "only {nonempty} references had verdicts");
     }

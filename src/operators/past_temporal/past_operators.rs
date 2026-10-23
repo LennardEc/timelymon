@@ -164,6 +164,17 @@ fn cut_above(ranges: &mut Vec<TransmissionRange>, ceiling: usize) -> bool {
 /// stretch that has its timestamp: a claim then ends strictly above its
 /// stretch, no capability parents the claim of its own reflection, and
 /// nothing pins teardown.
+///
+/// A negated SINCE ([`holding_undated`](Self::holding_undated)) also owes the
+/// time points without a timestamp right below each live element of the time
+/// input, with the element. Its bounded window's verdict at such a time point
+/// holds only if it holds for every timestamp the time point can still have,
+/// which the next time point with a timestamp bounds. That timestamp comes
+/// with a time message after the time input has settled the time point, and
+/// the verdict goes out then. So the verdict can still come while every time
+/// point between it and a live one of the time input lacks a timestamp: a
+/// timestamp delivered further up bounds it less tightly, and the verdict can
+/// wait for the nearer one. Unbounded windows never read that bound.
 #[derive(Debug, Default)]
 struct PastHulls {
     /// The time input and the tail ports, as last read.
@@ -172,9 +183,18 @@ struct PastHulls {
     stretches: Vec<(usize, usize, bool)>,
     /// One claim per stretch, tagged as its stretch.
     claims: Vec<(usize, usize, bool)>,
+    /// Owe the time points without a timestamp below the time input's live
+    /// elements (a negated SINCE).
+    hold_undated: bool,
 }
 
 impl PastHulls {
+    /// The hulls of a negated SINCE, which owe the time points without a
+    /// timestamp below the time input's live elements.
+    fn holding_undated() -> Self {
+        PastHulls { hold_undated: true, ..PastHulls::default() }
+    }
+
     /// The owed set, written into `out`: the claims of the live stretches of
     /// the time input, of `tail_frontiers` (guaranteed) and of
     /// `feedback_frontiers` (best effort, the feedback ports), and the open
@@ -244,6 +264,27 @@ impl PastHulls {
             (Some(f), Some(c)) if f > c => None,
             (t, _) => t,
         };
+
+        // A negated SINCE's bounded window: each live element of the time
+        // input owes the time points without a timestamp right below it, the
+        // open one by its floor, a bounded one as part of its stretch. Each
+        // was owed while it was live, and the run below an element only
+        // shrinks as timestamps come, so the claims stay parentable.
+        if self.hold_undated && !interval.is_infinite() {
+            for (lo, hi) in time_frontier.iter().filter_map(|el| el.bounds()) {
+                let from = obs_seq.undated_run_below(lo).max(out_floor);
+                if from >= lo || ceiling.is_some_and(|c| from > c) {
+                    continue;
+                }
+                if hi == usize::MAX {
+                    open_floor = Some(open_floor.map_or(from, |f| f.min(from)));
+                } else {
+                    self.stretches.push((from, hi, true));
+                }
+            }
+            self.stretches.sort_unstable();
+            self.stretches.dedup();
+        }
         self.claims.clear();
         for &(a, b, guaranteed) in &self.stretches {
             // The output floor clamps the CLAIM, not the stretch. A stretch
@@ -2872,7 +2913,10 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         capability.delayed(&TDataTime::open(1))
                     },
                 );
-                let mut hulls = PastHulls::default();
+                // A bounded window's verdict at a time point without a
+                // timestamp waits for the next timestamp, which can come after
+                // the time input has passed it (`PastHulls::holding_undated`).
+                let mut hulls = PastHulls::holding_undated();
                 let mut owed = OwedSet::default();
 
                 move |(time_input, time_frontier),

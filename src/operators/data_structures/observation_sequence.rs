@@ -1245,6 +1245,19 @@ impl ObservationSequence {
         }
     }
 
+    /// The first time point of the run of time points without a timestamp
+    /// that ends right below `tp`: one past the highest time point below
+    /// `tp` that has its timestamp ([`first_resolved_tp`](Self::first_resolved_tp)),
+    /// the clean-up floor when none from there on has one, and `tp` itself
+    /// when the time point below it has one, as every time point does under
+    /// the identities.
+    pub(crate) fn undated_run_below(&self, tp: usize) -> usize {
+        match self.lookup {
+            TimestampLookup::Identity | TimestampLookup::IdentityInTrace => tp,
+            TimestampLookup::Given => self.known.last_below(tp).map_or(self.cleaned_below.min(tp), |r| r + 1),
+        }
+    }
+
     /// The first time point that has a timestamp above `ts`
     /// ([`first_resolved_tp`](Self::first_resolved_tp)), `None` when none
     /// has. Timestamps ascend with the time points, so each time point below

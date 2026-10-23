@@ -102,6 +102,16 @@ pub fn clean_up_a_b(
             None
         }
     }
+    // The greatest timestamp a time point can have: its own, or for one
+    // without a timestamp the next one's, `None` while that is unknown. A beta
+    // whose window has closed even at that timestamp is out of every window
+    // from the frontier on.
+    fn greatest_ts(ii: InfinityIntervals) -> Option<usize> {
+        match ii {
+            InfinityIntervals::Literal(_, ts) | InfinityIntervals::Interval(_, _, _, ts) => Some(ts),
+            InfinityIntervals::InfInterval(..) => None,
+        }
+    }
 
     let has_gap_opt = beta_alpha.satisfactions.has_gap(frontier_tp);
     let has_gap = has_gap_opt.is_some();
@@ -125,12 +135,13 @@ pub fn clean_up_a_b(
                 } else if sub.current_tp < frontier_tp {
                     // interval_at_capped(tp, frontier_tp) replicates the old bounded lookup
                     // observations[find_index_tp_with_upper(&observations, frontier_ind, tp)]
-                    // (sub.current_tp < frontier_tp here, so this is exactly the containing segment)
-                    let beta_ts = _extract_ts(
-                        obs_seq.interval_at_capped(sub.current_tp, frontier_tp),
-                    )
-                    .unwrap();
-                    beta_ts + beta_alpha.interval.get_raw_end() < frontier_ts
+                    // (sub.current_tp < frontier_tp here, so this is exactly the containing
+                    // segment). A beta without a timestamp is judged by the greatest one it
+                    // can have; reading its own aborted the worker.
+                    match greatest_ts(obs_seq.interval_at_capped(sub.current_tp, frontier_tp)) {
+                        Some(beta_ts) => beta_ts + beta_alpha.interval.get_raw_end() < frontier_ts,
+                        None => false,
+                    }
                 } else {
                     false
                 }
@@ -147,7 +158,7 @@ pub fn clean_up_a_b(
             if tp >= frontier_tp {
                 return Probe::<()>::Waiting;
             }
-            match _extract_ts(obs_seq.interval_at_capped(tp, frontier_tp)) {
+            match greatest_ts(obs_seq.interval_at_capped(tp, frontier_tp)) {
                 Some(p_ts) if p_ts + beta_alpha.interval.get_raw_end() < frontier_ts => Probe::Dead,
                 _ => Probe::Waiting,
             }
