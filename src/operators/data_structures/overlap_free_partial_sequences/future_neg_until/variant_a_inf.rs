@@ -80,20 +80,35 @@ pub fn compute_beta(
             if lower > cut.scan_end() {
                 break;
             }
+            // Below: the record reaches down as the stretch below it settles.
             let low = cut.settled_down_from(lower);
-            if low < lower {
-                if let Some(intervals) = betas.satisfactions.future_from_to(lower) {
-                    if let Some((new_low, new_high)) = time_update_neg(
-                        b.prev_tp,
-                        b.current_tp,
-                        intervals.clamp_lower(low),
-                        betas.interval,
-                        obs_seq,
-                        compute_sats,
-                    ) {
-                        updates.push(Pending::both(index, new_low, new_high));
-                    }
+            let down = if low < lower {
+                betas.satisfactions.future_from_to(lower).and_then(|intervals| {
+                    time_update_neg(b.prev_tp, b.current_tp, intervals.clamp_lower(low), betas.interval, obs_seq, compute_sats)
+                })
+            } else {
+                None
+            };
+            // Above: the window of the record's last beta ends at the last
+            // time point whose timestamp lies a or more below the beta's. While
+            // the beta's timestamp, or the next time point's after that end,
+            // is unknown, the window is read to end as early as they allow;
+            // it reaches up as they arrive.
+            let up = betas
+                .satisfactions
+                .future_from_to(b.current_tp)
+                .and_then(|intervals| {
+                    let low = cut.settled_down_from(b.current_tp);
+                    compute_sats(obs_seq, betas.interval, b.current_tp, intervals.clamp_lower(low))
+                })
+                .map(|(_, high)| high)
+                .filter(|&high| high > b.highest_out);
+            match (down, up) {
+                (Some((new_low, new_high)), up) => {
+                    updates.push(Pending::both(index, new_low, up.map_or(new_high, |up| up.max(new_high))))
                 }
+                (None, Some(high)) => updates.push(Pending::both(index, b.lowest_out, high)),
+                (None, None) => {}
             }
         }
 
