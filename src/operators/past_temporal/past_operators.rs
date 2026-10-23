@@ -33,12 +33,13 @@ use crate::operators::past_temporal::past_shared_functionalities::{
     once_message_selector, once_message_selector_in_letpast, since_message_selector,
 };
 use crate::operators::skipped_sweep::check_skipped_sweep;
-use crate::operators::temporal_shared_functions::{ranges_to_result, step_selector};
+use crate::operators::temporal_shared_functions::step_selector;
 use crate::core::high_water::{AllInputs, HighWater, TimeInput};
 use crate::core::projection::{OutOfRange, Projection};
 use crate::core::run::Run;
 use crate::progress::cycle::{published_floor, CycleInputs, CycleOperator};
 use crate::progress::frontiers::{time_domain_ceiling, Frontiers, Input, InputSet, Port};
+use crate::progress::output::OutputStage;
 use crate::progress::owed::OwedSet;
 use crate::progress::settled::{SettledView, TimedView, TopRule, EOS_UNBOUNDED};
 use crate::progress::time_message::TimeMessage;
@@ -502,7 +503,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         // [a,b]: an update can move a run's lowest output down, and with it the
         // key's due window.
         let lowers = interval.get_start() > 0;
-        let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
+        let mut results = OutputStage::with_capacity(8);
 
         // The summary of each input and the role of each port, from where the
         // plan puts the LETPAST feedback; see the note on `once_finite`. Either
@@ -576,7 +577,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                             if lowers && !vals.is_empty() {
                                                 due.lower(tuple, &alpha.due_state(Some(&tup)), &mut obs_seq);
                                             }
-                                            ranges_to_result(tup, vals, &mut results);
+                                            results.push_ranges(tup, vals);
                                         }
                                     };
                                     // A band from 0 visits every key in the map's
@@ -608,7 +609,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                         if lowers && entry == Entry::Existing && !vals.is_empty() {
                                             due.lower(&tuple, &pseq.due_state(Some(&tup)), &mut obs_seq);
                                         }
-                                        ranges_to_result(tup, vals, &mut results);
+                                        results.push_ranges(tup, vals);
                                     }
                                     // A new key is filed; an alpha below an existing
                                     // key's first one moves its window down.
@@ -648,33 +649,15 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                     }
                                     vals
                                 });
-                                ranges_to_result(tuple, vals, &mut results);
+                                results.push_ranges(tuple, vals);
                             }
                         }
                     });
 
-                    if !results.is_empty() {
-                        let lowest_tp =
-                            results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
-                        let highest_tp = results
-                            .iter()
-                            .flat_map(|(_, v)| v.iter())
-                            .map(|r| r.end())
-                            .max()
-                            .unwrap();
-                        let send_result = results
-                            .drain()
-                            .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                        // Partitioned emission: with a multi-island owed set a
-                        // batch spanning two islands has no single covering
-                        // element, so each part mints from its own island.
-                        let _ = (lowest_tp, highest_tp);
-                        for (emit_cap, mut part) in
-                            crate::types::emit_cover_partitioned(&caps, send_result)
-                        {
-                            output.session(&emit_cap).give_container(&mut part);
-                        }
-                    }
+                    // Partitioned emission: with a multi-island owed set a
+                    // batch spanning two islands has no single covering
+                    // element, so each part mints from its own island.
+                    results.flush_partitioned(&caps, |cap, part| output.session(cap).give_container(part));
 
                     // Clean-up, after this activation's emissions: the keys
                     // whose due window the settled set of the inputs, the time
@@ -742,7 +725,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         // test builds still run it and check that it would not have changed a
         // key.
         let sweeps = !options.tp_eq_ts();
-        let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
+        let mut results = OutputStage::with_capacity(8);
         // [a,*): an update can move a run's lowest output down, and with it the
         // key's due window.
         let lowers = interval.get_start() > 0;
@@ -812,7 +795,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                                 if lowers && !vals.is_empty() {
                                                     due.lower(tuple, &alpha.due_state(Some(&tup)), &mut obs_seq);
                                                 }
-                                                ranges_to_result(tup, vals, &mut results);
+                                                results.push_ranges(tup, vals);
                                             }
                                         });
                                     }
@@ -833,7 +816,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                         if lowers && entry == Entry::Existing && !vals.is_empty() {
                                             due.lower(&tuple, &pseq.due_state(Some(&tup)), &mut obs_seq);
                                         }
-                                        ranges_to_result(tup, vals, &mut results);
+                                        results.push_ranges(tup, vals);
                                     }
                                     // A new key is filed; an alpha below an existing
                                     // key's first one moves its window down.
@@ -870,33 +853,15 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                     }
                                     vals
                                 });
-                                ranges_to_result(tuple, vals, &mut results);
+                                results.push_ranges(tuple, vals);
                             }
                         }
                     });
 
-                    if !results.is_empty() {
-                        let lowest_tp =
-                            results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
-                        let highest_tp = results
-                            .iter()
-                            .flat_map(|(_, v)| v.iter())
-                            .map(|r| r.end())
-                            .max()
-                            .unwrap();
-                        let send_result = results
-                            .drain()
-                            .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                        // Partitioned emission: with a multi-island owed set a
-                        // batch spanning two islands has no single covering
-                        // element, so each part mints from its own island.
-                        let _ = (lowest_tp, highest_tp);
-                        for (emit_cap, mut part) in
-                            crate::types::emit_cover_partitioned(&caps, send_result)
-                        {
-                            output.session(&emit_cap).give_container(&mut part);
-                        }
-                    }
+                    // Partitioned emission: with a multi-island owed set a
+                    // batch spanning two islands has no single covering
+                    // element, so each part mints from its own island.
+                    results.flush_partitioned(&caps, |cap, part| output.session(cap).give_container(part));
 
                     // Clean-up, after this activation's emissions: the keys
                     // whose due window the settled set of the inputs, the time
@@ -967,7 +932,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         // index order is admissible only for commuting aggregators; Sum/Avg take
         // the order-preserving filtered-full arm.
         let reorder_safe = !matches!(agg_f, AggFunc::Sum | AggFunc::Avg);
-        let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
+        let mut results = OutputStage::with_capacity(8);
 
         let group_by_indices = get_group_by_indices(&rhs_attrs, &group_by);
         let term_index = get_term_index(&rhs_attrs, term.clone()).unwrap();
@@ -1222,16 +1187,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                     // One partitioned emission for BOTH passes: a batch spanning
                     // two islands has no single covering element.
-                    if !results.is_empty() {
-                        let send_result = results
-                            .drain()
-                            .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                        for (emit_cap, mut part) in
-                            crate::types::emit_cover_partitioned(&caps, send_result)
-                        {
-                            output.session(&emit_cap).give_container(&mut part);
-                        }
-                    }
+                    results.flush_partitioned(&caps, |cap, part| output.session(cap).give_container(part));
 
                     // Clean-up of the SINCE state, after this activation's
                     // releases and emissions: the keys whose due window the
@@ -1317,7 +1273,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         // index order is admissible only for commuting aggregators; Sum/Avg take
         // the order-preserving filtered-full arm.
         let reorder_safe = !matches!(agg_f, AggFunc::Sum | AggFunc::Avg);
-        let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
+        let mut results = OutputStage::with_capacity(8);
 
         let group_by_indices = get_group_by_indices(&rhs_attrs, &group_by);
         let term_index = get_term_index(&rhs_attrs, term.clone()).unwrap();
@@ -1519,9 +1475,10 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // owed hulls would replace the capability handling, and this
                     // operator's `downgrade_owed_letpast` carries freeze-not-empty
                     // semantics that a hulls variant has to reproduce. Emission
-                    // still goes through the single covering `emit_cover_from_set`
-                    // whose owed set keeps an open tail, so the extra releases are
-                    // covered by the existing clamp waiver.
+                    // still goes through the single cover
+                    // (`OutputStage::flush_single_cover`), whose owed set keeps an
+                    // open tail, so the extra releases are covered by the
+                    // existing clamp waiver.
                     // The safe inputs' floor and END OF INPUT, as in
                     // once_agg_let_past. EITHER operand can carry the
                     // feedback: the rhs is the strict-past guard, but that
@@ -1582,28 +1539,13 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             CleanUp::Keep == agg.release(tp, tup.clone(), &mut results)
                         });
 
-                        if !results.is_empty() {
-                            let lowest_tp =
-                                results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
-                            let highest_tp = results
-                                .iter()
-                                .flat_map(|(_, v)| v.iter())
-                                .map(|r| r.end())
-                                .max()
-                                .unwrap();
-                            let mut send_result = results
-                                .drain()
-                                .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                            // Emission from the owed set: an arrival-minted
-                            // island mints a re-surfaced round's tp EXACTLY when
-                            // it can; otherwise emit_from_set clamps to the tail,
-                            // which is the old `.max(floor)` terminal-emission
-                            // waiver, unchanged.
-                            if let Some(emit_cap) = crate::types::emit_cover_from_set(&caps, lowest_tp, highest_tp) {
-                                output.session(&emit_cap).give_container(&mut send_result);
-                            } else {
-                                debug_assert!(false, "since_agg_let_past: emission from an empty owed set");
-                            }
+                        // Emission from the owed set: an arrival-minted
+                        // island mints a re-surfaced round's tp EXACTLY when
+                        // it can; otherwise the single cover clamps to the
+                        // tail, which is the old `.max(floor)` terminal-emission
+                        // waiver, unchanged.
+                        if !results.flush_single_cover(&caps, |cap, part| output.session(cap).give_container(part)) {
+                            debug_assert!(false, "since_agg_let_past: emission from an empty owed set");
                         }
                     }
 
@@ -1674,7 +1616,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         // so the store keeps no agenda.
         let mut betas: KeyedStore<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> =
             KeyedStore::new(false);
-        let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
+        let mut results = OutputStage::with_capacity(8);
         // Whether the operand reads the LETPAST feedback; PREVIOUS shifts by
         // one either way.
         let cycle = CycleInputs::new(CycleOperator::Previous, InputSet::TIME.union(InputSet::ALPHA), options.cycle_ports());
@@ -1733,30 +1675,24 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 state_cleaner
                                     .update_range(old_min, old_max, new_min, new_max, old_n, new_n);
                                 if !vals.is_empty() {
-                                    ranges_to_result(tup.clone(), vals, &mut results);
+                                    results.push_ranges(tup.clone(), vals);
                                 }
                             });
                         }
 
-                        if !results.is_empty() {
-                            let lowest_tp =
-                                results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
-                            let mut send_result = results
-                                .drain()
-                                .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                            if in_cycle {
-                                if let Some(capas) = cap.as_mut() {
-                                    output
-                                        .session(&capas.delayed(&TimePoint(lowest_tp)))
-                                        .give_container(&mut send_result);
-                                }
+                        if in_cycle {
+                            // Exactly at the lowest time point, under the held
+                            // capability; with none held the batch is dropped.
+                            if let Some(capas) = cap.as_mut() {
+                                results.flush_scalar(
+                                    |lo| capas.delayed(&TimePoint(lo)),
+                                    |emit_cap, part| output.session(emit_cap).give_container(part),
+                                );
                             } else {
-                                for (emit_cap, mut part) in
-                                    crate::types::emit_cover_partitioned(&caps, send_result)
-                                {
-                                    output.session(&emit_cap).give_container(&mut part);
-                                }
+                                results.clear();
                             }
+                        } else {
+                            results.flush_partitioned(&caps, |cap, part| output.session(cap).give_container(part));
                         }
                     });
 
@@ -1775,33 +1711,22 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 });
 
                                 if !vals.is_empty() {
-                                    ranges_to_result(tuple, vals, &mut results);
+                                    results.push_ranges(tuple, vals);
                                 }
                             }
                         }
 
-                        if !results.is_empty() {
-                            let lowest_tp =
-                                results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
-                            let mut send_result = results
-                                .drain()
-                                .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                            if in_cycle {
-                                // Under the INPUT capability: output at p derives
-                                // from data at p-1, so the derived time respects
-                                // the By(1) summary and this is the exact scalar
-                                // behaviour the cycle needs.
-                                output
-                                    .session(&time.delayed(&TimePoint(lowest_tp), 0))
-                                    .give_container(&mut send_result);
-                            } else {
-                                let _ = time;
-                                for (emit_cap, mut part) in
-                                    crate::types::emit_cover_partitioned(&caps, send_result)
-                                {
-                                    output.session(&emit_cap).give_container(&mut part);
-                                }
-                            }
+                        if in_cycle {
+                            // Under the INPUT capability: output at p derives
+                            // from data at p-1, so the derived time respects
+                            // the By(1) summary and this is the exact scalar
+                            // behaviour the cycle needs.
+                            results.flush_scalar(
+                                |lo| time.delayed(&TimePoint(lo), 0),
+                                |emit_cap, part| output.session(emit_cap).give_container(part),
+                            );
+                        } else {
+                            results.flush_partitioned(&caps, |cap, part| output.session(cap).give_container(part));
                         }
                     });
                     let ports = [data_frontier.frontier()];
@@ -1882,7 +1807,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         // downgrade below reads the frontiers, not the sweep). Test builds
         // still run the sweep and check that it would not have changed a key.
         let sweeps = !options.tp_eq_ts();
-        let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
+        let mut results = OutputStage::with_capacity(8);
         // Every key's state and, unless tp = ts, the agenda of the time path,
         // which files each key at its slot (`AgendaSlot::slot`; every ONCE key
         // has one). Slots are time points, on the axis of the relevant ranges,
@@ -1978,7 +1903,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                     // Placing a parked beta can start a run ahead of the key's first.
                                     due.touched(tup, before, beta_sats.as_ref(), &mut obs_seq);
                                     if !vals.is_empty() {
-                                        ranges_to_result(tup.clone(), vals, &mut results);
+                                        results.push_ranges(tup.clone(), vals);
                                     }
                                 };
                                 // A band from 0 visits every key in the map's
@@ -2020,7 +1945,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 });
 
                                 if !vals.is_empty() {
-                                    ranges_to_result(tuple, vals, &mut results);
+                                    results.push_ranges(tuple, vals);
                                 }
                             }
                         }
@@ -2040,28 +1965,10 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         }
                     }
 
-                    if !results.is_empty() {
-                        let lowest_tp =
-                            results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
-                        let highest_tp = results
-                            .iter()
-                            .flat_map(|(_, v)| v.iter())
-                            .map(|r| r.end())
-                            .max()
-                            .unwrap();
-                        let send_result = results
-                            .drain()
-                            .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                        // Partitioned emission: with a multi-island owed set a
-                        // batch spanning two islands has no single covering
-                        // element, so each part mints from its own island.
-                        let _ = (lowest_tp, highest_tp);
-                        for (emit_cap, mut part) in
-                            crate::types::emit_cover_partitioned(&caps, send_result)
-                        {
-                            output.session(&emit_cap).give_container(&mut part);
-                        }
-                    }
+                    // Partitioned emission: with a multi-island owed set a
+                    // batch spanning two islands has no single covering
+                    // element, so each part mints from its own island.
+                    results.flush_partitioned(&caps, |cap, part| output.session(cap).give_container(part));
 
                     // Clean-up at the keys whose due window is settled; the
                     // agenda follows each visited key's slot (only the sweep
@@ -2142,8 +2049,8 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
     //    admissible ONLY because its consumer PROBES; the routing predicate's
     //    note (merged_operators/shared_functions.rs) records that union and
     //    anti-join keep the eager impls precisely because they emit directly
-    //    as verdicts. once_infinite is in exactly that class: it pushes
-    //    materialised ranges into `results` via ranges_to_result. Going lazy
+    //    as verdicts. once_infinite is in exactly that class: it stages
+    //    materialised ranges in its `OutputStage` (`push_ranges`). Going lazy
     //    here requires the DOWNSTREAM TRANSMISSION PROTOCOL to accept an
     //    open-ended "[lo, inf) until revoked" verdict -- a protocol redesign,
     //    outside the agenda programme, needing its own sponsor. Note also that
@@ -2165,7 +2072,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
             options.cycle_ports(),
         );
 
-        let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
+        let mut results = OutputStage::with_capacity(8);
         // Every key's state. The store keeps no agenda: every key emits at
         // every time message (the note above `once_infinite`).
         let mut betas: KeyedStore<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> =
@@ -2213,7 +2120,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             betas.for_each_mut(|tuple, beta| {
                                 let vals = beta.update(&mut obs_seq, m.hi..m.hi);
                                 if !vals.is_empty() {
-                                    ranges_to_result(tuple.clone(), vals, &mut results);
+                                    results.push_ranges(tuple.clone(), vals);
                                 }
                             });
                         }
@@ -2234,35 +2141,16 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                     insert_once_record(beta.as_mut(), interval, &sats, &mut obs_seq)
                                 });
                                 if !vals.is_empty() {
-                                    ranges_to_result(tuple, vals, &mut results);
+                                    results.push_ranges(tuple, vals);
                                 }
                             }
                         }
                     });
 
-                    if !results.is_empty() {
-                        let lowest_tp =
-                            results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
-                        let highest_tp = results
-                            .iter()
-                            .flat_map(|(_, v)| v.iter())
-                            .map(|r| r.end())
-                            .max()
-                            .unwrap();
-                        let send_result = results
-                            .drain()
-                            .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-
-                        // Partitioned emission: with a multi-island owed set a
-                        // batch spanning two islands has no single covering
-                        // element, so each part mints from its own island.
-                        let _ = (lowest_tp, highest_tp);
-                        for (emit_cap, mut part) in
-                            crate::types::emit_cover_partitioned(&caps, send_result)
-                        {
-                            output.session(&emit_cap).give_container(&mut part);
-                        }
-                    }
+                    // Partitioned emission: with a multi-island owed set a
+                    // batch spanning two islands has no single covering
+                    // element, so each part mints from its own island.
+                    results.flush_partitioned(&caps, |cap, part| output.session(cap).give_container(part));
 
                     // Downgrade after every emission of this activation to the
                     // owed HULLS: the dilated claims of the inputs' live
@@ -2310,7 +2198,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         let term_index = get_term_index(&attrs, term.clone()).unwrap();
         let mut aggreg: HashMap<Valuation, GroupAggregationSeqs> = HashMap::default();
 
-        let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
+        let mut results = OutputStage::with_capacity(8);
         // Every key's state, in a store without an agenda.
         let mut betas: KeyedStore<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> =
             KeyedStore::new(false);
@@ -2513,16 +2401,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     //
                     // Partitioned: a batch spanning two islands has no single
                     // covering element, so each part mints from its own.
-                    if !results.is_empty() {
-                        let send_result = results
-                            .drain()
-                            .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                        for (emit_cap, mut part) in
-                            crate::types::emit_cover_partitioned(&caps, send_result)
-                        {
-                            output.session(&emit_cap).give_container(&mut part);
-                        }
-                    }
+                    results.flush_partitioned(&caps, |cap, part| output.session(cap).give_container(part));
 
                     // GC only for finite intervals: an infinite Once must keep its earliest
                     // satisfactions and their obs_seq entries live forever (mirrors
@@ -2605,7 +2484,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         let term_index = get_term_index(&attrs, term.clone()).unwrap();
         let mut aggreg: HashMap<Valuation, GroupAggregationSeqs> = HashMap::default();
 
-        let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
+        let mut results = OutputStage::with_capacity(8);
         // Every key's state, in a store without an agenda.
         let mut betas: KeyedStore<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> =
             KeyedStore::new(false);
@@ -2747,9 +2626,10 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // owed hulls would replace the capability handling, and this
                     // operator's `downgrade_owed_letpast` carries freeze-not-empty
                     // semantics that a hulls variant has to reproduce. Emission
-                    // still goes through the single covering `emit_cover_from_set`
-                    // whose owed set keeps an open tail, so the extra releases are
-                    // covered by the existing clamp waiver.
+                    // still goes through the single cover
+                    // (`OutputStage::flush_single_cover`), whose owed set keeps an
+                    // open tail, so the extra releases are covered by the
+                    // existing clamp waiver.
                     // The deadlock-safe inputs' floor (a floor above the time
                     // domain's ceiling counts as drained), and QUIESCENCE,
                     // which only the end of input below reads: the safe inputs
@@ -2822,28 +2702,13 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             CleanUp::Keep == agg.release(tp, tup.clone(), &mut results)
                         });
 
-                        if !results.is_empty() {
-                            let lowest_tp =
-                                results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
-                            let highest_tp = results
-                                .iter()
-                                .flat_map(|(_, v)| v.iter())
-                                .map(|r| r.end())
-                                .max()
-                                .unwrap();
-                            let mut send_result = results
-                                .drain()
-                                .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                            // Emission from the owed set: an arrival-minted
-                            // island mints a re-surfaced round's tp EXACTLY when
-                            // it can; otherwise emit_from_set clamps to the tail,
-                            // which is the old `.max(floor)` terminal-emission
-                            // waiver, unchanged.
-                            if let Some(emit_cap) = crate::types::emit_cover_from_set(&caps, lowest_tp, highest_tp) {
-                                output.session(&emit_cap).give_container(&mut send_result);
-                            } else {
-                                debug_assert!(false, "once_agg_let_past: emission from an empty owed set");
-                            }
+                        // Emission from the owed set: an arrival-minted
+                        // island mints a re-surfaced round's tp EXACTLY when
+                        // it can; otherwise the single cover clamps to the
+                        // tail, which is the old `.max(floor)` terminal-emission
+                        // waiver, unchanged.
+                        if !results.flush_single_cover(&caps, |cap, part| output.session(cap).give_container(part)) {
+                            debug_assert!(false, "once_agg_let_past: emission from an empty owed set");
                         }
                     }
 
@@ -2947,7 +2812,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         // output down, and with it the key's due window.
         let lowers = interval.get_start() > 0;
         let mut emitted: Vec<Valuation> = Vec::new();
-        let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
+        let mut results = OutputStage::with_capacity(8);
 
         // The time points any input named: the verdicts end at the highest.
         let mut named = HighWater::<AllInputs>::default();
@@ -3072,7 +2937,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                     vals
                                 });
                                 if !vals.is_empty() {
-                                    ranges_to_result(tuple, vals, &mut results);
+                                    results.push_ranges(tuple, vals);
                                 }
                             }
                         }
@@ -3122,7 +2987,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 if lowers {
                                     emitted.push(tup.clone());
                                 }
-                                ranges_to_result(tup, vals, &mut results);
+                                results.push_ranges(tup, vals);
                             }
                         }
                         // [a,b], [a,*): a run whose lowest output moved down
@@ -3141,29 +3006,10 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     #[cfg(debug_assertions)]
                     alphas.check_coherent("neg_since");
 
-                    if !results.is_empty() {
-                        let lowest_tp =
-                            results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
-                        let highest_tp = results
-                            .iter()
-                            .flat_map(|(_, v)| v.iter())
-                            .map(|r| r.end())
-                            .max()
-                            .unwrap();
-                        let send_result = results
-                            .drain()
-                            .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-
-                        // Partitioned emission: with a multi-island owed set a
-                        // batch spanning two islands has no single covering
-                        // element, so each part mints from its own island.
-                        let _ = (lowest_tp, highest_tp);
-                        for (emit_cap, mut part) in
-                            crate::types::emit_cover_partitioned(&caps, send_result)
-                        {
-                            output.session(&emit_cap).give_container(&mut part);
-                        }
-                    }
+                    // Partitioned emission: with a multi-island owed set a
+                    // batch spanning two islands has no single covering
+                    // element, so each part mints from its own island.
+                    results.flush_partitioned(&caps, |cap, part| output.session(cap).give_container(part));
 
                     // Clean-up, after the sweep has answered every pending beta
                     // it can: the keys whose due window the settled set of the

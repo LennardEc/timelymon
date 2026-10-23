@@ -44,13 +44,13 @@ use crate::operators::past_temporal::neg_since_state::{
     holds, indices_of, prune_key, Dates, KeyState, Window,
 };
 use crate::operators::support::support_operators::route_broadcast_all;
+use crate::progress::output::OutputStage;
 use crate::progress::settled::SettledView;
 use crate::progress::time_message::TimeMessage;
 use crate::timeunits::TimeInterval;
 use crate::types::TransmissionRange::Single;
 use crate::types::{
-    downgrade_owed, emit_cover_partitioned, OperatorOptions, TDataTime, TransmissionRange,
-    TransmissionType, Valuation,
+    downgrade_owed, OperatorOptions, TDataTime, TransmissionRange, TransmissionType, Valuation,
 };
 
 /// `B AND ((NOT A) SINCE_I C)`, attributes of C among B's and of A among C's
@@ -122,6 +122,8 @@ pub fn lazy_neg_since_join<'scope>(
         // The owed set, the open tail from the probe floor: every verdict to
         // come is at a waiting B's time point or at one B can still deliver.
         let mut caps = CapabilitySet::from_elem(capabilities.pop().unwrap());
+        // Sends each time point's verdicts as they are answered, unstaged.
+        let mut stage = OutputStage::default();
         let mut keys: HashMap<Valuation, KeyState> = HashMap::default();
         let mut dates = Dates::default();
         // B's facts by time point, until A, B and C are complete there.
@@ -236,9 +238,7 @@ pub fn lazy_neg_since_join<'scope>(
                 // aggregation) is notified at an undated time point only by
                 // a stamp at it.
                 if !verdicts.is_empty() {
-                    for (cap, mut part) in emit_cover_partitioned(&caps, verdicts) {
-                        output.session(&cap).give_container(&mut part);
-                    }
+                    stage.send_now(&caps, verdicts, |cap, part| output.session(cap).give_container(part));
                 }
             }
 
