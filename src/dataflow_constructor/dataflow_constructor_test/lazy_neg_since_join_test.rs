@@ -123,7 +123,7 @@ mod tests {
     /// verdicts at one and two workers, and with the time points (timestamps
     /// included) in a random order, those of the plain SINCE alone joined
     /// with B where the formula is a plain shape, and those of the plain plan
-    /// at one and at two workers where it has no aggregation.
+    /// at one and at two workers.
     fn check_missing_timestamps(policy: &str, rounds: &[Round], seed: u64) {
         let feed = Feed::MissingTimestamps(seed);
         let worker_counts: &[usize] = if policy == ONE_WORKER_ONLY { &[1] } else { &[1, 2] };
@@ -162,13 +162,6 @@ mod tests {
                 expected.difference(&lazy).collect::<Vec<_>>(),
                 lazy.difference(&expected).collect::<Vec<_>>()
             );
-        }
-        // Under CNT the plain plan is no reference here: its aggregation
-        // releases a time point at a notification there, which a time point
-        // without a timestamp gets only from a batch stamped at it alone, so
-        // the aggregate of a batch sent under a wider stamp is never released.
-        if policy.contains("CNT") {
-            return;
         }
         for &workers in worker_counts {
             let plain = run(policy, rounds, workers, feed, false, false);

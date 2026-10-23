@@ -30,6 +30,28 @@ mod tests {
         }
     }
 
+    /// An aggregation over the join of the negated SINCE: B(1,2) at the time
+    /// point 1 without a timestamp of the trace above, and CNT of x1 per x0
+    /// over `B(x0,x1) AND ((NOT A(x0)) SINCE [0,3] C(x0))` gives 1 at 1, in
+    /// both plans, in order and settled one by one, at one worker and at
+    /// two. The plain plan's join sends that verdict under a stamp wider than
+    /// the time point, and the aggregation, which releases a time point at a
+    /// notification there, had none at 1 (no time message names it) and
+    /// never released it.
+    #[test]
+    fn an_aggregate_at_a_time_point_without_a_timestamp_is_released() {
+        let rounds: Vec<Round> = vec![(0, 0, vec!["C(1)".into()]), (1, 1, vec!["B(1,2)".into()]), (2, 1, vec![]), (3, 2, vec![])];
+        let policy = "c <- CNT x1; x0 (B(x0,x1) AND ((NOT A(x0)) SINCE [0,3] C(x0)))";
+        let want: Verdicts = [("1,1".to_string(), 1)].into_iter().collect();
+        for lazy in [false, true] {
+            for workers in [1, 2] {
+                for feed in [Feed::Undated(0b10), Feed::UndatedElapsed(0b10, 3), Feed::UndatedElapsed(0b10, 5)] {
+                    assert_eq!(run(policy, &rounds, workers, feed, lazy, false), want, "lazy {lazy}, {workers} worker(s), {feed:?}");
+                }
+            }
+        }
+    }
+
     /// The plain negated SINCE alone, windows from 0 and from above it,
     /// bounded and not, on random traces with time points without a
     /// timestamp, in order, settled one by one in a random order, and with

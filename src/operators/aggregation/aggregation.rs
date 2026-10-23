@@ -90,6 +90,24 @@ impl AggregationState for Ungrouped {
 }
 
 /// The time points a held capability stands for.
+/// Without `--tp-eq-ts` an aggregation releases each time point at a
+/// notification there, which the time message of a time point with a
+/// timestamp gives. A time point without one gets no time message, so the
+/// operand's batches give it: `notify` is called at each time point of
+/// `tps` the stamp `time` holds, other than the stamp itself, which the
+/// caller notifies. The operand sends a verdict at such a time point under a
+/// stamp that holds it, often a wider one; its aggregate was never released.
+fn notify_at_time_points(time: &InputCapability<TDataTime>, tps: &mut Vec<usize>, mut notify: impl FnMut(Capability<TDataTime>)) {
+    tps.sort_unstable();
+    tps.dedup();
+    for tp in tps.drain(..) {
+        let at = TDataTime::TimePoint(tp);
+        if time.time().covers(tp) && *time.time() != at {
+            notify(time.delayed(&at, 0));
+        }
+    }
+}
+
 fn piece_of(cap: &Capability<TDataTime>) -> Run {
     let (lo, hi) = cap.time().bounds().expect("a held time message names time points");
     Run { lo, hi }
@@ -374,6 +392,8 @@ impl<'scope> AggregationOperators<'scope, TDataTime> for MonitorStream<'scope, T
             return (new_attrs, release_by_runs(self, time_stream, "Aggregation", true, state));
         }
 
+        // The time points of an operand message (`notify_at_time_points`).
+        let mut tps: Vec<usize> = Vec::new();
         let output = self.binary_notify(
             time_stream,
             Pipeline,
@@ -387,9 +407,11 @@ impl<'scope> AggregationOperators<'scope, TDataTime> for MonitorStream<'scope, T
 
                 input.for_each(|time, data| {
                     for (tuple, ranges) in data.drain(..) {
+                        tps.extend(ranges.iter().flat_map(|r| r.start()..=r.end()));
                         state.insert(tuple, ranges);
                     }
                     notificator.notify_at(time.delayed(&time.time(), 0));
+                    notify_at_time_points(&time, &mut tps, |cap| notificator.notify_at(cap));
                 });
 
                 // The settled PREFIX, which is not what the notifications say.
@@ -471,6 +493,8 @@ impl<'scope> AggregationOperators<'scope, TDataTime> for MonitorStream<'scope, T
             self
         };
 
+        // The time points of an operand message (`notify_at_time_points`).
+        let mut tps: Vec<usize> = Vec::new();
         let output = input.binary_notify(
             time_stream,
             Pipeline,
@@ -484,9 +508,11 @@ impl<'scope> AggregationOperators<'scope, TDataTime> for MonitorStream<'scope, T
 
                 input.for_each(|time, data| {
                     for (tuple, ranges) in data.drain(..) {
+                        tps.extend(ranges.iter().flat_map(|r| r.start()..=r.end()));
                         state.insert(tuple, ranges);
                     }
                     notificator.notify_at(time.delayed(&time.time(), 0));
+                    notify_at_time_points(&time, &mut tps, |cap| notificator.notify_at(cap));
                 });
 
                 // Release EACH settled time-point at its OWN capability, the same
