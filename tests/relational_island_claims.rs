@@ -5,12 +5,13 @@
 //! At end of input with four workers, messages still in flight leave islands
 //! on an operator's inputs after both open tails have closed. Folding those
 //! islands into the `eos` fallback lost their claims, so the operator's later
-//! emission at such a time-point was relabelled upward (the waiver bucket of
-//! `emit_cover_partitioned`), and a projection behind the exchange could clean
-//! the time-point up before the relabelled batch arrived and print the verdict
-//! again. Measured before the fix, under load: waivers in about one run in
-//! eight for `A AND NOT B` and one in twelve for the cross product, and
-//! duplicate verdicts for the closed projection in about one run in a thousand.
+//! emission at such a time-point was relabelled upward (the waiver of the
+//! partitioned send, `OutputStage`), and a projection behind the exchange
+//! could clean the time-point up before the relabelled batch arrived and print
+//! the verdict again. Measured before the fix, under load: waivers in about
+//! one run in eight for `A AND NOT B` and one in twelve for the cross product,
+//! and duplicate verdicts for the closed projection in about one run in a
+//! thousand.
 //!
 //! Each shape runs several times on parallel threads (the races need
 //! contention), with `TIMELYMON_COVERPROBE` on: a run fails on any

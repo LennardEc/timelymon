@@ -23,7 +23,6 @@ use crate::operators::relational::park_index::{released_ranges, released_upto, P
 use crate::operators::relational::relational_operators::JoinWithSide::{Lhs, Rhs};
 use crate::parser::formula_syntax_tree::Constant;
 use crate::types::TDataTime::{TimePoint, Top};
-use crate::types::TransmissionRange::Single;
 use crate::types::{OperatorOptions, TDataTime, TransmissionRange, Valuation};
 use std::cmp::min;
 use std::collections::hash_map::Entry;
@@ -34,6 +33,7 @@ use crate::core::projection::{KeySplit, OutOfRange, Projection};
 use crate::core::run::{Run, RunSet};
 use crate::progress::cycle::{published_floor, CycleInputs, CycleOperator};
 use crate::progress::frontiers::{time_domain_ceiling, Frontiers, InputSet, Port};
+use crate::progress::output::OutputStage;
 use crate::progress::owed::OwedSet;
 use crate::progress::settled::{SettledView, TopRule};
 use crate::progress::time_message::TimeMessage;
@@ -151,9 +151,10 @@ pub trait RelationalOperators<'scope, T: Timestamp> {
 /// lose their claim although an input still holds them. Example (t11_rand,
 /// `A AND NOT B`, 4 workers): eos 293, rhs islands {293, 294, 297..299}, caps
 /// {[293,294], open(296)} became {open(296)}. A later unpark or arrival at 293
-/// then has no capability; `emit_cover_partitioned` relabels it upward (the
-/// waiver), and a consumer behind an exchange can settle and clean 293 before
-/// the relabelled batch arrives: `EXISTS x0. EXISTS x1. (A(x0,x1) AND NOT
+/// then has no capability; the send under the owed set (`OutputStage`)
+/// relabels it upward (the waiver), and a consumer behind an exchange can
+/// settle and clean 293 before the relabelled batch arrives: `EXISTS x0.
+/// EXISTS x1. (A(x0,x1) AND NOT
 /// B(x0,x1))` printed a verdict twice.
 ///
 /// So without a tail every maximal run of input islands at or above the open
@@ -685,6 +686,9 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                 let mut visits: Vec<(Valuation, usize, usize)> = Vec::new();
 
                 let mut caps = timely::dataflow::operators::CapabilitySet::from_elem(capability);
+                // Sends each tuple's verdicts as they are computed, unstaged:
+                // staging would merge a tuple's adjacent ranges into one.
+                let mut stage = OutputStage::default();
                 let mut rel_max_tp: HighWater<StampLows> = HighWater::default();
 
                 move |(lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
@@ -719,18 +723,14 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                             if let Some(anti_sats_beta) = beta_stash.get_mut(&beta_key) {
                                 let join_res = anti_sats_beta.anti_join(tmp_res);
                                 if !join_res.is_empty() {
-                                    for (emit_cap, mut part) in
-                                crate::types::emit_cover_partitioned(&caps, vec![(tuple, join_res)])
-                            {
-                                output.session(&emit_cap).give_container(&mut part);
-                            }
+                                    stage.send_now(&caps, [(tuple, join_res)], |cap, part| {
+                                        output.session(cap).give_container(part)
+                                    });
                                 }
                             } else {
-                                for (emit_cap, mut part) in
-                                crate::types::emit_cover_partitioned(&caps, vec![(tuple, tmp_res)])
-                            {
-                                output.session(&emit_cap).give_container(&mut part);
-                            }
+                                stage.send_now(&caps, [(tuple, tmp_res)], |cap, part| {
+                                    output.session(cap).give_container(part)
+                                });
                             }
                         }
 
@@ -792,11 +792,9 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                                 if join_res.is_empty() {
                                     return;
                                 }
-                                for (emit_cap, mut part) in
-                                    crate::types::emit_cover_partitioned(&caps, vec![(alpha_key, join_res)])
-                                {
-                                    output.session(&emit_cap).give_container(&mut part);
-                                }
+                                stage.send_now(&caps, [(alpha_key, join_res)], |cap, part| {
+                                    output.session(cap).give_container(part)
+                                });
                             },
                         );
                     }
@@ -844,11 +842,9 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                             if join_res.is_empty() {
                                 continue;
                             }
-                            for (emit_cap, mut part) in
-                                crate::types::emit_cover_partitioned(&caps, vec![(alpha_key.clone(), join_res)])
-                            {
-                                output.session(&emit_cap).give_container(&mut part);
-                            }
+                            stage.send_now(&caps, [(alpha_key.clone(), join_res)], |cap, part| {
+                                output.session(cap).give_container(part)
+                            });
                         }
                     }
 
@@ -922,6 +918,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                 // `A(x0,x1) AND NOT phi(x0,x1)` has matching attributes.
                 let mut caps =
                     timely::dataflow::operators::CapabilitySet::from_elem(capability);
+                // See `anti_join`.
+                let mut stage = OutputStage::default();
                 let mut rel_max_tp: HighWater<StampLows> = HighWater::default();
 
                 move |(lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
@@ -960,11 +958,9 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
 
                             let join_res = beta.anti_join(tmp_res);
                             if !join_res.is_empty() {
-                                for (emit_cap, mut part) in
-                                    crate::types::emit_cover_partitioned(&caps, vec![(tuple, join_res)])
-                                {
-                                    output.session(&emit_cap).give_container(&mut part);
-                                }
+                                stage.send_now(&caps, [(tuple, join_res)], |cap, part| {
+                                    output.session(cap).give_container(part)
+                                });
                             }
                         }
 
@@ -1021,11 +1017,9 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                             |alpha_key, (_, beta), tmp_res| {
                                 let join_res = beta.anti_join(tmp_res);
                                 if !join_res.is_empty() {
-                                    for (emit_cap, mut part) in
-                                        crate::types::emit_cover_partitioned(&caps, vec![(alpha_key, join_res)])
-                                    {
-                                        output.session(&emit_cap).give_container(&mut part);
-                                    }
+                                    stage.send_now(&caps, [(alpha_key, join_res)], |cap, part| {
+                                        output.session(cap).give_container(part)
+                                    });
                                 }
                             },
                         );
@@ -1071,11 +1065,9 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
 
                             let join_res = beta.anti_join(tmp_res);
                             if !join_res.is_empty() {
-                                for (emit_cap, mut part) in
-                                    crate::types::emit_cover_partitioned(&caps, vec![(alpha_key.clone(), join_res)])
-                                {
-                                    output.session(&emit_cap).give_container(&mut part);
-                                }
+                                stage.send_now(&caps, [(alpha_key.clone(), join_res)], |cap, part| {
+                                    output.session(cap).give_container(part)
+                                });
                             }
                         }
 
@@ -1105,7 +1097,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
         let mut lhs_stash: HashMap<usize, HashSet<Valuation>> = HashMap::default();
         let mut rhs_stash: HashMap<usize, HashSet<Valuation>> = HashMap::default();
 
-        let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
+        let mut results = OutputStage::with_capacity(8);
 
         let output_stream = self.binary_frontier(
             rhs_stream,
@@ -1140,18 +1132,11 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                                     .insert(lhs_key.clone())
                                 {
                                     if let Some(rhs_vals) = rhs_stash.get(&tp) {
-                                        let mut res = Vec::with_capacity(rhs_vals.len());
                                         for rhs in rhs_vals {
                                             let mut x = lhs_key.clone();
                                             x.append(&mut rhs.clone());
-                                            res.push(x)
+                                            results.push_point_unmerged(x, tp);
                                         }
-
-                                        relational_ranges_to_result_unsorted_unmerged(
-                                            res,
-                                            tp,
-                                            &mut results,
-                                        );
                                     }
                                 }
                             }
@@ -1168,17 +1153,11 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                                     .insert(rhs_key.clone())
                                 {
                                     if let Some(lhs_vals) = lhs_stash.get(&tp) {
-                                        let mut res = Vec::with_capacity(lhs_vals.len());
                                         for lhs in lhs_vals {
                                             let mut x = lhs.clone();
                                             x.append(&mut rhs_key.clone());
-                                            res.push(x)
+                                            results.push_point_unmerged(x, tp);
                                         }
-                                        relational_ranges_to_result_unsorted_unmerged(
-                                            res,
-                                            tp,
-                                            &mut results,
-                                        );
                                     }
                                 }
                             }
@@ -1186,38 +1165,21 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     });
                     data.reread([_lhs_frontier.frontier(), _rhs_frontier.frontier()]);
 
-                    // drain results use cap
+                    // The time points joined in this activation, sorted and
+                    // merged per valuation, go out under the owed set.
                     if !results.is_empty() {
-                        rational_sorted_merged_ranges(&mut results);
-                        let lowest_tp =
-                            results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
-                        let highest_tp = results
-                            .iter()
-                            .flat_map(|(_, v)| v.iter())
-                            .map(|r| r.end())
-                            .max()
-                            .unwrap();
-                        let send_result = results
-                            .drain()
-                            .map(|(tup, data)| (tup, data))
-                            .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                        cp_max_tp.observe(highest_tp);
+                        results.coalesce_all();
+                        cp_max_tp.observe(results.highest().unwrap());
                         // PARTITIONED, not a single cover. Once the owed set
-                        // below has gaps, a batch spanning [lowest, highest]
-                        // can straddle one, and `emit_cover_from_set` would
-                        // then clamp it under the tail -- relabelling the batch
-                        // and detaching its time from its contents, the defect
-                        // that broke `prev`. `lowest_tp`/`highest_tp` are kept
-                        // only for the emptiness assert.
-                        let _ = (lowest_tp, highest_tp);
+                        // below has gaps, a batch spanning its lowest and
+                        // highest time point can straddle one, and a single
+                        // cover would then clamp it under the tail --
+                        // relabelling the batch and detaching its time from
+                        // its contents, the defect that broke `prev`.
                         if caps.is_empty() {
                             debug_assert!(false, "cross_product: emission from an empty owed set");
                         }
-                        for (emit_cap, mut part) in
-                            crate::types::emit_cover_partitioned(&caps, send_result)
-                        {
-                            output.session(&emit_cap).give_container(&mut part);
-                        }
+                        results.flush_partitioned(&caps, |cap, part| output.session(cap).give_container(part));
                     }
 
                     // GC: an entry at time-point tp is only read, or dedup-written,
@@ -1275,7 +1237,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
         let mut lhs_stash: HashMap<usize, HashSet<Valuation>> = HashMap::default();
         let mut rhs_stash: HashMap<usize, HashSet<Valuation>> = HashMap::default();
 
-        let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
+        let mut results = OutputStage::with_capacity(8);
 
         let output_stream = self.past_ternary_frontier(
             rhs_stream,
@@ -1326,18 +1288,11 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                                     .insert(lhs_key.clone())
                                 {
                                     if let Some(rhs_vals) = rhs_stash.get(&tp) {
-                                        let mut res = Vec::with_capacity(rhs_vals.len());
                                         for rhs in rhs_vals {
                                             let mut x = lhs_key.clone();
                                             x.append(&mut rhs.clone());
-                                            res.push(x)
+                                            results.push_point_unmerged(x, tp);
                                         }
-
-                                        relational_ranges_to_result_unsorted_unmerged(
-                                            res,
-                                            tp,
-                                            &mut results,
-                                        );
                                     }
                                 }
                             }
@@ -1354,55 +1309,32 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                                     .insert(rhs_key.clone())
                                 {
                                     if let Some(lhs_vals) = lhs_stash.get(&tp) {
-                                        let mut res = Vec::with_capacity(lhs_vals.len());
                                         for lhs in lhs_vals {
                                             let mut x = lhs.clone();
                                             x.append(&mut rhs_key.clone());
-                                            res.push(x)
+                                            results.push_point_unmerged(x, tp);
                                         }
-                                        relational_ranges_to_result_unsorted_unmerged(
-                                            res,
-                                            tp,
-                                            &mut results,
-                                        );
                                     }
                                 }
                             }
                         }
                     });
 
-                    // drain results use cap
+                    // The time points joined in this activation, sorted and
+                    // merged per valuation, go out under the owed set.
                     if !results.is_empty() {
-                        rational_sorted_merged_ranges(&mut results);
-                        let lowest_tp =
-                            results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
-                        let highest_tp = results
-                            .iter()
-                            .flat_map(|(_, v)| v.iter())
-                            .map(|r| r.end())
-                            .max()
-                            .unwrap();
-                        let send_result = results
-                            .drain()
-                            .map(|(tup, data)| (tup, data))
-                            .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                        cp_max_tp.observe(highest_tp);
+                        results.coalesce_all();
+                        cp_max_tp.observe(results.highest().unwrap());
                         // PARTITIONED, not a single cover. Once the owed set
-                        // below has gaps, a batch spanning [lowest, highest]
-                        // can straddle one, and `emit_cover_from_set` would
-                        // then clamp it under the tail -- relabelling the batch
-                        // and detaching its time from its contents, the defect
-                        // that broke `prev`. `lowest_tp`/`highest_tp` are kept
-                        // only for the emptiness assert.
-                        let _ = (lowest_tp, highest_tp);
+                        // below has gaps, a batch spanning its lowest and
+                        // highest time point can straddle one, and a single
+                        // cover would then clamp it under the tail --
+                        // relabelling the batch and detaching its time from
+                        // its contents, the defect that broke `prev`.
                         if caps.is_empty() {
                             debug_assert!(false, "cross_product: emission from an empty owed set");
                         }
-                        for (emit_cap, mut part) in
-                            crate::types::emit_cover_partitioned(&caps, send_result)
-                        {
-                            output.session(&emit_cap).give_container(&mut part);
-                        }
+                        results.flush_partitioned(&caps, |cap, part| output.session(cap).give_container(part));
                     }
 
                     // GC: an entry at time-point tp is only read, or dedup-written,
@@ -1512,6 +1444,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                 let mut cycle = CycleInputs::new(CycleOperator::Pointwise, InputSet::DATA, option.cycle_ports());
 
                 let mut caps = timely::dataflow::operators::CapabilitySet::from_elem(capability);
+                // See `anti_join`.
+                let mut stage = OutputStage::default();
                 let mut rel_max_tp: HighWater<StampLows> = HighWater::default();
                 // Highest time-point DELIVERED on the time input.
                 let mut named: HighWater<TimeInput> = HighWater::default();
@@ -1562,18 +1496,14 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                             if let Some(anti_sats_beta) = beta_stash.get_mut(&beta_key) {
                                 let join_res = anti_sats_beta.anti_join(tmp_res);
                                 if !join_res.is_empty() {
-                                    for (emit_cap, mut part) in
-                                crate::types::emit_cover_partitioned(&caps, vec![(tuple, join_res)])
-                            {
-                                output.session(&emit_cap).give_container(&mut part);
-                            }
+                                    stage.send_now(&caps, [(tuple, join_res)], |cap, part| {
+                                        output.session(cap).give_container(part)
+                                    });
                                 }
                             } else {
-                                for (emit_cap, mut part) in
-                                crate::types::emit_cover_partitioned(&caps, vec![(tuple, tmp_res)])
-                            {
-                                output.session(&emit_cap).give_container(&mut part);
-                            }
+                                stage.send_now(&caps, [(tuple, tmp_res)], |cap, part| {
+                                    output.session(cap).give_container(part)
+                                });
                             }
                         }
 
@@ -1627,11 +1557,9 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                             if join_res.is_empty() {
                                 continue;
                             }
-                            for (emit_cap, mut part) in
-                                crate::types::emit_cover_partitioned(&caps, vec![(alpha_key.clone(), join_res)])
-                            {
-                                output.session(&emit_cap).give_container(&mut part);
-                            }
+                            stage.send_now(&caps, [(alpha_key.clone(), join_res)], |cap, part| {
+                                output.session(cap).give_container(part)
+                            });
                         }
                     }
 
@@ -1680,11 +1608,9 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                             if join_res.is_empty() {
                                 continue;
                             }
-                            for (emit_cap, mut part) in
-                                crate::types::emit_cover_partitioned(&caps, vec![(alpha_key.clone(), join_res)])
-                            {
-                                output.session(&emit_cap).give_container(&mut part);
-                            }
+                            stage.send_now(&caps, [(alpha_key.clone(), join_res)], |cap, part| {
+                                output.session(cap).give_container(part)
+                            });
                         }
                     }
 
@@ -1813,6 +1739,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                 // `A(x0,x1) AND NOT phi(x0,x1)` has matching attributes.
                 let mut caps =
                     timely::dataflow::operators::CapabilitySet::from_elem(capability);
+                // See `anti_join`.
+                let mut stage = OutputStage::default();
                 let mut rel_max_tp: HighWater<StampLows> = HighWater::default();
                 // Highest time-point DELIVERED on the time input.
                 let mut named: HighWater<TimeInput> = HighWater::default();
@@ -1872,11 +1800,9 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
 
                             let join_res = beta.anti_join(tmp_res);
                             if !join_res.is_empty() {
-                                for (emit_cap, mut part) in
-                                    crate::types::emit_cover_partitioned(&caps, vec![(tuple, join_res)])
-                                {
-                                    output.session(&emit_cap).give_container(&mut part);
-                                }
+                                stage.send_now(&caps, [(tuple, join_res)], |cap, part| {
+                                    output.session(cap).give_container(part)
+                                });
                             }
                         }
 
@@ -1926,11 +1852,9 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
 
                             let join_res = beta.anti_join(tmp_res);
                             if !join_res.is_empty() {
-                                for (emit_cap, mut part) in
-                                    crate::types::emit_cover_partitioned(&caps, vec![(alpha_key.clone(), join_res)])
-                                {
-                                    output.session(&emit_cap).give_container(&mut part);
-                                }
+                                stage.send_now(&caps, [(alpha_key.clone(), join_res)], |cap, part| {
+                                    output.session(cap).give_container(part)
+                                });
                             }
                         }
                     }
@@ -1977,11 +1901,9 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
 
                             let join_res = beta.anti_join(tmp_res);
                             if !join_res.is_empty() {
-                                for (emit_cap, mut part) in
-                                    crate::types::emit_cover_partitioned(&caps, vec![(alpha_key.clone(), join_res)])
-                                {
-                                    output.session(&emit_cap).give_container(&mut part);
-                                }
+                                stage.send_now(&caps, [(alpha_key.clone(), join_res)], |cap, part| {
+                                    output.session(cap).give_container(part)
+                                });
                             }
                         }
 
@@ -2540,51 +2462,6 @@ pub fn new_frontier(
             },
         },
     }
-}
-
-fn relational_ranges_to_result_unsorted_unmerged(
-    tups: Vec<Valuation>,
-    tps: usize,
-    results: &mut HashMap<Valuation, Vec<TransmissionRange>>,
-) {
-    for tup in tups {
-        results
-            .entry(tup)
-            .or_insert_with(|| Vec::new())
-            .push(Single(tps))
-    }
-}
-
-fn rational_sorted_merged_ranges(results: &mut HashMap<Valuation, Vec<TransmissionRange>>) {
-    for (_, vecs) in results.iter_mut() {
-        merge_and_sort_ranges(vecs);
-    }
-}
-
-fn merge_and_sort_ranges(ranges: &mut Vec<TransmissionRange>) {
-    // Step 1: Sort the ranges by their start value
-    ranges.sort_unstable_by(|a, b| a.start().cmp(&b.start()));
-
-    // Step 2: Merge overlapping or bordering ranges
-    let initial_capacity = (ranges.len() / 2).max(1);
-    let mut merged_ranges: Vec<TransmissionRange> = Vec::with_capacity(initial_capacity);
-    for range in ranges.clone() {
-        if let Some(last) = merged_ranges.last_mut() {
-            if range.start() <= last.end() + 1 {
-                // Merge the ranges by updating the end value
-                let new_end = last.end().max(range.end());
-                last.set_range(last.start(), new_end);
-            } else {
-                // No overlap or adjacency, add the current range as a new entry
-                merged_ranges.push(range);
-            }
-        } else {
-            // First range, just add it
-            merged_ranges.push(range);
-        }
-    }
-
-    *ranges = merged_ranges;
 }
 
 #[cfg(test)]
