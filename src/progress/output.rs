@@ -943,27 +943,24 @@ mod tests {
     /// 20, 28, 40 or 56 valuations (56 fill 64 buckets, so the cut leaves
     /// deleted slots in its runs of full ones), cut to nothing, flushed and
     /// filled again with 1 to 120 (2,400 cases): the stage keeps the order of
-    /// the map that was not drained. A drain of the emptied map gives the
-    /// same later order on all of them: a table puts a valuation into the
-    /// first slot of its probe sequence that holds none, deleted or empty
-    /// alike.
+    /// the map that was not flushed. Whether a drain of the emptied map would
+    /// change that order is the table's matter, not the monitor's, so it is
+    /// not asserted here: on these cases it does not, since a table puts a
+    /// valuation into the first slot of its probe sequence that holds none,
+    /// deleted or empty alike.
     #[test]
     fn a_flush_of_nothing_keeps_the_layout() {
         with_root(|root| {
             let caps = caps_of(root, &[TDataTime::open(0)]);
-            let new_map = || Map::with_capacity_and_hasher(8, Default::default());
             for (n, m, flush) in iproduct!([14, 20, 28, 40, 56], 1..=120, ["partitioned", "single cover", "scalar", "clear"]) {
-                let (mut stage, mut kept, mut drained) = (OutputStage::with_capacity(8), new_map(), new_map());
-                let push = |stage: &mut OutputStage, kept: &mut Map, drained: &mut Map, k: usize| {
+                let (mut stage, mut kept) = (OutputStage::with_capacity(8), Map::with_capacity_and_hasher(8, Default::default()));
+                let push = |stage: &mut OutputStage, kept: &mut Map, k: usize| {
                     stage.push_ranges(val(k), vec![k % 13..k % 13 + 1]);
-                    for map in [kept, drained] {
-                        legacy::ranges_to_result(val(k), vec![k % 13..k % 13 + 1], map);
-                    }
+                    legacy::ranges_to_result(val(k), vec![k % 13..k % 13 + 1], kept);
                 };
-                (0..n).for_each(|k| push(&mut stage, &mut kept, &mut drained, k));
+                (0..n).for_each(|k| push(&mut stage, &mut kept, k));
                 stage.retain(|_, _| false);
                 kept.retain(|_, _| false);
-                drained.retain(|_, _| false);
                 let nothing = |_: &Capability<TDataTime>, _: &mut Vec<TransmissionType>| panic!("nothing is staged");
                 match flush {
                     "partitioned" => stage.flush_partitioned(&caps, nothing),
@@ -971,11 +968,9 @@ mod tests {
                     "scalar" => stage.flush_scalar(|_| panic!("nothing is staged"), nothing),
                     _ => stage.clear(),
                 }
-                drained.drain().for_each(drop);
-                (n..n + m).for_each(|k| push(&mut stage, &mut kept, &mut drained, k));
+                (n..n + m).for_each(|k| push(&mut stage, &mut kept, k));
                 let at = || format!("{n} then {m}, {flush}");
                 assert_eq!(stage.staged.iter().collect_vec(), kept.iter().collect_vec(), "{}", at());
-                assert_eq!(kept.iter().collect_vec(), drained.iter().collect_vec(), "{}", at());
             }
         });
     }

@@ -307,11 +307,11 @@ mod owed_islands_test {
 
     /// The prefix release of a negated side that is not covering holds an
     /// alpha until the negated side's floor passes it. Here the alpha at 3
-    /// waits behind the rhs island at 2 while both inputs settle 3, and goes
-    /// out once the island is released. The owed set keeps 3 until then: it
-    /// gave 3 up with the inputs, and the verdict at 3 went out relabelled to
-    /// the open floor. The release against the settled set answers the alpha
-    /// at once.
+    /// waits behind time point 2, which the rhs holds live while both inputs
+    /// settle 3, and goes out once the rhs settles 2. The owed set keeps 3
+    /// until then: it gave 3 up with the inputs, and the verdict at 3 went
+    /// out relabelled to the open floor. The release against the settled set
+    /// answers the alpha at once.
     #[test]
     fn a_parked_alpha_keeps_its_claim_until_it_is_released() {
         let lhs = Side { data: BTreeMap::from([(3, vec![vec![Int(1), Int(0)]])]), late: vec![] };
