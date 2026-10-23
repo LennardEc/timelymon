@@ -12,9 +12,7 @@ use crate::operators::aggregation::aggregation::{get_group_by_indices, get_term_
 use crate::operators::data_structures::aggregations::aggregation_sequences::group_aggregations_sequence::GroupAggregationSeqs;
 use crate::types::{OperatorOptions, Valuation, TDataTime, TransmissionRange, get_last_elem};
 use crate::types::TDataTime::TimePoint;
-use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
-use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::Literal;
-use crate::operators::data_structures::observation_sequence::TimeMode::Future;
+use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_neg_until::overlap_free_anti_partial_sequence::init_overlap_free_future_neg_until;
 use crate::operators::data_structures::overlap_free_partial_sequences::future_until::overlap_free_partial_sequence::{init_overlap_free_partial_future, OverlapFreePartialSequencesFuture};
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::{init_overlap_free_future_eventually, init_overlap_free_future_next, OverlapFreeSequencesFuture};
@@ -2156,44 +2154,6 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                 ) {
                                     held_advance.notified(bound);
                                 }
-                            } else if let Literal(current_ts) = obs_seq
-                                .associated_interval_ts_exact(frontier_tp, frontier_tp, Future)
-                            {
-                                let upper_bound = interval.get_start();
-                                if upper_bound <= current_ts {
-                                    let cut_off = current_ts - upper_bound;
-                                    match obs_seq
-                                        .associated_interval_ts_exact(cut_off, cut_off, Future)
-                                    {
-                                        Literal(_) | InfinityIntervalsReturn::Interval(_, _) => {
-                                            let mut gaps: Vec<usize> =
-                                                Vec::with_capacity(alphas.len());
-                                            let mut no_gap = false;
-                                            alphas.iter_mut().for_each(|(_, pseq)| {
-                                                if let Some(gap) = pseq.has_gap(frontier_tp) {
-                                                    gaps.push(gap)
-                                                } else {
-                                                    no_gap = true
-                                                }
-                                            });
-
-                                            // Only the minimum gap across keys is safe, and
-                                            // a later key can report a lower gap, so never
-                                            // move the capability backwards. No fallback for
-                                            // an empty key map: with no alpha state at all,
-                                            // future betas can still emit at old positions.
-                                            let min_gap = if !no_gap && !gaps.is_empty() {
-                                                gaps.iter().min()
-                                            } else {
-                                                None
-                                            };
-                                            if let Some(min_gap) = min_gap {
-                                                held_advance.notified(*min_gap);
-                                            }
-                                        }
-                                        _ => {}
-                                    };
-                                }
                             }
                         },
                     );
@@ -2215,6 +2175,34 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         });
                         rule_floor.owed(all.drained()).downgrade(&mut caps);
                     } else {
+                        // An unbounded window. A beta reaches back to the last
+                        // alpha of its key below it, and a key the operator
+                        // has not seen yet holds none: its first beta reaches
+                        // the start of the trace. So while the right input can
+                        // still deliver a beta, every time point's verdict can
+                        // still be derived, and the held capability stays
+                        // where it is. Once it can deliver none, only the
+                        // stored betas derive verdicts, none at or below the
+                        // last alpha of its key up to the read point: the last
+                        // time point below the lowest live one, up to which
+                        // everything is settled, so that alpha is final. A key
+                        // that stores a beta and no alpha up to the read point
+                        // holds the capability where it is; a key that stores
+                        // none holds back nothing. The advance is clamped to
+                        // the settled floor in every activation.
+                        let beta_can_come = rhs_frontier.frontier().iter().any(|t| t.bounds().is_some());
+                        if let Some(read) = settled.and_then(|floor| floor.checked_sub(1)).filter(|_| !beta_can_come) {
+                            let mut bound = Some(read + 1);
+                            for (_, pseq) in alphas.iter_mut().filter(|(_, pseq)| pseq.slot().is_some()) {
+                                bound = bound.zip(pseq.has_gap(read)).map(|(bound, gap)| bound.min(gap));
+                                if bound.is_none() {
+                                    break;
+                                }
+                            }
+                            if let Some(bound) = bound {
+                                held_advance.notified(bound);
+                            }
+                        }
                         held_advance.apply(cap.as_mut(), settled);
 
                         if all.at_top() {
