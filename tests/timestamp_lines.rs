@@ -325,3 +325,22 @@ fn a_time_point_at_the_largest_usize_is_refused() {
         }
     }
 }
+
+/// Under `--tp-eq-ts` a fact at the time point below the largest usize
+/// names every time point up to it, and a watermark at the largest i64
+/// settles the lower half of them: `ONCE [0,3]` gives its verdict at the
+/// fact's time point and the run ends, in every mode at every worker count.
+/// It ran until memcap killed it: a timestamp search over the time points of
+/// the trace overflowed and walked them one by one from 0.
+#[test]
+fn a_trace_up_to_the_top_of_the_domain_ends_its_run() {
+    let input = "A, tp=18446744073709551614, x0=1, x1=1\n>WATERMARK 9223372036854775807<\n";
+    for workers in WORKERS {
+        for (label, file, flags) in MODES {
+            let flags: Vec<&str> = flags.iter().chain(&["--tp-eq-ts"]).copied().collect();
+            let (code, got, stderr) = run("ONCE [0,3] A(x0,x1)", input, *file, workers, &flags);
+            assert_eq!(code, Some(0), "{label} / -w {workers}: {stderr}");
+            assert_eq!(got, ["@18446744073709551614 (time point 18446744073709551614): (1,1)"], "{label} / -w {workers}: {stderr}");
+        }
+    }
+}

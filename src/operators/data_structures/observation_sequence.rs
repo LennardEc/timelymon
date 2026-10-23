@@ -469,6 +469,46 @@ mod empty_input_search_tests {
         assert_eq!(find_index_ts_g(&view, 0), Some(0));
         assert_eq!(find_index_ts_g(&view, 17), Some(0));
     }
+
+    /// Traces of more time points than an i64 counts, as `--tp-eq-ts` names
+    /// every time point up to the one a fact names: the search lands on the
+    /// timestamp's own segment, or, at the lowest named time point, on the
+    /// unknown stretch below it, whose timestamps reach it too; the lower
+    /// bound is the timestamp, and a window of timestamps inside the trace
+    /// spans its own time points, past and future alike. Above the highest
+    /// named time point, up to the largest usize, there is no lower bound. In
+    /// i64 the search overflowed on the first three and gave up at 0, and the
+    /// lower bound walked every time point from there; the last two have one
+    /// segment more than a usize counts, and their window searches stepped
+    /// past the largest usize.
+    #[test]
+    fn a_search_over_a_trace_beyond_an_i64_lands_on_its_timestamp() {
+        let top = usize::MAX - 1;
+        for (lo, hi) in [(i64::MAX as usize - 1, top), (1 << 63, top), (1 << 62, top), (0, 1 << 62), (1, top), (0, top)] {
+            let view = TraceView::new(Some((lo, hi)), 0);
+            let below = usize::from(lo > 0);
+            for ts in [lo, lo + 1, lo + (hi - lo) / 2, hi - 3, hi - 1, hi] {
+                let at = || format!("trace {lo}..={hi}, timestamp {ts}");
+                let own = below + ts - lo;
+                let found = find_index_ts_g(&view, ts);
+                assert!(found == Some(own) || (below == 1 && ts == lo && found == Some(0)), "{}: {found:?}", at());
+                assert_eq!(lower_bound_on(&view, ts), InfinityIntervalsReturn::Literal(ts), "{}", at());
+                for from in [ts, lo.max(ts.saturating_sub(2))] {
+                    let want = if from == ts {
+                        InfinityIntervalsReturn::Literal(ts)
+                    } else {
+                        InfinityIntervalsReturn::Interval(from, ts)
+                    };
+                    for is_past in [true, false] {
+                        assert_eq!(ts_exact_on(&view, from, ts, is_past, false), want, "{}, from {from}, past {is_past}", at());
+                    }
+                }
+            }
+            for ts in [hi + 1, usize::MAX] {
+                assert_eq!(lower_bound_on(&view, ts), InfinityIntervalsReturn::Empty, "trace {lo}..={hi}, timestamp {ts}");
+            }
+        }
+    }
 }
 
 #[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord, Copy)]
@@ -817,15 +857,20 @@ impl TraceView {
 }
 
 impl SegmentView for TraceView {
+    /// Saturating: a trace from 0 or 1 to the time point below the largest
+    /// usize has one segment more than a usize counts, and its sentinel sits
+    /// at index usize::MAX, past the count. A search for a timestamp above
+    /// every time point lands there and `seg` answers it; a scan bounded by
+    /// the count stops below it, where it holds no `Literal` a scan looks for.
     fn len(&self) -> usize {
         match self.bounds {
             None => 1,
-            Some(_) => usize::from(self.below().is_some()) + self.literals().1 + 1,
+            Some(_) => usize::from(self.below().is_some()).saturating_add(self.literals().1).saturating_add(1),
         }
     }
 
     fn seg(&self, gi: usize) -> InfinityIntervals {
-        debug_assert!(gi < self.len(), "segment {gi} of {self:?}");
+        debug_assert!(gi < self.len() || gi == usize::MAX && self.len() == usize::MAX, "segment {gi} of {self:?}");
         let Some((_, hi)) = self.bounds else {
             return InfInterval(0, 0);
         };
@@ -1547,27 +1592,35 @@ impl SegmentView for GlobalView<'_> {
     }
 }
 
-/// Verbatim copy of `find_index_ts` over the global view.
+/// `find_index_ts` over the global view: the same midpoints, in usize. The
+/// identity trace's view has a segment per time point, more than an i64
+/// counts near the top of the domain: in i64 the midpoint overflowed there,
+/// the search gave up at 0, and `search_lower_bound_g` then walked every
+/// time point from 0 to the timestamp.
 fn find_index_ts_g(view: &impl SegmentView, k: usize) -> Option<usize> {
-    let mut start = 0i64;
-    // Safe form: empty view yields -1 -> Some(0) instead of a usize underflow.
-    let mut end = view.len() as i64 - 1;
-    while start <= end {
-        let mid = (start + end) / 2;
-        if mid < 0 {
-            return None;
-        }
-
-        let comp = compare_ts(&view.seg(mid as usize), k);
+    // `[start, end]` is what is left to search; it ends empty with `start`
+    // at the insertion point.
+    let (mut start, mut end) = match view.len().checked_sub(1) {
+        Some(last) => (0, last),
+        None => return Some(0),
+    };
+    loop {
+        let mid = start + (end - start) / 2;
+        let comp = compare_ts(&view.seg(mid), k);
         if comp == 0 {
-            return Some(mid as usize);
+            return Some(mid);
         } else if comp == 1 {
             start = mid + 1;
+            if start > end {
+                return Some(start);
+            }
         } else {
+            if mid == start {
+                return Some(start);
+            }
             end = mid - 1;
         }
     }
-    return Some((end + 1) as usize);
 }
 
 /// Verbatim copy of `search_lower_bound` over the global view.
@@ -1593,7 +1646,8 @@ fn search_lower_bound_g(view: &impl SegmentView, k: usize, lower_ts: usize) -> O
     None
 }
 
-/// Verbatim copy of `search_lowest_past` over the global view.
+/// `search_lowest_past` over the global view, its indices kept from
+/// overflowing: the identity trace's view has indices up to usize::MAX.
 fn search_lowest_past_g(
     view: &impl SegmentView,
     k: usize,
@@ -1603,11 +1657,12 @@ fn search_lowest_past_g(
     let mut last_literal_set = false;
     let mut last_literal = 0;
     return if k > 0 {
-        // k+2+1: 2 because for index k we want to search from index k+1 but the loop condition is "<", add 1 to match len (highest_index+1)
-        let range = if k + 3 < view.len() {
-            (0..k + 2).rev()
+        // From index k+1 down while k lies at least three segments below the
+        // end (k+3 < len, written so that it cannot overflow), else from k.
+        let range = if k < view.len().saturating_sub(3) {
+            (0..=k + 1).rev()
         } else {
-            (0..k + 1).rev()
+            (0..=k).rev()
         };
         for i in range {
             if compare_ts(&view.seg(i), lower_ts) <= 0 {
@@ -1653,7 +1708,8 @@ fn search_lowest_past_g(
     };
 }
 
-/// Verbatim copy of `search_lowest_future` over the global view.
+/// `search_lowest_future` over the global view, its indices kept from
+/// overflowing as in `search_lowest_past_g`.
 fn search_lowest_future_g(
     view: &impl SegmentView,
     k: usize,
@@ -1665,11 +1721,12 @@ fn search_lowest_future_g(
     let mut last_literal = 0;
 
     return if k > 0 {
-        // k+2+1: 2 because for index k we want to search from index k+1 but the loop condition is "<", add 1 to match len (highest_index+1)
-        let range = if k + 3 < view.len() {
-            (0..k + 2).rev()
+        // From index k+1 down while k lies at least three segments below the
+        // end (k+3 < len, written so that it cannot overflow), else from k.
+        let range = if k < view.len().saturating_sub(3) {
+            (0..=k + 1).rev()
         } else {
-            (0..k + 1).rev()
+            (0..=k).rev()
         };
         for i in range {
             if compare_ts(&view.seg(i), lower_ts) <= 0 {
@@ -1724,7 +1781,8 @@ fn search_lowest_future_g(
     };
 }
 
-/// Verbatim copy of `search_highest` over the global view.
+/// `search_highest` over the global view, its indices kept from overflowing
+/// as in `search_lowest_past_g`.
 fn search_highest_g(
     view: &impl SegmentView,
     k: usize,
@@ -1735,8 +1793,8 @@ fn search_highest_g(
     let mut last_literal = 0;
 
     // if the index is the last element go left to find a literal as an upper bound
-    if view.len() == k + 1 {
-        for i in (0..k + 1).rev() {
+    if view.len().checked_sub(1) == Some(k) {
+        for i in (0..=k).rev() {
             if compare_ts(&view.seg(i), upper_ts) >= 0 {
                 if let Literal(_, return_ts) = view.seg(i) {
                     if return_ts >= lower_ts && return_ts <= upper_ts {
