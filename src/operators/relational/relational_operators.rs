@@ -166,15 +166,141 @@ pub trait RelationalOperators<'scope, T: Timestamp> {
 /// keeps it whole. With a tail nothing changes: the islands above it are
 /// inside `open(tail)`, which the held open element always hosts, because a
 /// tail never returns once gone and the lowest tail only rises.
-pub(crate) fn relational_owed(data: &SettledView, eos: usize, owed: &mut OwedSet) {
+///
+/// An anti-join also owes every time point at which it still holds a parked
+/// alpha (`parked_at`, from `parked_time_points`; a cross product parks
+/// nothing), however far both inputs have got: a parked alpha goes out when
+/// the negated side moves, and one at a time point the set no longer covers
+/// would be relabelled upward. Where an input is still live the complement
+/// owes it already; the parked time points both inputs have settled are
+/// claimed on top. An alpha is parked only at a time point its input had not
+/// settled, which the set owed then, and the time point stays owed until the
+/// alpha is released, so every parked time point lies under a capability the
+/// operator holds (`held`, their bounds). Each such stretch is claimed cut
+/// along those capabilities, a piece inside one, so that the downgrade keeps
+/// every piece whole: a stretch claimed as one element could span two
+/// capabilities, the island at 4 and the tail from 5 say, and be clipped to
+/// one of them.
+pub(crate) fn relational_owed(
+    data: &SettledView,
+    eos: usize,
+    parked_at: &RunSet,
+    held: impl IntoIterator<Item = (usize, usize)>,
+    owed: &mut OwedSet,
+) {
     let drained = data.drained();
     let end = owed.set_complement(data.cut(eos).settled_stretches(), None, drained);
-    if drained || data.has_tail() {
+    if drained {
+        return;
+    }
+    if !parked_at.is_empty() {
+        // the parked time points the complement gives up: those settled on both inputs
+        let mut settled = RunSet::new();
+        settled.extend_sorted(data.cut(eos).settled_stretches());
+        let (mut live, mut given_up) = (RunSet::new(), RunSet::new());
+        parked_at.subtract_into(&settled, &mut live);
+        parked_at.subtract_into(&live, &mut given_up);
+        if !given_up.is_empty() {
+            let held: Vec<(usize, usize)> = held.into_iter().collect();
+            for run in given_up.as_slice() {
+                claim_under_held(*run, &held, owed);
+            }
+        }
+    }
+    if data.has_tail() {
         return;
     }
     for run in data.live_stretches().as_slice().iter().filter(|run| run.lo >= end) {
         owed.push_guaranteed(TDataTime::covering(run.lo, run.hi));
     }
+}
+
+/// Claims `run` in `owed` as pieces each inside one of the capabilities
+/// `held` (their bounds), from its first time point on: each piece runs to the
+/// end of the held capability that holds its first time point and reaches
+/// furthest. A time point under none is not claimed; the operator's check
+/// reports it (`check_parked_held`).
+fn claim_under_held(run: Run, held: &[(usize, usize)], owed: &mut OwedSet) {
+    let mut lo = run.lo;
+    loop {
+        let reach = held.iter().filter(|(a, b)| *a <= lo && lo <= *b).map(|(_, b)| *b).max();
+        match reach {
+            Some(b) => {
+                let cut = b.min(run.hi);
+                owed.push_guaranteed(TDataTime::covering(lo, cut));
+                if cut == run.hi {
+                    return;
+                }
+                lo = cut + 1;
+            }
+            None => match held.iter().map(|(a, _)| *a).filter(|a| *a > lo && *a <= run.hi).min() {
+                Some(a) => lo = a,
+                None => return,
+            },
+        }
+    }
+}
+
+/// The time points an off-cycle anti-join holds parked alphas at that the
+/// complement of its inputs' settled set would give up, written into `out`
+/// (emptied first) for `relational_owed`. `store` holds each key's alpha
+/// half, which `alpha_of` reads.
+///
+/// The prefix release (`set_release` false: a negated side that is not
+/// covering) releases an alpha only once the negated side's floor passes its
+/// time point, so it holds alphas above an island of the negated side at time
+/// points both inputs have settled: every parked stretch counts. The release
+/// against the settled set releases an alpha in the activation the negated
+/// side settles its time point, so the alphas it holds parked lie where that
+/// side is live, which the complement owes already; only an insert that left
+/// a settled time point parked holds one there, until the next change visits
+/// it (`ParkIndex::revisits`), so only those count.
+fn parked_time_points<V>(
+    set_release: bool,
+    parked: &ParkIndex<Valuation>,
+    store: &HashMap<Valuation, V>,
+    alpha_of: fn(&V) -> &dyn AntiSatisfactionSequenceAlpha,
+    out: &mut RunSet,
+) {
+    out.clear();
+    if !set_release {
+        collect_parked(store.values().map(alpha_of), usize::MAX, out);
+        return;
+    }
+    for (key, lo, hi) in parked.revisits() {
+        let Some(entry) = store.get(key) else {
+            continue;
+        };
+        // the parked intervals reaching into the span, as `parks_settled` reads them
+        let reaching = alpha_of(entry).parked_starting_in(0, *hi);
+        for interval in reaching.iter().rev().take_while(|i| i.maximum_of() >= *lo) {
+            out.insert(Run::new(interval.minimum_of(), interval.maximum_of()));
+        }
+    }
+}
+
+/// Test, debug and checks builds: every time point a relational operator
+/// holds a parked alpha at (`parked`, its alpha halves) lies under a
+/// capability it holds after its downgrade, so the alpha can still go out
+/// under one that covers it. `who` names the operator in the message.
+#[cfg(any(test, debug_assertions, feature = "checks"))]
+fn check_parked_held<'a>(
+    caps: &timely::dataflow::operators::CapabilitySet<TDataTime>,
+    parked: impl IntoIterator<Item = &'a dyn AntiSatisfactionSequenceAlpha>,
+    who: &str,
+) {
+    let mut held = RunSet::new();
+    collect_parked(parked, usize::MAX, &mut held);
+    let mut covered = RunSet::new();
+    for (lo, hi) in caps.iter().filter_map(|c| c.time().bounds()) {
+        covered.insert(Run::new(lo, hi));
+    }
+    assert!(
+        held.is_subset_of(&covered),
+        "{who} gave up time points it holds parked alphas at: parked {:?}, owed {:?}",
+        held.as_slice(),
+        caps.iter().map(|c| c.time().clone()).collect::<Vec<_>>()
+    );
 }
 
 /// The end of an activation of a LETPAST relational operator (the two
@@ -234,20 +360,7 @@ pub(crate) fn downgrade_letpast_relational<'a, P>(
     }
     owed.downgrade(caps);
     #[cfg(any(test, debug_assertions, feature = "checks"))]
-    {
-        let mut held = RunSet::new();
-        collect_parked(parked, usize::MAX, &mut held);
-        let mut covered = RunSet::new();
-        for (lo, hi) in caps.iter().filter_map(|c| c.time().bounds()) {
-            covered.insert(Run::new(lo, hi));
-        }
-        assert!(
-            held.is_subset_of(&covered),
-            "a LETPAST relational operator gave up time points it holds parked alphas at: parked {:?}, owed {:?}",
-            held.as_slice(),
-            caps.iter().map(|c| c.time().clone()).collect::<Vec<_>>()
-        );
-    }
+    check_parked_held(caps, parked, "a LETPAST relational operator");
 }
 
 /// The owed set of [`downgrade_letpast_relational`], written into `owed`
@@ -273,19 +386,24 @@ fn letpast_owed<'a>(
     owed.set_complement(declared.as_slice().iter().copied(), ceiling, false);
 }
 
-/// Adds to `out` every parked stretch of `alphas` that starts at or below
-/// `top`.
+/// `out` becomes the union of the parked stretches of `alphas` that start at
+/// or below `top`, gathered and sorted once, not inserted one by one.
 fn collect_parked<'a>(
     alphas: impl IntoIterator<Item = &'a dyn AntiSatisfactionSequenceAlpha>,
     top: usize,
     out: &mut RunSet,
 ) {
-    for alpha in alphas {
-        for stretch in alpha.parked_starting_in(0, top) {
+    let mut stretches: Vec<Run> = alphas
+        .into_iter()
+        .flat_map(|alpha| alpha.parked_starting_in(0, top))
+        .map(|stretch| {
             let (lo, hi) = stretch.flatten();
-            out.insert(Run::new(lo, hi));
-        }
-    }
+            Run::new(lo, hi)
+        })
+        .collect();
+    stretches.sort_unstable_by_key(|run| run.lo);
+    out.clear();
+    out.extend_sorted(stretches);
 }
 
 impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTime> {
@@ -668,9 +786,12 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                 // pointstamp, and every activation re-sorted all of them.
                 let mut notifier = StampNotifier::default();
                 // The lhs and rhs frontiers, read once per activation, and
-                // what the operator still owes (`relational_owed`).
+                // what the operator still owes (`relational_owed`), with the
+                // time points it holds parked alphas at where the inputs
+                // have settled (`parked_time_points`).
                 let mut data = SettledView::new();
                 let mut owed = OwedSet::default();
+                let mut parked_at = RunSet::new();
                 // The rhs frontier alone, read once per activation when the
                 // alphas are released against its settled set, and that set
                 // in the `Intervals` spelling the alpha halves read.
@@ -852,8 +973,12 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     // drained the owed set is empty and the capability set
                     // empties itself -- which is what replaces the `cap = None`
                     // latch.
-                    relational_owed(&data, rel_max_tp.eos(), &mut owed);
+                    parked_time_points(set_release, &parked, &alpha_stash, |alpha| &**alpha, &mut parked_at);
+                    let held = caps.iter().filter_map(|c| c.time().bounds());
+                    relational_owed(&data, rel_max_tp.eos(), &parked_at, held, &mut owed);
                     owed.downgrade(&mut caps);
+                    #[cfg(any(test, debug_assertions, feature = "checks"))]
+                    check_parked_held(&caps, alpha_stash.values().map(|alpha| &**alpha), "an anti-join");
                 }
             },
         );
@@ -896,6 +1021,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                 // what the operator still owes; see `anti_join`.
                 let mut data = SettledView::new();
                 let mut owed = OwedSet::default();
+                let mut parked_at = RunSet::new();
                 // The rhs frontier alone and its settled set; see `anti_join`.
                 let mut beta_view = SettledView::new();
                 let mut beta_settled: Vec<Intervals> = Vec::new();
@@ -1072,11 +1198,16 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
 
                     }
 
-                    // Owed = complement of the settled INTERSECTION (see
-                    // `relational_owed`); last statement, so every emission
-                    // above minted from the pre-downgrade set.
-                    relational_owed(&data, rel_max_tp.eos(), &mut owed);
+                    // Owed = complement of the settled INTERSECTION, less
+                    // the parked alphas (see `relational_owed`); last
+                    // statement, so every emission above minted from the
+                    // pre-downgrade set.
+                    parked_time_points(set_release, &parked, &stash, |(alpha, _)| &**alpha, &mut parked_at);
+                    let held = caps.iter().filter_map(|c| c.time().bounds());
+                    relational_owed(&data, rel_max_tp.eos(), &parked_at, held, &mut owed);
                     owed.downgrade(&mut caps);
+                    #[cfg(any(test, debug_assertions, feature = "checks"))]
+                    check_parked_held(&caps, stash.values().map(|(alpha, _)| &**alpha), "an anti-join");
                 }
             },
         );
@@ -1209,9 +1340,9 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     // Owed = complement of the settled INTERSECTION of both
                     // inputs, the same rule as the anti-joins
                     // (`compl_set (Join a b) = compl_set a INTER compl_set b`;
-                    // a cross product is a join on no shared variables); see
-                    // `relational_owed`.
-                    relational_owed(&data, cp_max_tp.eos(), &mut owed);
+                    // a cross product is a join on no shared variables, and
+                    // parks nothing); see `relational_owed`.
+                    relational_owed(&data, cp_max_tp.eos(), &RunSet::new(), std::iter::empty(), &mut owed);
                     owed.downgrade(&mut caps);
                 }
             },
@@ -2630,6 +2761,7 @@ pub(crate) mod legacy {
 #[cfg(test)]
 mod relational_owed_set {
     use super::legacy;
+    use crate::core::run::{Run, RunSet};
     use crate::progress::frontier_domain::antichains;
     use crate::progress::owed::OwedSet;
     use crate::progress::settled::SettledView;
@@ -2637,10 +2769,10 @@ mod relational_owed_set {
     use timely::progress::Antichain;
     const MAX: usize = usize::MAX;
 
-    /// The owed set of the two inputs `lhs` and `rhs`.
+    /// The owed set of the two inputs `lhs` and `rhs`, nothing parked.
     fn relational_owed(lhs: &Antichain<TDataTime>, rhs: &Antichain<TDataTime>, eos: usize) -> Vec<TDataTime> {
         let mut owed = OwedSet::default();
-        super::relational_owed(&SettledView::read(&[lhs.borrow(), rhs.borrow()]), eos, &mut owed);
+        super::relational_owed(&SettledView::read(&[lhs.borrow(), rhs.borrow()]), eos, &RunSet::new(), std::iter::empty(), &mut owed);
         owed.guaranteed().to_vec()
     }
 
@@ -2790,7 +2922,7 @@ mod relational_owed_set {
             for rhs in &all {
                 view.reread([lhs.borrow(), rhs.borrow()]);
                 for eos in (0..=7).chain([MAX]) {
-                    super::relational_owed(&view, eos, &mut owed);
+                    super::relational_owed(&view, eos, &RunSet::new(), std::iter::empty(), &mut owed);
                     assert_eq!(
                         owed.guaranteed(),
                         legacy::relational_owed(lhs.borrow(), rhs.borrow(), eos),
@@ -2801,6 +2933,33 @@ mod relational_owed_set {
             }
         }
         assert_eq!((all.len(), calls), (204, 374_544));
+    }
+
+    /// An anti-join owes the time points it holds parked alphas at, however
+    /// far both inputs have got, each cut along the capabilities it holds:
+    /// with both inputs settled below their tail at 10, alphas parked at 3
+    /// to 5 under the held island at 3 and the held tail from 4 are owed as
+    /// `TimePoint(3)` and `[4, 5]`, beside `open(10)`. Without a tail (an lhs
+    /// island at 15 left, the rhs drained, `eos` 13), one parked at 12 is
+    /// owed as an element of its own beside the fallback open element, as
+    /// the island is.
+    #[test]
+    fn a_parked_alpha_is_owed_where_both_inputs_settled() {
+        let parked = |lo: usize, hi: usize| {
+            let mut parked_at = RunSet::new();
+            parked_at.insert(Run::new(lo, hi));
+            parked_at
+        };
+        let mut owed = OwedSet::default();
+        let tail = Antichain::from_elem(TDataTime::open(10));
+        let both = SettledView::read(&[tail.borrow(), tail.borrow()]);
+        super::relational_owed(&both, 10, &parked(3, 5), [(3, 3), (4, MAX)], &mut owed);
+        assert_eq!(owed.guaranteed(), [TDataTime::open(10), TimePoint(3), TDataTime::Interval(4, 5)]);
+        let (island, drained) = (Antichain::from_elem(TimePoint(15)), Antichain::new());
+        let view = SettledView::read(&[island.borrow(), drained.borrow()]);
+        super::relational_owed(&view, 13, &parked(12, 12), [(0, MAX)], &mut owed);
+        let bounded: Vec<_> = owed.guaranteed().iter().filter_map(|el| el.bounds()).filter(|(_, hi)| *hi != MAX).collect();
+        assert!(bounded.contains(&(12, 12)) && bounded.contains(&(15, 15)), "{:?}", owed.guaranteed());
     }
 
     /// The same at the top of the domain and over wider inputs: 20,000
@@ -2836,7 +2995,7 @@ mod relational_owed_set {
             let [lhs, rhs] = sides;
             view.reread([lhs.borrow(), rhs.borrow()]);
             let eos = [0, 9, 31, MAX - 1, MAX, next(40)][next(6)];
-            super::relational_owed(&view, eos, &mut owed);
+            super::relational_owed(&view, eos, &RunSet::new(), std::iter::empty(), &mut owed);
             assert_eq!(
                 owed.guaranteed(),
                 legacy::relational_owed(lhs.borrow(), rhs.borrow(), eos),

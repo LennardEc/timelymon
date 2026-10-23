@@ -305,6 +305,28 @@ mod owed_islands_test {
         }
     }
 
+    /// The prefix release of a negated side that is not covering holds an
+    /// alpha until the negated side's floor passes it. Here the alpha at 3
+    /// waits behind the rhs island at 2 while both inputs settle 3, and goes
+    /// out once the island is released. The owed set keeps 3 until then: it
+    /// gave 3 up with the inputs, and the verdict at 3 went out relabelled to
+    /// the open floor. The release against the settled set answers the alpha
+    /// at once.
+    #[test]
+    fn a_parked_alpha_keeps_its_claim_until_it_is_released() {
+        let lhs = Side { data: BTreeMap::from([(3, vec![vec![Int(1), Int(0)]])]), late: vec![] };
+        let rhs = Side { data: BTreeMap::new(), late: vec![2] };
+        for op in [Op::AntiJoinEqual, Op::AntiJoin] {
+            for covering in [false, true] {
+                let batches = run(op, covering, &lhs, &rhs, 6, &[(false, 2)], true, &[1]);
+                let ctx = format!("{op:?} covering={covering}");
+                assert_stamps_cover(&batches, &ctx);
+                assert_eq!(verdicts(&batches), expected(op, &lhs, &rhs), "{ctx}");
+                assert!(!batches.is_empty(), "{ctx}: vacuous, no verdict emitted");
+            }
+        }
+    }
+
     /// xorshift64*: deterministic, no seed from the environment.
     struct Rng(u64);
     impl Rng {
@@ -322,8 +344,9 @@ mod owed_islands_test {
     /// Random island schedules through all three operators, both anti-join
     /// release modes. Islands are drawn mostly from the top time-points, where `eos`
     /// lies below them; data is sparse, values from a small domain so that
-    /// anti-join betas hit. Stamps must cover payloads and the verdict set
-    /// must equal the direct evaluation.
+    /// anti-join betas hit. Stamps must cover payloads, in the prefix release
+    /// of a negated side that is not covering as in the release against the
+    /// settled set, and the verdict set must equal the direct evaluation.
     #[test]
     fn random_island_schedules_never_relabel() {
         let mut rng = Rng(0x7469_6d65_6c79_6d6f);
@@ -375,14 +398,7 @@ mod owed_islands_test {
                     "case {case} {op:?} covering={covering} lhs={lhs:?} rhs={rhs:?} \
                      release={release:?} tails_together={tails_together} steps={steps:?}"
                 );
-                // The prefix release (a non-covering negated side) holds an
-                // alpha above an rhs island until the rhs FLOOR passes it,
-                // after both inputs settled its time-point; that release is
-                // relabelled by design (the terminal-emission waiver), so
-                // only its verdicts are checked.
-                if covering {
-                    assert_stamps_cover(&batches, &ctx);
-                }
+                assert_stamps_cover(&batches, &ctx);
                 assert_eq!(verdicts(&batches), expected(op, &lhs, &rhs), "{ctx}");
             }
         }

@@ -67,6 +67,12 @@ impl<K> ParkIndex<K> {
         out.append(&mut self.revisits);
     }
 
+    /// The keys to visit at the next change, with the spans of their
+    /// inserts.
+    pub(crate) fn revisits(&self) -> &[(K, usize, usize)] {
+        &self.revisits
+    }
+
     /// Move into `out` the ids filed at positions in `[lo, hi]`. They may
     /// include stale entries and repeats.
     pub(crate) fn take_range(&mut self, lo: usize, hi: usize, out: &mut Vec<K>) {
