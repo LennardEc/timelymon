@@ -392,14 +392,13 @@ fn parse_result_cst(
     // truncated (a degraded oracle line that could mask a real divergence).
     let (remaining, _) = multispace0(remaining)?;
     let (remaining, _) = eof(remaining)?;
-    Ok((
-        remaining,
-        (
-            tp.parse::<usize>().unwrap(),
-            ts.parse::<usize>().unwrap(),
-            vecs,
-        ),
-    ))
+    Ok((remaining, (verdict_number(s, tp)?, verdict_number(s, ts)?, vecs)))
+}
+
+/// The time point or timestamp of a verdict line, read as a usize; a number
+/// beyond usize makes the line malformed.
+fn verdict_number<'a>(line: &'a str, digits: &str) -> Result<usize, nom::Err<nom::error::Error<&'a str>>> {
+    digits.parse::<usize>().map_err(|_| nom::Err::Error(nom::error::Error::new(line, nom::error::ErrorKind::Digit)))
 }
 
 pub fn parse_nested_result(
@@ -419,14 +418,7 @@ pub fn parse_nested_result(
     let (remaining, _) = tag("(")(remaining)?;
     let (remaining, vecs) = separated_list0(tag(","), tuples).parse(remaining)?;
     let (remaining, _) = tag(")")(remaining)?;
-    Ok((
-        remaining,
-        (
-            tp.parse::<usize>().unwrap(),
-            ts.parse::<usize>().unwrap(),
-            vecs,
-        ),
-    ))
+    Ok((remaining, (verdict_number(s, tp)?, verdict_number(s, ts)?, vecs)))
 }
 
 fn parse_timely_result(
@@ -447,7 +439,7 @@ fn parse_timely_result(
     // Bug 9: reject a truncated verdict line (see parse_result_cst).
     let (remaining, _) = multispace0(remaining)?;
     let (remaining, _) = eof(remaining)?;
-    Ok((remaining, (tp.parse::<usize>().unwrap(), vecs)))
+    Ok((remaining, (verdict_number(s, tp)?, vecs)))
 }
 
 fn tuples_cst(input: &str) -> IResult<&str, Vec<Vec<Constant>>> {
@@ -655,7 +647,8 @@ fn parse_watermark_extended(s: &str) -> IResult<&str, ParserReturn, nom::error::
     // treated as a watermark — and watermarks drive capability downgrades
     // and state GC. Accept only the documented shapes: an optional
     // step-counter prefix (`12'`), an optional `>`, the keyword, the number,
-    // an optional `<` — and nothing else on the line.
+    // an optional `<` — and nothing else on the line. A number beyond i64 is
+    // no watermark line ([`transform_number`]).
     let (remaining, _) = multispace0(s)?;
     let (remaining, _) = opt(digit1).parse(remaining)?;
     let (remaining, _) = opt(tag("'")).parse(remaining)?;
@@ -670,7 +663,10 @@ fn parse_watermark_extended(s: &str) -> IResult<&str, ParserReturn, nom::error::
     let (remaining, _) = opt(tag("<")).parse(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
     let (remaining, _) = eof(remaining)?;
-    Ok((remaining, (Watermark(transform_number(sign, watermark)))))
+    match transform_number(sign, watermark) {
+        Some(watermark) => Ok((remaining, Watermark(watermark))),
+        None => Err(nom::Err::Error(nom::error::Error::new(s, nom::error::ErrorKind::Digit))),
+    }
 }
 
 fn parse_elapsed_extended(s: &str) -> IResult<&str, ParserReturn, nom::error::Error<&str>> {
@@ -743,8 +739,11 @@ fn parse_command_extended(s: &str) -> IResult<&str, ParserReturn, nom::error::Er
         Ok((remaining, x))
     }
 }
-fn transform_number(opt: Option<&str>, num: &str) -> i64 {
-    num.parse::<i64>().unwrap() * (if opt.is_some() { -1 } else { 1 })
+/// A watermark as written: its sign and digits, read as an i64; `None` for a
+/// number beyond i64, which makes the line an error.
+fn transform_number(sign: Option<&str>, digits: &str) -> Option<i64> {
+    let n = i128::from(digits.parse::<u64>().ok()?);
+    i64::try_from(if sign.is_some() { -n } else { n }).ok()
 }
 
 fn arguments(s: &str) -> IResult<&str, Arg, nom::error::Error<&str>> {
@@ -816,14 +815,17 @@ fn csv_number(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining_after, n) = digit1(remaining)?;
     let (remaining_after, _) = multispace0(remaining_after)?;
-    // CSV values are terminated by `,` or end of line only (`)` is content)
-    if remaining_after.is_empty() || remaining_after.starts_with(',') {
-        Ok((remaining_after, Int(n.parse::<i64>().unwrap())))
-    } else {
-        Err(nom::Err::Error(nom::error::Error::new(
+    // CSV values are terminated by `,` or end of line only (`)` is content).
+    // Digits beyond i64 are no Int: they go on to `no_quotes` as text, which
+    // a STRING or FLOAT column of the signature takes and an INT column
+    // refuses.
+    let is_term = remaining_after.is_empty() || remaining_after.starts_with(',');
+    match n.parse::<i64>() {
+        Ok(n) if is_term => Ok((remaining_after, Int(n))),
+        _ => Err(nom::Err::Error(nom::error::Error::new(
             s,
             nom::error::ErrorKind::Digit,
-        )))
+        ))),
     }
 }
 
@@ -943,7 +945,11 @@ fn constant_number(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> 
     let (remaining, _) = multispace0(remaining)?;
     let (remaining, _) = tag(")")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
-    Ok((remaining, Int(n.parse::<i64>().unwrap())))
+    // `Int(` digits beyond i64 `)` is no Int, as in `csv_number`.
+    match n.parse::<i64>() {
+        Ok(n) => Ok((remaining, Int(n))),
+        Err(_) => Err(nom::Err::Error(nom::error::Error::new(s, nom::error::ErrorKind::Digit))),
+    }
 }
 
 fn pure_number(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
@@ -959,14 +965,13 @@ fn pure_number(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
         || remaining_after.starts_with(',')
         || remaining_after.starts_with(')');
 
-    if is_term {
-        let txt = format!("{}{}", sign.unwrap_or(""), n);
-        Ok((remaining_after, Int(txt.parse::<i64>().unwrap())))
-    } else {
-        Err(nom::Err::Error(nom::error::Error::new(
+    // Digits beyond i64 are no Int, as in `csv_number`.
+    match format!("{}{}", sign.unwrap_or(""), n).parse::<i64>() {
+        Ok(n) if is_term => Ok((remaining_after, Int(n))),
+        _ => Err(nom::Err::Error(nom::error::Error::new(
             s,
             nom::error::ErrorKind::Digit,
-        )))
+        ))),
     }
 }
 
@@ -1355,6 +1360,55 @@ mod tests {
         // watermark (pre-fix it silently did, mis-advancing finality).
         let wrapped = crate::parser::csv_parser::parser_extended_wrapper("A tp=1 ts=2 watermark 7");
         assert!(matches!(wrapped, ParserReturn::Error(_)));
+    }
+
+    /// A watermark beyond i64 is an error, as a time point beyond usize is;
+    /// the largest and the smallest i64 read.
+    #[test]
+    fn a_watermark_beyond_i64_is_an_error() {
+        use crate::parser::csv_parser::parser_extended_wrapper;
+        for line in [
+            ">WATERMARK 9223372036854775808<",
+            ">WATERMARK 18446744073709551615<",
+            ">WATERMARK 18446744073709551616<",
+            "12'>WATERMARK -9223372036854775809<",
+        ] {
+            assert!(matches!(parser_extended_wrapper(line), ParserReturn::Error(_)), "`{line}`");
+        }
+        assert_eq!(parser_extended_wrapper(">WATERMARK 9223372036854775807<"), Watermark(i64::MAX));
+        assert_eq!(parser_extended_wrapper(">WATERMARK -9223372036854775808<"), Watermark(i64::MIN));
+    }
+
+    /// An argument beyond i64 is no Int, plain or spelled `Int(..)`: it reads
+    /// as text, which a STRING column of the signature keeps and an INT
+    /// column refuses; the largest i64 reads as an Int. A verdict line with
+    /// one, or with a time point or timestamp beyond usize, is malformed.
+    #[test]
+    fn a_number_beyond_i64_is_no_int() {
+        use crate::parser::csv_parser::{apply_signature_to_fact, parser_extended_wrapper};
+        use crate::parser::signature_parser::SigType::{INT, STRING};
+        let line = "A, tp=0, ts=0, x0=9223372036854775808, x1=Int(9223372036854775808), x2=9223372036854775807";
+        let Data(0, Some(0), fact) = parser_extended_wrapper(line) else { panic!("`{line}` is a fact line") };
+        let args = vec![
+            Cst(Str("9223372036854775808".to_string())),
+            Cst(Str("Int(9223372036854775808)".to_string())),
+            Cst(Int(i64::MAX)),
+        ];
+        assert_eq!(fact, Fact("A".to_string(), args));
+        let mut kept = fact.clone();
+        assert_eq!(apply_signature_to_fact(&mut kept, &[("A".to_string(), vec![STRING, STRING, INT])], 0), Ok(()));
+        let mut refused = fact;
+        let r = apply_signature_to_fact(&mut refused, &[("A".to_string(), vec![INT, STRING, INT])], 0);
+        assert!(r.is_err_and(|why| why.contains("incompatible")), "`{line}`");
+        for line in [
+            "@4 (time point 2): (9223372036854775808)",
+            "@4 (time point 2): (-9223372036854775809)",
+            "@18446744073709551616 (time point 2): (1)",
+            "@4 (time point 18446744073709551616): (1)",
+        ] {
+            assert!(parse_result_cst(line).is_err(), "`{line}`");
+        }
+        assert_eq!(parse_result_cst("@4 (time point 2): (-9223372036854775808)").map(|(_, (.., v))| v), Ok(vec![vec![Int(i64::MIN)]]));
     }
 
     #[test]

@@ -37,6 +37,24 @@ const WORKERS: [&str; 2] = ["1", "2"];
 /// code, its verdict lines (each valuation list sorted, as the order within a
 /// time point is not fixed) and its stderr.
 fn run(policy: &str, input: &str, file: bool, workers: &str, flags: &[&str]) -> (Option<i32>, Vec<String>, String) {
+    let flags: Vec<&str> = ["-m", "0"].iter().chain(flags).copied().collect();
+    let (code, stdout, stderr) = run_raw(policy, input, file, workers, &flags);
+    let verdicts = stdout
+        .lines()
+        .filter(|l| l.starts_with('@'))
+        .map(|l| {
+            let (head, tuples) = l.split_once(": ").unwrap();
+            let mut tuples: Vec<&str> = tuples.split_whitespace().collect();
+            tuples.sort_unstable();
+            format!("{head}: {}", tuples.join(" "))
+        })
+        .collect();
+    (code, verdicts, stderr)
+}
+
+/// One run of `policy` on `input` as [`run`] makes it, with the output mode
+/// `flags` give: its exit code, its stdout and its stderr.
+fn run_raw(policy: &str, input: &str, file: bool, workers: &str, flags: &[&str]) -> (Option<i32>, String, String) {
     static RUNS: AtomicUsize = AtomicUsize::new(0);
     let path = std::env::temp_dir().join(format!(
         "timelymon_timestamp_lines_{}_{}.csv",
@@ -48,7 +66,7 @@ fn run(policy: &str, input: &str, file: bool, workers: &str, flags: &[&str]) -> 
     if file {
         args.push(path.to_str().unwrap());
     }
-    args.extend(["--sig-file", signature(), "-w", workers, "-m", "0"]);
+    args.extend(["--sig-file", signature(), "-w", workers]);
     args.extend(flags);
     let stdin = if file { Stdio::null() } else { Stdio::from(std::fs::File::open(&path).unwrap()) };
     let output = Command::new(env!("CARGO_BIN_EXE_memcap"))
@@ -59,18 +77,7 @@ fn run(policy: &str, input: &str, file: bool, workers: &str, flags: &[&str]) -> 
         .output()
         .expect("memcap");
     std::fs::remove_file(&path).unwrap();
-    let verdicts = String::from_utf8(output.stdout)
-        .unwrap()
-        .lines()
-        .filter(|l| l.starts_with('@'))
-        .map(|l| {
-            let (head, tuples) = l.split_once(": ").unwrap();
-            let mut tuples: Vec<&str> = tuples.split_whitespace().collect();
-            tuples.sort_unstable();
-            format!("{head}: {}", tuples.join(" "))
-        })
-        .collect();
-    (output.status.code(), verdicts, String::from_utf8(output.stderr).unwrap())
+    (output.status.code(), String::from_utf8(output.stdout).unwrap(), String::from_utf8(output.stderr).unwrap())
 }
 
 /// `policy` on `input` gives `want` in every mode at every worker count,
@@ -286,20 +293,35 @@ fn a_timestamp_line_gives_the_verdicts_a_fact_line_gives() {
 
 /// A time point at the largest usize is refused on input, from a file and
 /// on stdin, in every mode at every worker count: its line is reported and
-/// skipped, as a line with a number beyond usize is, and the time point
-/// below it keeps its verdict. The open element of the time domain is
-/// spelled with that number, and a time point there lost its verdict and
-/// misread its timestamp.
+/// skipped, as a line with a number beyond usize is, and so is a watermark
+/// beyond i64, and the time point below it keeps its verdict. The open
+/// element of the time domain is spelled with that number, and a time point
+/// there lost its verdict and misread its timestamp; such a watermark
+/// aborted the run. No SETTLED line names that number: at two workers,
+/// `ONCE [0,3]`, `OR` and `EXISTS` announced it once.
 #[test]
 fn a_time_point_at_the_largest_usize_is_refused() {
-    let refused = "A, tp=18446744073709551615, ts=6, x0=2, x1=2";
-    let input = format!("A, tp=18446744073709551614, ts=5, x0=1, x1=1\n{refused}\n");
+    let refused = ["A, tp=18446744073709551615, ts=6, x0=2, x1=2", ">WATERMARK 9223372036854775808<", ">WATERMARK 18446744073709551615<"];
+    let input = format!("A, tp=18446744073709551614, ts=5, x0=1, x1=1\n{}\n", refused.join("\n"));
     for workers in WORKERS {
         for (label, file, flags) in MODES {
             let (code, got, stderr) = run("ONCE [0,*) A(x0,x1)", &input, *file, workers, flags);
             assert_eq!(code, Some(0), "{label} / -w {workers}: {stderr}");
             assert_eq!(got, ["@5 (time point 18446744073709551614): (1,1)"], "{label} / -w {workers}: {stderr}");
-            assert!(stderr.contains(refused), "{label} / -w {workers}: the refused line is reported: {stderr}");
+            for line in refused {
+                assert!(stderr.contains(line), "{label} / -w {workers}: `{line}` is reported: {stderr}");
+            }
+            let flags: Vec<&str> = flags.iter().chain(&["-m", "1"]).copied().collect();
+            for policy in ["ONCE [0,3] A(x0,x1)", "A(x0,x1) OR B(x0,x1)", "EXISTS x0. A(x0,x1)"] {
+                let (code, stdout, stderr) = run_raw(policy, &input, *file, workers, &flags);
+                assert_eq!(code, Some(0), "`{policy}` / {label} / -w {workers}: {stderr}");
+                let settled: Vec<&str> = stdout.lines().filter(|l| l.starts_with("SETTLED")).collect();
+                assert!(
+                    settled.iter().all(|l| !l.contains("18446744073709551615"))
+                        && settled.iter().any(|l| l.ends_with("18446744073709551614")),
+                    "`{policy}` / {label} / -w {workers}: {settled:?}"
+                );
+            }
         }
     }
 }

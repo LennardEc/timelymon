@@ -288,9 +288,10 @@ fn progress_lines(
 /// Current settled set (`SettledView::intervals_into`, in time-points) minus
 /// everything already announced, capped at `max_tp`, handed to `emit` in
 /// ascending order.
-/// Monotone: the announced union only grows, so nothing is emitted twice,
-/// `usize::MAX` included, which the complement of a frontier at
-/// `usize::MAX - 1` holds.
+/// Monotone: the announced union only grows, so nothing is emitted twice.
+/// `usize::MAX` is no time point (the input refuses it), so it is never
+/// announced, though the complement of a frontier at `usize::MAX - 1` holds
+/// it.
 fn newly_settled_ranges(
     settled: &[Intervals],
     announced: &mut SettledDelta,
@@ -303,7 +304,7 @@ fn newly_settled_ranges(
     // settled one, and using it announced a spurious point one past the data.
     for iv in settled {
         match iv {
-            Intervals::Literal(k) => *max_tp = (*max_tp).max(*k),
+            Intervals::Literal(k) if *k != usize::MAX => *max_tp = (*max_tp).max(*k),
             Intervals::Interval(_, b) if *b != usize::MAX => *max_tp = (*max_tp).max(*b),
             _ => {}
         }
@@ -314,6 +315,7 @@ fn newly_settled_ranges(
         settled
             .iter()
             .filter_map(|iv| match iv {
+                Intervals::Literal(k) if *k == usize::MAX => None,
                 Intervals::Literal(k) => Some((*k, *k)),
                 // Cap ONLY the unbounded tail (the `Interval(_, MAX)` that
                 // the view spells when the frontier drains at EOS); a bounded
@@ -671,20 +673,20 @@ mod settled_announcer {
     }
 
     /// Time points at the top of the domain: `usize::MAX`, which the
-    /// complement of a frontier at `usize::MAX - 1` holds, is announced once,
-    /// as every time point is, however many later activations still settle
-    /// it, and `usize::MAX - 1` once it settles. The frozen announcer
-    /// announced `usize::MAX` again on each of them (its subtraction
+    /// complement of a frontier at `usize::MAX - 1` holds, is no time point
+    /// and is never announced, however many activations settle it, and
+    /// `usize::MAX - 1` is announced once, when it settles. The frozen
+    /// announcer announced `usize::MAX` on each of them (its subtraction
     /// saturated there), so it is no oracle here; below the top the two
     /// agree (the tests above).
     #[test]
-    fn the_top_of_the_domain_is_announced_once() {
+    fn the_top_of_the_domain_is_never_announced() {
         let near_top = settled_of(&[TimePoint(MAX - 1)]);
         assert_eq!(near_top, vec![Intervals::Interval(0, MAX - 2), Intervals::Literal(MAX)]);
         let drained = settled_of(&[]);
         let (mut announced, mut max_tp) = (SettledDelta::new(), 0);
         let steps: [(Option<usize>, &Vec<Intervals>, &[(usize, usize)]); 6] = [
-            (None, &near_top, &[(0, MAX - 2), (MAX, MAX)]),
+            (None, &near_top, &[(0, MAX - 2)]),
             (None, &near_top, &[]),
             (Some(MAX - 1), &drained, &[(MAX - 1, MAX - 1)]),
             (None, &drained, &[]),
