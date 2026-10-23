@@ -8,7 +8,12 @@
 //! point with different bounds included. Live and frozen start from the same
 //! key; after the walk they must emit the same, in the same order, and hold
 //! the same: the parked entries in their order, the runs, `min_tp`, the
-//! subscriber itself, and where the walk changes them the alphas.
+//! subscriber itself, and where the walk changes them the alphas. NOT
+//! UNTIL's activation also raises a run to where the window of its last
+//! beta ends under the timestamps known now, a rule its frozen walks lack:
+//! its test checks the frozen walk where that rule moves nothing and states
+//! the rule beside the frozen walk everywhere
+//! (`not_until_activations_equal_the_frozen_walks_reaching_up_to_their_windows`).
 //!
 //! The walks of SINCE and UNTIL answer an alike run of members at a time,
 //! and the betas they place go into the runs a run of them at a time: their
@@ -21,7 +26,7 @@ use crate::building_blocks::fast_hash::FastMap as HashMap;
 use crate::building_blocks::state_cleaner_data_structures::due_test_support::{open, view_of};
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq, TimestampLookup};
 use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{
-    AntiPartialSequence, AntiSatisfactionDs,
+    AntiIntervals, AntiPartialSequence, AntiSatisfactionDs,
 };
 use crate::operators::data_structures::overlap_free_partial_sequences::future_neg_until::overlap_free_anti_partial_sequence::{
     NegativeBetaAlphaSequenceAB as NegUntilAB, NegativeBetaAlphaSequenceAInf as NegUntilAInf,
@@ -56,10 +61,11 @@ use crate::operators::future_temporal::until_due::{
     bounded_window, bounded_window_reads, parked_resolution, retain_unsettled_a, until_item_window,
 };
 use crate::parser::formula_syntax_tree::Constant::Int;
-use crate::progress::settled::SettledView;
+use crate::progress::settled::{SettledCut, SettledView};
 use crate::progress::time_message::TimeMessage;
 use crate::timeunits::{TimeInterval, TS};
 use crate::types::{Intervals, TransmissionRange, Valuation};
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 /// The time points a key reads.
@@ -856,40 +862,136 @@ fn until_due_visits_equal_the_frozen_visits() {
 }
 
 /// The NOT UNTIL activation, [a,b] (placed betas go in descending) and
-/// [a,*) (ascending), under every settled cut.
+/// [a,*) (ascending), under every settled cut, against the frozen walk and
+/// the rule that walk did not have: a run reaches up to where the window of
+/// its last beta ends under the timestamps known now
+/// (`raise_to_window_tops`), since a window read while a timestamp it reads
+/// was unknown widens as that timestamp arrives. VeriMon gives the verdicts
+/// the rule adds in tests/neg_until_unbounded_window.rs and
+/// tests/neg_until_bounded_window.rs.
+/// - A key whose runs all lie at their windows' tops when the walk starts
+///   meets no raise: the walk is the frozen walk, its emissions in order and
+///   what it holds.
+/// - Every key: the walk emits what the frozen walk and the raise of the
+///   runs it leaves emit, each position as often; it keeps the frozen walk's
+///   parked betas and bounds; its runs hold the positions the raised frozen
+///   runs hold, and lie at their windows' tops. Inside the walk a run
+///   reaches up before the runs above it reach down, so one of them can take
+///   in the raised run and emit the same positions in other pieces, where
+///   the frozen runs, raised after the walk, keep it beside them.
 #[test]
-fn not_until_activations_equal_the_frozen_walks() {
+fn not_until_activations_equal_the_frozen_walks_reaching_up_to_their_windows() {
     for bounded in [true, false] {
         let mut tally = Tally::default();
+        let (mut at_tops, mut raised) = (0, 0);
         for seed in 0..SEEDS {
             let mut rng = Lcg::new(seed);
             let case = Case::random(&mut rng, Side::Future);
             let view = case.view();
             let cut = view.cut(case.n + 2);
+            let interval = if bounded { case.bounded() } else { case.unbounded() };
+            let compute: NegUntilSats = if bounded { frozen::neg_until::compute_sats } else { frozen::neg_until_inf::compute_sats };
+            let raise = |runs: &mut [FutureSatA]| raise_to_window_tops(runs, &mut case.alpha_points(), interval, &cut, &mut case.obs(), compute);
             let (live, old) = case.future();
             let before = frozen_future_held(&old).0;
-            let mut old = Key { satisfactions: case.alpha_points(), subscribers: one(old), interval: case.bounded() };
+            let starts_at_tops = raise(&mut old.satisfactions.clone()).is_empty();
+            let mut old = Key { satisfactions: case.alpha_points(), subscribers: one(old), interval };
             let (got, want, live) = if bounded {
-                let mut live = NegUntilAB { satisfactions: case.alpha_points(), subscribers: one(live), interval: case.bounded(), evidence_low: 0 };
+                let mut live = NegUntilAB { satisfactions: case.alpha_points(), subscribers: one(live), interval, evidence_low: 0 };
                 let got = NegUntilSeq::compute_sats(&mut live, &cut, &mut case.obs());
                 let want = frozen::neg_until::compute_beta(&mut old, &cut, &mut case.obs());
                 (got, want, live.subscribers)
             } else {
-                old.interval = case.unbounded();
-                let mut live =
-                    NegUntilAInf { satisfactions: case.alpha_points(), subscribers: one(live), interval: case.unbounded(), evidence_low: 0 };
+                let mut live = NegUntilAInf { satisfactions: case.alpha_points(), subscribers: one(live), interval, evidence_low: 0 };
                 let got = NegUntilSeq::compute_sats(&mut live, &cut, &mut case.obs());
                 let want = frozen::neg_until_inf::compute_beta(&mut old, &cut, &mut case.obs());
                 (got, want, live.subscribers)
             };
-            let ctx = format!("seed {seed} bounded {bounded} cut {:?} {} {:?} {:?}", case.live, case.tail, case.parked, case.ts);
-            assert_eq!(got, want, "{ctx}");
-            assert_eq!(held(&live, future_held), held(&old.subscribers, frozen_future_held), "{ctx}");
-            let after = held(&old.subscribers, frozen_future_held).map_or(vec![], |h| h.0);
+            let ctx = format!("seed {seed} bounded {bounded} cut {:?} {} {:?} {:?} {:?}", case.live, case.tail, case.parked, case.runs, case.ts);
+            if starts_at_tops {
+                at_tops += 1;
+                assert_eq!(got, want, "{ctx}");
+                assert_eq!(held(&live, future_held), held(&old.subscribers, frozen_future_held), "{ctx}");
+            }
+            let mut expected = want;
+            for (tuple, s) in old.subscribers.iter_mut() {
+                let gained = raise(&mut s.satisfactions);
+                if !gained.is_empty() {
+                    raised += 1;
+                    expected.push((tuple.clone(), gained));
+                }
+            }
+            assert_eq!(emitted_by_position(&got), emitted_by_position(&expected), "{ctx}");
+            let (live_held, old_held) = (held(&live, future_held), held(&old.subscribers, frozen_future_held));
+            let parked_and_bounds = |h: &Held| (h.0.clone(), h.2, h.3);
+            assert_eq!(live_held.as_ref().map(parked_and_bounds), old_held.as_ref().map(parked_and_bounds), "{ctx}");
+            assert_eq!(
+                held(&live, |s| positions_held(&s.satisfactions)),
+                held(&old.subscribers, |s| positions_held(&s.satisfactions)),
+                "{ctx}"
+            );
+            for s in live.values() {
+                assert!(raise(&mut s.satisfactions.clone()).is_empty(), "{ctx}: a run below its window's top: {:?}", s.satisfactions);
+            }
+            let after = old_held.map_or(vec![], |h| h.0);
             tally.count(&case, &before, &after, before.len() - after.len());
         }
+        eprintln!("bounded {bounded}: {at_tops} keys start at their windows' tops; the raise moves runs of {raised}");
         tally.assert_moved(false);
+        assert!(at_tops > SEEDS as usize / 2 && raised > 100, "bounded {bounded}: {at_tops} at the tops, {raised} raised");
     }
+}
+
+/// The frozen placement of a NOT UNTIL beta (`compute_sats` of
+/// `legacy_parked::seqs::neg_until` and `neg_until_inf`).
+type NegUntilSats = fn(&mut ObservationSequence, TimeInterval, usize, AntiIntervals) -> Option<(usize, usize)>;
+
+/// The rule the frozen NOT UNTIL walks lack: each of `runs`, while its
+/// lower end lies at or below the cut's scan end, reaches up to where the
+/// window of its last beta ends under the timestamps `obs` knows, as
+/// `compute_sats` places that beta over the alpha-free run up to it, cut
+/// where the stretch below it is live. The positions each run gains.
+fn raise_to_window_tops(
+    runs: &mut [FutureSatA],
+    alphas: &mut AntiPartialSequence,
+    interval: TimeInterval,
+    cut: &SettledCut,
+    obs: &mut ObservationSequence,
+    compute_sats: NegUntilSats,
+) -> Vec<Range<usize>> {
+    let mut gained = Vec::new();
+    for r in runs.iter_mut() {
+        if r.prev_tp.min(r.lowest_out) > cut.scan_end() {
+            break;
+        }
+        let top = alphas
+            .future_from_to(r.current_tp)
+            .and_then(|run| compute_sats(obs, interval, r.current_tp, run.clamp_lower(cut.settled_down_from(r.current_tp))))
+            .map(|(_, high)| high);
+        if let Some(top) = top.filter(|&top| top > r.highest_out) {
+            gained.push(r.highest_out + 1..top + 1);
+            r.highest_out = top;
+        }
+    }
+    gained
+}
+
+/// What a walk emitted for each valuation, over all its pieces: the
+/// positions, each with how often it was emitted.
+fn emitted_by_position(out: &[(Valuation, Vec<Range<usize>>)]) -> BTreeMap<Valuation, BTreeMap<usize, usize>> {
+    let mut all: BTreeMap<Valuation, BTreeMap<usize, usize>> = BTreeMap::new();
+    for (valuation, ranges) in out {
+        let positions = all.entry(valuation.clone()).or_default();
+        for (tp, n) in emitted_multiset(ranges) {
+            *positions.entry(tp).or_default() += n;
+        }
+    }
+    all
+}
+
+/// The positions runs hold as outputs.
+fn positions_held(runs: &[FutureSatA]) -> BTreeSet<usize> {
+    runs.iter().flat_map(|r| r.lowest_out..=r.highest_out).collect()
 }
 
 /// The NOT UNTIL clean-up, with and without a time bound.
