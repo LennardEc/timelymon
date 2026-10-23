@@ -389,44 +389,15 @@ mod test {
         }
     }
 
-    // Bug 12 (RESOLVED for this test 2026-07-18): this 720x720 sweep
-    // (518,400 timely instantiations) used to wedge non-deterministically and
-    // was #[ignore]d. Investigation, so nobody redoes it:
-    //
-    //  * NOT input-order dependent. With TIMELYMON_NUPROG=1 (needs
-    //    --nocapture; libtest swallows stderr for non-failing tests) seven
-    //    wedges landed at sweep indices 2409 / 4220 / 6783 / 48513 / 91361 /
-    //    112942 / 224601 and one run completed all 518,400. An INTERLEAVING
-    //    race, not a bad permutation.
-    //
-    //  * NOT a retained capability. A probe that fires only when all three
-    //    inputs are drained while the operator still holds its capability
-    //    logged ZERO hits at a caught wedge, refuting the obvious hypothesis.
-    //
-    //  * It is MULTI-WORKER TEARDOWN. A full sample of a caught wedge shows
-    //    three threads: main in libtest, the test thread in
-    //    WorkerGuards::drop -> join, and ONE timely worker (work-0) parked in
-    //    step_or_park -- work-1 has EXITED. One worker finishes and leaves;
-    //    the survivor waits forever on progress from a departed peer. No
-    //    panic, so the worker-panic abort hook cannot catch it.
-    //
-    //  * Decisive control: NUM_WORKERS = 1 completes all 518,400
-    //    instantiations 3/3, while 2 workers wedged 7/8 (mean ~70k). Interval
-    //    type only modulates the rate: the same data with a FINITE interval
-    //    pushed the wedge out to ~404k instead of ~70k, so the infinite arm's
-    //    has_gap veto is an aggravator, not the cause.
-    //
-    // FIX: pin THIS test to a single worker. It sweeps feeding ORDERS, which
-    // is orthogonal to parallel distribution, so single-worker keeps all the
-    // coverage it was written for -- and recovers 518,400 permutations that
-    // were fully disabled while it was #[ignore]d. Multi-worker distribution
-    // stays covered by the sibling property tests (still NUM_WORKERS) and by
-    // baseline.py / the soaks at --workers 6.
-    //
-    // The underlying teardown race is NOT a monitor defect and is filed as
-    // Bug 12 (OpenBugs): it needs ~70k rapid create/destroy cycles of whole
-    // timely runtimes to appear, which production never does (one runtime per
-    // process; thousands of multi-worker runs this session, zero wedges).
+    // The feeding-order sweep of an unbounded NOT UNTIL (`sampled_perms`; the
+    // full product under TIMELYMON_FULL_SWEEP), at two workers like its
+    // siblings. Its full sweep once wedged at teardown under the parallel
+    // suite: one worker parked in step_or_park after its peer had exited,
+    // with no panic and no capability left held (TIMELYMON_NUCAP logs one
+    // held with every input drained; it logged nothing). It then ran at one
+    // worker, and later at six. At two workers, twenty parallel runs of the
+    // NOT UNTIL tests, three times over, all pass, before and after the
+    // operator's held capability came to wait while a beta can still come.
     #[test]
     fn test_neg_until_property3() {
         //alphas
@@ -520,7 +491,7 @@ mod test {
                     let _ = std::io::stderr().flush();
                 }
                 nu_i += 1;
-                test_negative_until_property_w(
+                test_negative_until_property(
                     data_lhs.clone(),
                     data_rhs.clone(),
                     lhs_attrs.clone(),
@@ -530,19 +501,6 @@ mod test {
                     rhs.clone(),
                     lhs.clone(),
                     time_interval,
-                    // Bug 12 (multi-worker teardown wedge) — PINNED single-worker.
-                    // 2026-07-21: a STANDALONE full-sweep hunt (3x 518,400 inst at
-                    // 2 workers, 0 wedges) suggested it was gone and it was briefly
-                    // un-pinned to NUM_WORKERS — but the DEFAULT (parallel) cargo
-                    // test then deadlocked for 40+ min (this sweep's many 2-worker
-                    // timely teardowns racing against the other tests' timely runs;
-                    // --test-threads=1 passes clean). So the wedge survives under
-                    // parallel/contended execution; the standalone hunt just never
-                    // exercised that. Re-pinned to 1: this test sweeps feeding
-                    // ORDERS (orthogonal to parallel distribution); multi-worker
-                    // distribution stays covered by the sibling property tests and
-                    // baseline/soaks at --workers 6. Bug 12 remains OPEN (mitigated).
-                    6,
                 );
             }
         }
@@ -559,37 +517,9 @@ mod test {
         new_order_rhs: Vec<usize>,
         time_interval: TimeInterval,
     ) {
-        test_negative_until_property_w(
-            data_lhs,
-            data_rhs,
-            lhs_attrs,
-            rhs_attrs,
-            times,
-            expected,
-            new_order_lhs,
-            new_order_rhs,
-            time_interval,
-            NUM_WORKERS,
-        )
-    }
-
-    /// `workers` is explicit because one caller must pin it to 1 -- see the
-    /// Bug 12 note on test_neg_until_property3.
-    fn test_negative_until_property_w(
-        data_lhs: Vec<Vec<StreamData>>,
-        data_rhs: Vec<Vec<StreamData>>,
-        lhs_attrs: Vec<String>,
-        rhs_attrs: Vec<String>,
-        times: Vec<(usize, usize)>,
-        expected: Vec<(usize, Vec<(usize, Vec<i32>)>)>,
-        new_order_lhs: Vec<usize>,
-        new_order_rhs: Vec<usize>,
-        time_interval: TimeInterval,
-        workers: usize,
-    ) {
         let (send, recv) = std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
-        timely::execute(timely::Config::process(workers), move |worker| {
+        timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
 
             let (

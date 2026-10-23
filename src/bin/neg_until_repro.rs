@@ -1,9 +1,9 @@
-//! Standalone Bug-12 reproduction harness.
+//! Standalone reproduction harness of the NOT UNTIL multi-worker teardown wedge.
 //!
 //! Spins up ONLY the `neg_until` dataflow (property3's inputs, `[0,*)` interval),
 //! feeds the fixed input, runs to completion, and tears the timely runtime down,
 //! in a loop. This maximizes rapid create/destroy cycles of whole timely
-//! runtimes, which is the substrate of the Bug 12 multi-worker teardown wedge.
+//! runtimes, which is the substrate of that wedge.
 //!
 //! Config (from the outside):
 //!   -n / --iterations N   number of spin-up/teardown cycles (default 100000)
@@ -101,7 +101,7 @@ fn main() {
 }
 
 /// One full spin-up / feed / teardown of the neg_until dataflow — a byte-for-byte
-/// mirror of the dataflow in `test_negative_until_property_w`, fed in identity
+/// mirror of the dataflow in `test_negative_until_property`, fed in identity
 /// order.
 fn run_once(
     workers: usize,
