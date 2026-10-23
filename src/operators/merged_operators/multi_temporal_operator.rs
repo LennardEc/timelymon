@@ -5,12 +5,11 @@ use crate::operators::merged_operators::shared_types::{
     MergedTemporalOperator, OperatorPipe, OperatorPipeline,
 };
 use crate::operators::operator_templates::future_operators_template::FutureOperatorTemplates;
-use crate::operators::temporal_shared_functions::ranges_to_result;
+use crate::progress::output::OutputStage;
 use crate::timeunits::TimeInterval;
 use crate::types::TDataTime::{TimePoint, Top};
-use crate::types::{get_last_elem, OperatorOptions, TDataTime, TransmissionRange, Valuation};
+use crate::types::{get_last_elem, OperatorOptions, TDataTime};
 use std::cmp::max;
-use crate::building_blocks::fast_hash::FastMap as HashMap;
 use std::iter::zip;
 use std::ops::Range;
 use timely::dataflow::channels::pact::Pipeline;
@@ -47,8 +46,7 @@ impl<'scope> MultiTemporalOperator<'scope, TDataTime> for MonitorStream<'scope, 
 
         let (mut top_level_state, interval, seq_constructor, relevant_range_fn, truncate_fn) =
             init_temporal(operator, init_interval);
-        let mut top_level_results: HashMap<Valuation, Vec<TransmissionRange>> =
-            HashMap::with_capacity_and_hasher(8, Default::default());
+        let mut top_level_results = OutputStage::with_capacity(8);
 
         let mut sub_level_operators = zip(operators, intervals)
             .into_iter()
@@ -85,7 +83,7 @@ impl<'scope> MultiTemporalOperator<'scope, TDataTime> for MonitorStream<'scope, 
                                 top_level_state.iter_mut().for_each(|(tup, beta_sats)| {
                                     let vals = beta_sats
                                         .wrapper_update(&mut obs_seq, relevant_range.clone());
-                                    ranges_to_result(tup.clone(), vals, &mut top_level_results);
+                                    top_level_results.push_ranges(tup.clone(), vals);
                                 });
                             }
                         }
@@ -106,7 +104,7 @@ impl<'scope> MultiTemporalOperator<'scope, TDataTime> for MonitorStream<'scope, 
                                     .flat_map(|tp| beta_sats.wrapper_insert(*tp, &mut obs_seq))
                                     .collect::<Vec<Range<usize>>>();
 
-                                ranges_to_result(tuple.clone(), vals, &mut top_level_results);
+                                top_level_results.push_ranges(tuple.clone(), vals);
                             }
                         }
                     });
@@ -125,17 +123,12 @@ impl<'scope> MultiTemporalOperator<'scope, TDataTime> for MonitorStream<'scope, 
                         highest_tp,
                     );
                     c += 1usize;
-                    if !result.is_empty() {
-                        let lowest_tp = result.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
-                        let mut send_result = result
-                            .drain()
-                            .map(|(tup, data)| (tup, data))
-                            .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                        if let Some(capas) = cap.as_mut() {
-                            output
-                                .session(&capas.delayed(&TimePoint(lowest_tp)))
-                                .give_container(&mut send_result);
-                        }
+                    if let Some(capas) = cap.as_mut() {
+                        result.flush_scalar(|lowest_tp| capas.delayed(&TimePoint(lowest_tp)), |emit_cap, part| {
+                            output.session(emit_cap).give_container(part)
+                        });
+                    } else {
+                        result.clear();
                     }
 
                     if [&time_frontier]
@@ -163,10 +156,10 @@ impl<'scope> MultiTemporalOperator<'scope, TDataTime> for MonitorStream<'scope, 
 fn process_pipeline(
     operator_pipeline: &mut OperatorPipeline,
     ts_stack: Vec<(usize, usize)>,
-    top_level_result: HashMap<Valuation, Vec<TransmissionRange>>,
+    top_level_result: OutputStage,
     obs_seq: &mut ObservationSequence,
     highest_tp: usize,
-) -> HashMap<Valuation, Vec<TransmissionRange>> {
+) -> OutputStage {
     let mut input = top_level_result;
     for pipe in operator_pipeline.iter_mut() {
         input = process_pipe(&mut input, pipe, obs_seq, &ts_stack, highest_tp);
@@ -175,13 +168,13 @@ fn process_pipeline(
 }
 
 fn process_pipe(
-    transmission_data: &mut HashMap<Valuation, Vec<TransmissionRange>>,
+    transmission_data: &mut OutputStage,
     op: &mut OperatorPipe,
     obs_seq: &mut ObservationSequence,
     ts_stack: &Vec<(usize, usize)>,
     _highest_tp: usize,
-) -> HashMap<Valuation, Vec<TransmissionRange>> {
-    let mut results = HashMap::default();
+) -> OutputStage {
+    let mut results = OutputStage::default();
     let (state, interval, seq_constructor, relevant_range_fn, truncate_fn) = op;
 
     // add ts
@@ -190,7 +183,7 @@ fn process_pipe(
             state.iter_mut().for_each(|(tup, beta_sats)| {
                 let vals = beta_sats.wrapper_update(obs_seq, relevant_range.clone());
                 if !vals.is_empty() {
-                    ranges_to_result(tup.clone(), vals, &mut results);
+                    results.push_ranges(tup.clone(), vals);
                 }
             });
         }
@@ -211,7 +204,7 @@ fn process_pipe(
 
         // add vals to
         if !vals.is_empty() {
-            ranges_to_result(tuple.clone(), vals, &mut results);
+            results.push_ranges(tuple.clone(), vals);
         }
     }
 

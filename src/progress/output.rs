@@ -23,8 +23,8 @@ use timely::dataflow::operators::{Capability, CapabilitySet};
 /// rebuilt, so its layout, and with it the order in which a flush sends,
 /// follows from what was staged since the stage was made, as a map's did:
 /// an operator keeps its stage as long as it kept its map, for its lifetime
-/// or for one release.
-#[derive(Debug, Default)]
+/// or for one release. A clone has the same layout.
+#[derive(Clone, Debug, Default)]
 pub struct OutputStage {
     staged: FastMap<Valuation, Vec<TransmissionRange>>,
     /// A batch sent whole, reused.
@@ -241,7 +241,7 @@ fn sort_and_merge(ranges: &mut Vec<TransmissionRange>) {
 /// elements' bounds, sorted, and per element, plus one for what lies under
 /// none of them, the part it carries and the time points the part spans.
 /// `pieces` collects one valuation's pieces per part.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct Partition {
     elements: Vec<(usize, usize)>,
     parts: Vec<Vec<TransmissionType>>,
@@ -839,7 +839,10 @@ mod tests {
                 stage.retain(cut_at(*ceiling));
                 map.retain(cut_at(*ceiling));
             }
-            Op::Drain => assert_eq!(stage.drain().collect_vec(), map.drain().collect_vec(), "{}", at()),
+            Op::Drain => {
+                assert_eq!(stage.clone().drain().collect_vec(), map.iter().map(|(k, v)| (k.clone(), v.clone())).collect_vec(), "{} cloned", at());
+                assert_eq!(stage.drain().collect_vec(), map.drain().collect_vec(), "{}", at());
+            }
             Op::Scalar => {
                 let lowest = (!map.is_empty()).then(|| legacy::lowest(map));
                 let mut minted = None;
@@ -883,7 +886,8 @@ mod tests {
     /// the map holds in the map's order, so the two have one layout, with
     /// the map's lowest and highest time point; every send gives what the
     /// frozen send gave from the map, in order and under the same stamps,
-    /// and a scalar send hands its mint exactly the lowest time point.
+    /// and a scalar send hands its mint exactly the lowest time point. Before
+    /// each drain, a clone of the stage drains in the map's order too.
     #[test]
     fn a_stage_is_the_frozen_map_after_every_operation() {
         let seeds = test_seeds!();

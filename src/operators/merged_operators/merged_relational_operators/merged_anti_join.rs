@@ -55,12 +55,11 @@ use crate::operators::operator_templates::future_operators_template::FutureOpera
 use crate::operators::relational::relational_operators::{
     beta_frontier_to_info, common_bound_variables,
 };
-use crate::operators::temporal_shared_functions::transmission_ranges_to_result;
+use crate::progress::output::OutputStage;
 use crate::timeunits::TimeInterval;
 use crate::types::TDataTime::{TimePoint, Top};
-use crate::types::{get_last_elem, OperatorOptions, TDataTime, TransmissionRange, Valuation};
+use crate::types::{get_last_elem, OperatorOptions, TDataTime};
 use std::cmp::max;
-use crate::building_blocks::fast_hash::FastMap as HashMap;
 use timely::dataflow::channels::pact::Pipeline;
 use timely::progress::{Antichain, Timestamp};
 
@@ -92,7 +91,7 @@ impl<'scope> MergedAntiJoinOperator<'scope, TDataTime> for MonitorStream<'scope,
             common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
         let mut obs_seq = ObservationSequence::init();
-        let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
+        let mut results = OutputStage::with_capacity(8);
 
         let (mut lhs_state, lhs_interval, lhs_constructor, lhs_relevant_range) =
             unfold_anti_join_alpha(lhs_operator.clone());
@@ -170,7 +169,7 @@ impl<'scope> MergedAntiJoinOperator<'scope, TDataTime> for MonitorStream<'scope,
                                     vals
                                 };
 
-                                transmission_ranges_to_result(key.clone(), join_res, &mut results);
+                                results.push_transmission(key.clone(), join_res);
                             }
                         }
 
@@ -214,7 +213,7 @@ impl<'scope> MergedAntiJoinOperator<'scope, TDataTime> for MonitorStream<'scope,
                                 vals
                             };
 
-                            transmission_ranges_to_result(key.clone(), join_res, &mut results);
+                            results.push_transmission(key.clone(), join_res);
                         }
                     });
 
@@ -287,18 +286,12 @@ impl<'scope> MergedAntiJoinOperator<'scope, TDataTime> for MonitorStream<'scope,
                         );
                     }
 
-                    if !results.is_empty() {
-                        let lowest_tp =
-                            results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
-                        let mut send_result = results
-                            .drain()
-                            .map(|(tup, data)| (tup, data))
-                            .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                        if let Some(capas) = cap.as_mut() {
-                            output
-                                .session(&capas.delayed(&TimePoint(lowest_tp)))
-                                .give_container(&mut send_result);
-                        }
+                    if let Some(capas) = cap.as_mut() {
+                        results.flush_scalar(|lowest_tp| capas.delayed(&TimePoint(lowest_tp)), |emit_cap, part| {
+                            output.session(emit_cap).give_container(part)
+                        });
+                    } else {
+                        results.clear();
                     }
 
                     // GC basis (R9 fix): ALL THREE frontiers, including the time input —
@@ -385,7 +378,7 @@ impl<'scope> MergedAntiJoinOperator<'scope, TDataTime> for MonitorStream<'scope,
                                     } else {
                                         vals
                                     };
-                                transmission_ranges_to_result(key.clone(), join_res, &mut results);
+                                results.push_transmission(key.clone(), join_res);
                             }
                             anti_join_result(
                                 &mut lhs_state,
@@ -394,21 +387,12 @@ impl<'scope> MergedAntiJoinOperator<'scope, TDataTime> for MonitorStream<'scope,
                                 &lhs_key_indices,
                                 &mut results,
                             );
-                            if !results.is_empty() {
-                                let lowest_tp = results
-                                    .iter()
-                                    .map(|(_, vec)| vec[0].start())
-                                    .min()
-                                    .unwrap();
-                                let mut send_result = results
-                                    .drain()
-                                    .map(|(tup, data)| (tup, data))
-                                    .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                                if let Some(capas) = cap.as_mut() {
-                                    output
-                                        .session(&capas.delayed(&TimePoint(lowest_tp)))
-                                        .give_container(&mut send_result);
-                                }
+                            if let Some(capas) = cap.as_mut() {
+                                results.flush_scalar(|lowest_tp| capas.delayed(&TimePoint(lowest_tp)), |emit_cap, part| {
+                                    output.session(emit_cap).give_container(part)
+                                });
+                            } else {
+                                results.clear();
                             }
                         }
                         cap = None;
@@ -455,7 +439,7 @@ fn anti_join_result(
     rhs_state: &mut MergedConnectiveBeta,
     beta_frontier: BetaFrontierInfo,
     keys_indices: &Vec<usize>,
-    results: &mut HashMap<Valuation, Vec<TransmissionRange>>,
+    results: &mut OutputStage,
 ) {
     for (alpha_key, anti_sats_alpha) in lhs_state.iter_mut() {
         let vals = anti_sats_alpha.unpark_stashed_lhs(beta_frontier);
@@ -473,7 +457,7 @@ fn anti_join_result(
         if join_res.is_empty() {
             continue;
         }
-        transmission_ranges_to_result(alpha_key.clone(), join_res, results);
+        results.push_transmission(alpha_key.clone(), join_res);
     }
 }
 

@@ -47,8 +47,8 @@ use crate::operators::relational::relational_operators::JoinWithSide::{Lhs, Rhs}
 use crate::operators::relational::relational_operators::{
     common_bound_variables, join_matching_tuples, JoinWithSide,
 };
-use crate::operators::temporal_shared_functions::transmission_ranges_to_result;
 use crate::parser::formula_syntax_tree::Constant;
+use crate::progress::output::OutputStage;
 use crate::types::TDataTime::{TimePoint, Top};
 use crate::types::{get_last_elem, OperatorOptions, TDataTime, TransmissionRange, Valuation};
 use std::cmp::max;
@@ -94,7 +94,7 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
             common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
         let mut obs_seq = ObservationSequence::init();
-        let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
+        let mut results = OutputStage::with_capacity(8);
 
         let (mut lhs_state, lhs_interval, _, lhs_relevant_range) =
             unfold_operator_typ_nested(lhs_operator.clone());
@@ -171,7 +171,7 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
                                     )
                                     .into_iter()
                                     .for_each(|(tup, val)| {
-                                        transmission_ranges_to_result(tup, val, &mut results);
+                                        results.push_transmission(tup, val);
                                     });
                                 });
                             });
@@ -201,7 +201,7 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
                                     )
                                     .into_iter()
                                     .for_each(|(tup, val)| {
-                                        transmission_ranges_to_result(tup, val, &mut results);
+                                        results.push_transmission(tup, val);
                                     });
                                 });
                             });
@@ -243,7 +243,7 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
                             )
                             .into_iter()
                             .for_each(|(tup, val)| {
-                                transmission_ranges_to_result(tup, val, &mut results);
+                                results.push_transmission(tup, val);
                             });
 
                             let (new_min, new_max, new_n) = pseq.get_min_max_len();
@@ -287,7 +287,7 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
                             )
                             .into_iter()
                             .for_each(|(tup, val)| {
-                                transmission_ranges_to_result(tup, val, &mut results);
+                                results.push_transmission(tup, val);
                             });
 
                             let (new_min, new_max, new_n) = pseq.get_min_max_len();
@@ -340,18 +340,12 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
                         }
                     }
 
-                    if !results.is_empty() {
-                        let lowest_tp =
-                            results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
-                        let mut send_result = results
-                            .drain()
-                            .map(|(tup, data)| (tup, data))
-                            .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                        if let Some(capas) = cap.as_mut() {
-                            output
-                                .session(&capas.delayed(&TimePoint(lowest_tp)))
-                                .give_container(&mut send_result);
-                        }
+                    if let Some(capas) = cap.as_mut() {
+                        results.flush_scalar(|lowest_tp| capas.delayed(&TimePoint(lowest_tp)), |emit_cap, part| {
+                            output.session(emit_cap).give_container(part)
+                        });
+                    } else {
+                        results.clear();
                     }
 
                     if eos {
@@ -380,7 +374,7 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
                                     )
                                     .into_iter()
                                     .for_each(|(tup, val)| {
-                                        transmission_ranges_to_result(tup, val, &mut results);
+                                        results.push_transmission(tup, val);
                                     });
                                 });
                             });
@@ -398,25 +392,16 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
                                     )
                                     .into_iter()
                                     .for_each(|(tup, val)| {
-                                        transmission_ranges_to_result(tup, val, &mut results);
+                                        results.push_transmission(tup, val);
                                     });
                                 });
                             });
-                            if !results.is_empty() {
-                                let lowest_tp = results
-                                    .iter()
-                                    .map(|(_, vec)| vec[0].start())
-                                    .min()
-                                    .unwrap();
-                                let mut send_result = results
-                                    .drain()
-                                    .map(|(tup, data)| (tup, data))
-                                    .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                                if let Some(capas) = cap.as_mut() {
-                                    output
-                                        .session(&capas.delayed(&TimePoint(lowest_tp)))
-                                        .give_container(&mut send_result);
-                                }
+                            if let Some(capas) = cap.as_mut() {
+                                results.flush_scalar(|lowest_tp| capas.delayed(&TimePoint(lowest_tp)), |emit_cap, part| {
+                                    output.session(emit_cap).give_container(part)
+                                });
+                            } else {
+                                results.clear();
                             }
                         }
                         cap = None;
@@ -450,7 +435,7 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
         options: OperatorOptions,
     ) -> (Vec<String>, MonitorStream<'scope, TDataTime>) {
         let mut obs_seq = ObservationSequence::init();
-        let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
+        let mut results = OutputStage::with_capacity(8);
 
         let (mut lhs_state, lhs_interval, _, lhs_relevant_range) =
             unfold_operator_typ(lhs_operator.clone());
@@ -511,7 +496,7 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
 
                                 let val = join_with_ohs_eq(key, vals, &mut rhs_state);
                                 for (k, v) in val {
-                                    transmission_ranges_to_result(k, v, &mut results);
+                                    results.push_transmission(k, v);
                                 }
                             });
                         }
@@ -529,7 +514,7 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
 
                                 let val = join_with_ohs_eq(key, vals, &mut lhs_state);
                                 for (k, v) in val {
-                                    transmission_ranges_to_result(k, v, &mut results);
+                                    results.push_transmission(k, v);
                                 }
                             });
                         }
@@ -553,7 +538,7 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
                                 &mut rhs_state,
                             );
                             for (k, v) in val {
-                                transmission_ranges_to_result(k, v, &mut results);
+                                results.push_transmission(k, v);
                             }
 
                             let (new_min, new_max, new_n) = pseq.get_min_max_len();
@@ -580,7 +565,7 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
                                 &mut lhs_state,
                             );
                             for (k, v) in val {
-                                transmission_ranges_to_result(k, v, &mut results);
+                                results.push_transmission(k, v);
                             }
 
                             let (new_min, new_max, new_n) = pseq.get_min_max_len();
@@ -614,18 +599,12 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
                         }
                     }
 
-                    if !results.is_empty() {
-                        let lowest_tp =
-                            results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
-                        let mut send_result = results
-                            .drain()
-                            .map(|(tup, data)| (tup, data))
-                            .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                        if let Some(capas) = cap.as_mut() {
-                            output
-                                .session(&capas.delayed(&TimePoint(lowest_tp)))
-                                .give_container(&mut send_result);
-                        }
+                    if let Some(capas) = cap.as_mut() {
+                        results.flush_scalar(|lowest_tp| capas.delayed(&TimePoint(lowest_tp)), |emit_cap, part| {
+                            output.session(emit_cap).give_container(part)
+                        });
+                    } else {
+                        results.clear();
                     }
 
                     if eos {
@@ -637,31 +616,22 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
                                 let vals = alpha.update_time(&mut obs_seq, full_range.clone());
                                 let val = join_with_ohs_eq(key, vals, &mut rhs_state);
                                 for (k, v) in val {
-                                    transmission_ranges_to_result(k, v, &mut results);
+                                    results.push_transmission(k, v);
                                 }
                             });
                             rhs_state.iter_mut().for_each(|(key, alpha)| {
                                 let vals = alpha.update_time(&mut obs_seq, full_range.clone());
                                 let val = join_with_ohs_eq(key, vals, &mut lhs_state);
                                 for (k, v) in val {
-                                    transmission_ranges_to_result(k, v, &mut results);
+                                    results.push_transmission(k, v);
                                 }
                             });
-                            if !results.is_empty() {
-                                let lowest_tp = results
-                                    .iter()
-                                    .map(|(_, vec)| vec[0].start())
-                                    .min()
-                                    .unwrap();
-                                let mut send_result = results
-                                    .drain()
-                                    .map(|(tup, data)| (tup, data))
-                                    .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                                if let Some(capas) = cap.as_mut() {
-                                    output
-                                        .session(&capas.delayed(&TimePoint(lowest_tp)))
-                                        .give_container(&mut send_result);
-                                }
+                            if let Some(capas) = cap.as_mut() {
+                                results.flush_scalar(|lowest_tp| capas.delayed(&TimePoint(lowest_tp)), |emit_cap, part| {
+                                    output.session(emit_cap).give_container(part)
+                                });
+                            } else {
+                                results.clear();
                             }
                         }
                         cap = None;
