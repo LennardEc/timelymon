@@ -1704,6 +1704,16 @@ pub mod seqs {
                     None
                 }
             }
+            // A beta at a time point without a timestamp is judged by the
+            // greatest one it can have, as the operator's clean-up has judged
+            // it since it stopped reading a timestamp such a time point lacks
+            // (which aborted the worker here).
+            fn greatest_ts(ii: InfinityIntervals) -> Option<usize> {
+                match ii {
+                    InfinityIntervals::Literal(_, ts) | InfinityIntervals::Interval(_, _, _, ts) => Some(ts),
+                    InfinityIntervals::InfInterval(..) => None,
+                }
+            }
 
             let has_gap_opt = beta_alpha.satisfactions.has_gap(frontier_tp);
             let has_gap = has_gap_opt.is_some();
@@ -1724,11 +1734,10 @@ pub mod seqs {
                         if has_gap && sub.highest_out < has_gap_opt.unwrap() {
                             true
                         } else if sub.current_tp < frontier_tp {
-                            let beta_ts = _extract_ts(
-                                obs_seq.interval_at_capped(sub.current_tp, frontier_tp),
-                            )
-                            .unwrap();
-                            beta_ts + beta_alpha.interval.get_raw_end() < frontier_ts
+                            match greatest_ts(obs_seq.interval_at_capped(sub.current_tp, frontier_tp)) {
+                                Some(beta_ts) => beta_ts + beta_alpha.interval.get_raw_end() < frontier_ts,
+                                None => false,
+                            }
                         } else {
                             false
                         }
@@ -1740,7 +1749,7 @@ pub mod seqs {
                     if p.tp >= frontier_tp {
                         return true;
                     }
-                    match _extract_ts(obs_seq.interval_at_capped(p.tp, frontier_tp)) {
+                    match greatest_ts(obs_seq.interval_at_capped(p.tp, frontier_tp)) {
                         Some(p_ts) => p_ts + beta_alpha.interval.get_raw_end() >= frontier_ts,
                         None => true,
                     }
