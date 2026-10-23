@@ -288,12 +288,9 @@ fn progress_lines(
 /// Current settled set (`SettledView::intervals_into`, in time-points) minus
 /// everything already announced, capped at `max_tp`, handed to `emit` in
 /// ascending order.
-/// Monotone: the announced union only grows, so nothing is emitted twice --
-/// except `usize::MAX`, which is emitted again, as a run of its own after the
-/// others, on every call whose capped set still holds it once it was
-/// announced. That is today's behaviour, kept: the replaced subtraction
-/// saturated at `usize::MAX`. Only a time point at `usize::MAX - 1` or
-/// `usize::MAX` in the input reaches it.
+/// Monotone: the announced union only grows, so nothing is emitted twice,
+/// `usize::MAX` included, which the complement of a frontier at
+/// `usize::MAX - 1` holds.
 fn newly_settled_ranges(
     settled: &[Intervals],
     announced: &mut SettledDelta,
@@ -328,12 +325,8 @@ fn newly_settled_ranges(
             .filter(|(lo, hi)| lo <= hi)
             .map(|(lo, hi)| Run::new(lo, hi)),
     );
-    let announce_max_again = cur.contains(usize::MAX) && announced.released().contains(usize::MAX);
     let new = announced.take(&cur);
     new.as_slice().iter().copied().for_each(&mut emit);
-    if announce_max_again {
-        emit(Run::point(usize::MAX));
-    }
 }
 
 /// Sends every record to every worker, once each (the last copy is moved, not cloned).
@@ -677,30 +670,34 @@ mod settled_announcer {
         }
     }
 
-    /// Time points at the top of the domain: once `usize::MAX` is announced,
-    /// every activation that still settles it announces it again, as a run of
-    /// its own after the others (the frozen subtraction saturates there).
+    /// Time points at the top of the domain: `usize::MAX`, which the
+    /// complement of a frontier at `usize::MAX - 1` holds, is announced once,
+    /// as every time point is, however many later activations still settle
+    /// it, and `usize::MAX - 1` once it settles. The frozen announcer
+    /// announced `usize::MAX` again on each of them (its subtraction
+    /// saturated there), so it is no oracle here; below the top the two
+    /// agree (the tests above).
     #[test]
-    fn the_top_of_the_domain_keeps_its_repeated_announcement() {
+    fn the_top_of_the_domain_is_announced_once() {
         let near_top = settled_of(&[TimePoint(MAX - 1)]);
         assert_eq!(near_top, vec![Intervals::Interval(0, MAX - 2), Intervals::Literal(MAX)]);
         let drained = settled_of(&[]);
-        let mut both = Both::new();
-        for (payload_end, settled) in [
-            (None, &near_top),
-            (None, &near_top),
-            (Some(MAX), &drained),
-            (None, &drained),
-            (Some(MAX - 1), &near_top),
-        ] {
-            both.activate(payload_end, settled, &(payload_end, settled));
+        let (mut announced, mut max_tp) = (SettledDelta::new(), 0);
+        let steps: [(Option<usize>, &Vec<Intervals>, &[(usize, usize)]); 6] = [
+            (None, &near_top, &[(0, MAX - 2), (MAX, MAX)]),
+            (None, &near_top, &[]),
+            (Some(MAX - 1), &drained, &[(MAX - 1, MAX - 1)]),
+            (None, &drained, &[]),
+            (Some(MAX - 1), &near_top, &[]),
+            (None, &drained, &[]),
+        ];
+        for (step, (payload_end, settled, want)) in steps.into_iter().enumerate() {
+            if let Some(end) = payload_end {
+                max_tp = max_tp.max(end);
+            }
+            let mut got = Vec::new();
+            newly_settled_ranges(settled, &mut announced, &mut max_tp, |r| got.push((r.lo, r.hi)));
+            assert_eq!(got, want, "step {step}: {settled:?}");
         }
-        let mut got = Vec::new();
-        newly_settled_ranges(&drained, &mut both.announced, &mut both.max_tp, |r| got.push((r.lo, r.hi)));
-        assert_eq!(got, [(MAX, MAX)], "MAX is announced again");
-        // a set announced up to MAX - 1 keeps MAX - 1 and MAX apart
-        let mut both = Both::new();
-        both.activate(Some(MAX), &settled_of(&[TimePoint(MAX - 1)]), &"MAX first");
-        both.activate(None, &drained, &"then MAX - 1 settles too");
     }
 }

@@ -283,3 +283,23 @@ fn a_timestamp_line_gives_the_verdicts_a_fact_line_gives() {
         }
     }
 }
+
+/// A time point at the largest usize is refused on input, from a file and
+/// on stdin, in every mode at every worker count: its line is reported and
+/// skipped, as a line with a number beyond usize is, and the time point
+/// below it keeps its verdict. The open element of the time domain is
+/// spelled with that number, and a time point there lost its verdict and
+/// misread its timestamp.
+#[test]
+fn a_time_point_at_the_largest_usize_is_refused() {
+    let refused = "A, tp=18446744073709551615, ts=6, x0=2, x1=2";
+    let input = format!("A, tp=18446744073709551614, ts=5, x0=1, x1=1\n{refused}\n");
+    for workers in WORKERS {
+        for (label, file, flags) in MODES {
+            let (code, got, stderr) = run("ONCE [0,*) A(x0,x1)", &input, *file, workers, flags);
+            assert_eq!(code, Some(0), "{label} / -w {workers}: {stderr}");
+            assert_eq!(got, ["@5 (time point 18446744073709551614): (1,1)"], "{label} / -w {workers}: {stderr}");
+            assert!(stderr.contains(refused), "{label} / -w {workers}: the refused line is reported: {stderr}");
+        }
+    }
+}

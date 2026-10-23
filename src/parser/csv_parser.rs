@@ -588,10 +588,18 @@ fn fact_name(s: &str) -> IResult<&str, &str, nom::error::Error<&str>> {
     Ok((remaining, name.trim_end_matches([' ', '\t', '\r', '\n'])))
 }
 
+/// A time point as written: its digits, read as a usize below `usize::MAX`.
+/// `usize::MAX` is no time point: the open element of the time domain is
+/// spelled with it (`TDataTime::open`), so a line naming it is an error, as
+/// a line with a number beyond usize is.
+fn time_point(digits: &str) -> Option<usize> {
+    digits.parse::<usize>().ok().filter(|&tp| tp != usize::MAX)
+}
+
 /// `tp=<n>[, ts=<n>]` and the spaces after each part: the time point and
 /// timestamp fields of a fact line, and the whole of a timestamp line. A
-/// number beyond usize makes the line an error, as any field that cannot be
-/// read does.
+/// number beyond usize, or a time point at `usize::MAX` ([`time_point`]),
+/// makes the line an error, as any field that cannot be read does.
 fn tp_ts_fields(s: &str) -> IResult<&str, (usize, Option<usize>), nom::error::Error<&str>> {
     let (remaining, _) = tag("tp")(s)?;
     let (remaining, _) = multispace0(remaining)?;
@@ -614,12 +622,10 @@ fn tp_ts_fields(s: &str) -> IResult<&str, (usize, Option<usize>), nom::error::Er
     // The numbers are converted once both fields are read: inside the `opt`
     // a timestamp beyond usize would read as no timestamp, and `ts=<n>` would
     // go on to the arguments.
-    let number = |digits: &str| {
-        digits
-            .parse::<usize>()
-            .map_err(|_| nom::Err::Error(nom::error::Error::new(s, nom::error::ErrorKind::MapRes)))
-    };
-    Ok((remaining, (number(tp)?, ts.map(number).transpose()?)))
+    let error = || nom::Err::Error(nom::error::Error::new(s, nom::error::ErrorKind::MapRes));
+    let tp = time_point(tp).ok_or_else(error)?;
+    let ts = ts.map(|digits| digits.parse::<usize>().map_err(|_| error())).transpose()?;
+    Ok((remaining, (tp, ts)))
 }
 
 /// A timestamp line `tp=<n>, ts=<n>`: a fact line's time point and timestamp
@@ -671,7 +677,8 @@ fn parse_elapsed_extended(s: &str) -> IResult<&str, ParserReturn, nom::error::Er
     // Same end-anchored discipline as the watermark parser: optional
     // step-counter prefix, optional `>`, the keyword, `tp`, optional `<`, and
     // nothing else on the line. `tp @ ts` is recognised only to be refused
-    // with its reason; a tp beyond usize is no elapse line.
+    // with its reason; a tp beyond usize, or at `usize::MAX`
+    // ([`time_point`]), is no elapse line.
     let (remaining, _) = multispace0(s)?;
     let (remaining, _) = opt(digit1).parse(remaining)?;
     let (remaining, _) = opt(tag("'")).parse(remaining)?;
@@ -696,9 +703,9 @@ fn parse_elapsed_extended(s: &str) -> IResult<&str, ParserReturn, nom::error::Er
     if ts.is_some() {
         return Ok((remaining, ParserReturn::Refused(ELAPSED_WITH_TIMESTAMP)));
     }
-    match tp.parse() {
-        Ok(tp) => Ok((remaining, ParserReturn::Elapsed(tp))),
-        Err(_) => Err(nom::Err::Error(nom::error::Error::new(s, nom::error::ErrorKind::Digit))),
+    match time_point(tp) {
+        Some(tp) => Ok((remaining, ParserReturn::Elapsed(tp))),
+        None => Err(nom::Err::Error(nom::error::Error::new(s, nom::error::ErrorKind::Digit))),
     }
 }
 
@@ -1441,16 +1448,16 @@ mod elapsed_tests {
 
     /// `>ELAPSED tp<` settles one time point and carries nothing else; the
     /// spelling with a timestamp is refused with its reason, and anything
-    /// else after the tp is no elapse line.
+    /// else after the tp, or a tp at `usize::MAX`, is no elapse line.
     #[test]
     fn an_elapse_names_one_time_point_and_no_timestamp() {
-        for (line, tp) in [(">ELAPSED 4<", 4), ("elapsed 0", 0), ("12'>Elapsed  7 <", 7), (" >ELAPSED 18446744073709551615<", usize::MAX)] {
+        for (line, tp) in [(">ELAPSED 4<", 4), ("elapsed 0", 0), ("12'>Elapsed  7 <", 7), (" >ELAPSED 18446744073709551614<", usize::MAX - 1)] {
             assert_eq!(parser_extended_wrapper(line), ParserReturn::Elapsed(tp), "`{line}`");
         }
         for line in [">ELAPSED 4 @ 9<", "elapsed 4@9", "3'>ELAPSED 0 @ 0<"] {
             assert_eq!(parser_extended_wrapper(line), ParserReturn::Refused(ELAPSED_WITH_TIMESTAMP), "`{line}`");
         }
-        for line in [">ELAPSED<", ">ELAPSED 4 @<", ">ELAPSED 4 @ x<", ">ELAPSED 4 5<", ">ELAPSED 18446744073709551616<"] {
+        for line in [">ELAPSED<", ">ELAPSED 4 @<", ">ELAPSED 4 @ x<", ">ELAPSED 4 5<", ">ELAPSED 18446744073709551616<", ">ELAPSED 18446744073709551615<"] {
             assert!(matches!(parser_extended_wrapper(line), ParserReturn::Error(_)), "`{line}`");
         }
     }
@@ -1502,6 +1509,10 @@ mod scan_tp_ts_tests {
             "tp=18446744073709551616, ts=1",
             "A, tp=1, ts=18446744073709551616",
             "A, tp=18446744073709551616",
+            "A, tp=18446744073709551615",
+            "tp=18446744073709551615, ts=1",
+            "A, tp=18446744073709551614, ts=18446744073709551615",
+            "tp=18446744073709551614, ts=18446744073709551615",
             "A , tp=1",
             "2fa, tp=1",
         ];
@@ -1536,16 +1547,16 @@ mod timestamp_line_tests {
             ("\ttp=3,\tts=7\r", 3, 7),
             ("12'tp=3, ts=7", 3, 7),
             ("12' tp=3, ts=7", 3, 7),
-            ("tp=18446744073709551615, ts=18446744073709551615", usize::MAX, usize::MAX),
+            ("tp=18446744073709551614, ts=18446744073709551615", usize::MAX - 1, usize::MAX),
         ] {
             assert_eq!(parser_extended_wrapper(line), ParserReturn::Timestamp(tp, ts), "`{line}`");
         }
     }
 
     /// Without its time point or its timestamp, with anything after the
-    /// timestamp (a timestamp line has no arguments), misspelled, or with a
-    /// number beyond usize, the line is no timestamp line, and nothing else
-    /// either.
+    /// timestamp (a timestamp line has no arguments), misspelled, with a
+    /// number beyond usize, or with its time point at `usize::MAX`, the line
+    /// is no timestamp line, and nothing else either.
     #[test]
     fn a_malformed_timestamp_line_is_an_error() {
         for line in [
@@ -1563,6 +1574,7 @@ mod timestamp_line_tests {
             "tp=-3, ts=7",
             "tp=3.5, ts=7",
             "tp=18446744073709551616, ts=7",
+            "tp=18446744073709551615, ts=7",
             "tp=3, ts=18446744073709551616",
             ">tp=3, ts=7<",
         ] {
@@ -1570,9 +1582,10 @@ mod timestamp_line_tests {
         }
     }
 
-    /// A fact line whose time point or timestamp is a number beyond usize is
-    /// an error, as a timestamp line with one is, also with arguments after
-    /// it; the largest usize reads.
+    /// A fact line whose time point or timestamp is a number beyond usize,
+    /// or whose time point is `usize::MAX`, is an error, as a timestamp line
+    /// with one is, also with arguments after it; the time point just below
+    /// reads, and so does the largest usize as a timestamp.
     #[test]
     fn a_fact_line_with_a_number_beyond_usize_is_an_error() {
         for line in [
@@ -1580,12 +1593,14 @@ mod timestamp_line_tests {
             "A, tp=18446744073709551616",
             "A, tp=18446744073709551616, ts=1, x0=1, x1=1",
             "A, tp=1, ts=99999999999999999999, x0=1, x1=1",
+            "A, tp=18446744073709551615",
+            "A, tp=18446744073709551615, ts=6, x0=2, x1=2",
         ] {
             assert!(matches!(parser_extended_wrapper(line), ParserReturn::Error(_)), "`{line}`");
         }
         assert_eq!(
-            parser_extended_wrapper("A, tp=18446744073709551615, ts=18446744073709551615"),
-            ParserReturn::Data(usize::MAX, Some(usize::MAX), Fact("A".to_string(), vec![]))
+            parser_extended_wrapper("A, tp=18446744073709551614, ts=18446744073709551615"),
+            ParserReturn::Data(usize::MAX - 1, Some(usize::MAX), Fact("A".to_string(), vec![]))
         );
     }
 
