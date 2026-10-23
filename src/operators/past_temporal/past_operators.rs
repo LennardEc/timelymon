@@ -654,9 +654,10 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         }
                     });
 
-                    // Partitioned emission: with a multi-island owed set a
-                    // batch spanning two islands has no single covering
-                    // element, so each part mints from its own island.
+                    // Partitioned emission: when the owed set claims several
+                    // stretches, a batch spanning two of them has no single
+                    // covering element, so each part mints from the element
+                    // of its own stretch.
                     results.flush_partitioned(&caps, |cap, part| output.session(cap).give_container(part));
 
                     // Clean-up, after this activation's emissions: the keys
@@ -858,9 +859,10 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         }
                     });
 
-                    // Partitioned emission: with a multi-island owed set a
-                    // batch spanning two islands has no single covering
-                    // element, so each part mints from its own island.
+                    // Partitioned emission: when the owed set claims several
+                    // stretches, a batch spanning two of them has no single
+                    // covering element, so each part mints from the element
+                    // of its own stretch.
                     results.flush_partitioned(&caps, |cap, part| output.session(cap).give_container(part));
 
                     // Clean-up, after this activation's emissions: the keys
@@ -1965,9 +1967,10 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         }
                     }
 
-                    // Partitioned emission: with a multi-island owed set a
-                    // batch spanning two islands has no single covering
-                    // element, so each part mints from its own island.
+                    // Partitioned emission: when the owed set claims several
+                    // stretches, a batch spanning two of them has no single
+                    // covering element, so each part mints from the element
+                    // of its own stretch.
                     results.flush_partitioned(&caps, |cap, part| output.session(cap).give_container(part));
 
                     // Clean-up at the keys whose due window is settled; the
@@ -2147,9 +2150,10 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         }
                     });
 
-                    // Partitioned emission: with a multi-island owed set a
-                    // batch spanning two islands has no single covering
-                    // element, so each part mints from its own island.
+                    // Partitioned emission: when the owed set claims several
+                    // stretches, a batch spanning two of them has no single
+                    // covering element, so each part mints from the element
+                    // of its own stretch.
                     results.flush_partitioned(&caps, |cap, part| output.session(cap).give_container(part));
 
                     // Downgrade after every emission of this activation to the
@@ -3006,9 +3010,10 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     #[cfg(debug_assertions)]
                     alphas.check_coherent("neg_since");
 
-                    // Partitioned emission: with a multi-island owed set a
-                    // batch spanning two islands has no single covering
-                    // element, so each part mints from its own island.
+                    // Partitioned emission: when the owed set claims several
+                    // stretches, a batch spanning two of them has no single
+                    // covering element, so each part mints from the element
+                    // of its own stretch.
                     results.flush_partitioned(&caps, |cap, part| output.session(cap).give_container(part));
 
                     // Clean-up, after the sweep has answered every pending beta

@@ -8,7 +8,7 @@ use crate::operators::data_structures::satisfaction_sequence::shared_functions::
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::data_structures::types::CleanUp::Keep;
 use crate::parser::formula_syntax_tree::{AggFunc, Constant};
-use crate::progress::output::Stage;
+use crate::progress::output::OutputStage;
 use crate::parser::formula_syntax_tree::Constant::Int;
 use crate::types::TransmissionRange;
 use crate::types::TransmissionRange::{Multiple, Single};
@@ -262,7 +262,7 @@ impl GroupAggregationSeqs {
     pub fn release_all(
         self: &mut Self,
         group: Vec<Constant>,
-        res: &mut impl Stage,
+        res: &mut OutputStage,
     ) {
         self.merge_pending();
         let mut tmp_group = Vec::with_capacity(group.len() + 1);
@@ -302,7 +302,7 @@ impl GroupAggregationSeqs {
         from: usize,
         up_to: usize,
         group: Vec<Constant>,
-        res: &mut impl Stage,
+        res: &mut OutputStage,
     ) -> CleanUp {
         self.merge_pending();
         if from > up_to {
@@ -405,7 +405,7 @@ impl GroupAggregationSeqs {
         self: &mut Self,
         up_to: usize,
         group: Vec<Constant>,
-        res: &mut impl Stage,
+        res: &mut OutputStage,
     ) -> CleanUp {
         self.merge_pending();
         let mut index: Option<usize> = None;
@@ -1178,7 +1178,6 @@ mod test {
     use crate::parser::formula_syntax_tree::Decimal;
     use crate::types::TransmissionRange::{Multiple, Single};
     use crate::types::TransmissionType;
-    use crate::types::{TransmissionRange, Valuation};
     use crate::operators::data_structures::types::CleanUp;
 
     #[allow(unused)]
@@ -1420,12 +1419,12 @@ mod test {
     // one-tp remainder becomes Single(b) (never a degenerate Multiple(x,x)).
     #[test]
     fn released_up_to_clamps_late_inserts() {
-        use crate::building_blocks::fast_hash::FastMap as HashMap;
+        use crate::progress::output::OutputStage;
         let mut aggreg = GroupAggregationSeqs::init(AggFunc::Sum);
         aggreg.insert(Int(5), vec![1..4usize]);
         assert_eq!(aggreg.lowest_pending_tp(), Some(1));
 
-        let mut res = HashMap::default();
+        let mut res = OutputStage::default();
         let _ = aggreg.release(2, vec![Int(1)], &mut res);
         assert_eq!(aggreg.lowest_pending_tp(), Some(3));
 
@@ -1482,10 +1481,10 @@ mod test {
     /// `release_range_differs_on_degenerate_spans_pre_existing_bug`).
     #[test]
     fn release_range_from_zero_matches_release_on_wellformed_sats() {
-        use crate::building_blocks::fast_hash::FastMap as HashMap;
+        use crate::progress::output::OutputStage;
         for up_to in 0..15usize {
             let (mut a, mut b) = (seeded(), seeded());
-            let (mut ra, mut rb) = (HashMap::default(), HashMap::default());
+            let (mut ra, mut rb) = (OutputStage::default(), OutputStage::default());
             let va = a.release(up_to, vec![Int(7)], &mut ra);
             let vb = b.release_range(0, up_to, vec![Int(7)], &mut rb);
             assert_eq!(va, vb, "verdict at up_to={up_to}");
@@ -1495,8 +1494,8 @@ mod test {
                 debug_result(&mut b.sats),
                 "survivors at up_to={up_to}"
             );
-            let key = |m: HashMap<Valuation, Vec<TransmissionRange>>| {
-                let mut v: Vec<String> = m.into_iter().map(|e| format!("{e:?}")).collect();
+            let key = |mut m: OutputStage| {
+                let mut v: Vec<String> = m.drain().map(|e| format!("{e:?}")).collect();
                 v.sort();
                 v
             };
@@ -1515,7 +1514,7 @@ mod test {
     /// agree on the state that used to separate them.
     #[test]
     fn merge_multiple_never_builds_a_degenerate_span() {
-        use crate::building_blocks::fast_hash::FastMap as HashMap;
+        use crate::progress::output::OutputStage;
         let build = || {
             let mut a = GroupAggregationSeqs::init(AggFunc::Sum);
             a.insert(Int(1), vec![0..1usize]);
@@ -1534,14 +1533,14 @@ mod test {
         );
 
         // and the drains now agree at every cut point on that state
-        let fmt = |m: HashMap<Valuation, Vec<TransmissionRange>>| {
-            let mut v: Vec<String> = m.into_iter().map(|e| format!("{e:?}")).collect();
+        let fmt = |mut m: OutputStage| {
+            let mut v: Vec<String> = m.drain().map(|e| format!("{e:?}")).collect();
             v.sort();
             v
         };
         for up_to in 0..4usize {
             let (mut x, mut y) = (build(), build());
-            let (mut rx, mut ry) = (HashMap::default(), HashMap::default());
+            let (mut rx, mut ry) = (OutputStage::default(), OutputStage::default());
             let vx = x.release(up_to, vec![], &mut rx);
             let vy = y.release_range(0, up_to, vec![], &mut ry);
             assert_eq!(vx, vy, "verdict at {up_to}");
@@ -1577,13 +1576,13 @@ mod test {
     /// ones inside it are released. `release` cannot do this at all.
     #[test]
     fn release_range_leaves_the_prefix_parked() {
-        use crate::building_blocks::fast_hash::FastMap as HashMap;
+        use crate::progress::output::OutputStage;
         let mut a = seeded();
-        let mut res = HashMap::default();
+        let mut res = OutputStage::default();
         assert_eq!(CleanUp::Keep, a.release_range(4, 8, vec![Int(7)], &mut res));
         // [0,2] is still parked, and so is [9,12].
         assert_eq!(a.lowest_pending_tp(), Some(0));
-        let mut got: Vec<String> = res.into_iter().map(|e| format!("{e:?}")).collect();
+        let mut got: Vec<String> = res.drain().map(|e| format!("{e:?}")).collect();
         got.sort();
         let mut want: Vec<String> = vec![
             (vec![Int(10), Int(7)], vec![Multiple(4, 5)]),
@@ -1600,14 +1599,14 @@ mod test {
     /// same value, and emits only the middle.
     #[test]
     fn release_range_splits_at_both_ends() {
-        use crate::building_blocks::fast_hash::FastMap as HashMap;
+        use crate::progress::output::OutputStage;
         let mut a = GroupAggregationSeqs::init(AggFunc::Sum);
         a.insert(Int(3), vec![0..10usize]); // [0,9]
-        let mut res = HashMap::default();
+        let mut res = OutputStage::default();
         assert_eq!(CleanUp::Keep, a.release_range(4, 6, vec![], &mut res));
         assert_eq!(
             vec![format!("{:?}", (vec![Int(3)], vec![Multiple(4, 6)]))],
-            res.into_iter().map(|e| format!("{e:?}")).collect::<Vec<String>>()
+            res.drain().map(|e| format!("{e:?}")).collect::<Vec<String>>()
         );
         assert_eq!(
             vec![
@@ -1624,9 +1623,9 @@ mod test {
     /// legitimate late data for the still-parked time-points.
     #[test]
     fn release_range_does_not_claim_a_parked_prefix_as_released() {
-        use crate::building_blocks::fast_hash::FastMap as HashMap;
+        use crate::progress::output::OutputStage;
         let mut a = seeded();
-        let mut res = HashMap::default();
+        let mut res = OutputStage::default();
         let _ = a.release_range(4, 8, vec![], &mut res);
         assert_eq!(a.released, vec![(4, 8)], "only the released WINDOW is claimed");
 
@@ -1635,7 +1634,7 @@ mod test {
         assert_eq!(a.lowest_pending_tp(), Some(0));
 
         // once the prefix goes, the claim is earned
-        let mut res2 = HashMap::default();
+        let mut res2 = OutputStage::default();
         let _ = a.release_range(0, 8, vec![], &mut res2);
         assert_eq!(a.released, vec![(0, 8)], "the whole prefix is now released");
     }
@@ -1646,10 +1645,10 @@ mod test {
     /// time-point that arrives once the live island clears.
     #[test]
     fn release_range_never_claims_an_unemitted_prefix() {
-        use crate::building_blocks::fast_hash::FastMap as HashMap;
+        use crate::progress::output::OutputStage;
         let mut a = GroupAggregationSeqs::init(AggFunc::Sum);
         a.insert(Int(100), vec![20..21usize]);
-        let mut res = HashMap::default();
+        let mut res = OutputStage::default();
         let _ = a.release_range(5, 10, vec![], &mut res);
         assert!(res.is_empty(), "nothing was in [5,10]");
         assert_eq!(a.released, vec![(5, 10)], "the settled WINDOW is claimed, the prefix is not");
@@ -1663,10 +1662,10 @@ mod test {
     /// released.
     #[test]
     fn release_range_empty_window_is_a_no_op() {
-        use crate::building_blocks::fast_hash::FastMap as HashMap;
+        use crate::progress::output::OutputStage;
         let mut a = seeded();
         let before = debug_result(&mut a.sats);
-        let mut res = HashMap::default();
+        let mut res = OutputStage::default();
         assert_eq!(CleanUp::Keep, a.release_range(6, 5, vec![], &mut res));
         assert!(res.is_empty());
         assert!(a.released.is_empty(), "an empty window records nothing");
@@ -1676,10 +1675,10 @@ mod test {
     /// Draining the last survivor reports CleanUp, as `release` does.
     #[test]
     fn release_range_reports_cleanup_when_emptied() {
-        use crate::building_blocks::fast_hash::FastMap as HashMap;
+        use crate::progress::output::OutputStage;
         let mut a = GroupAggregationSeqs::init(AggFunc::Sum);
         a.insert(Int(1), vec![3..5usize]);
-        let mut res = HashMap::default();
+        let mut res = OutputStage::default();
         assert_eq!(CleanUp::CleanUp, a.release_range(0, 9, vec![], &mut res));
     }
 
@@ -1774,8 +1773,8 @@ mod test {
     // touched group once afterwards, and every release merges pending changes first. These
     // pin that the deferred merge leaves exactly what the per-insert merge leaves.
 
-    fn fmt_results(m: crate::building_blocks::fast_hash::FastMap<Valuation, Vec<TransmissionRange>>) -> Vec<String> {
-        let mut v: Vec<String> = m.into_iter().map(|e| format!("{e:?}")).collect();
+    fn fmt_results(mut m: crate::progress::output::OutputStage) -> Vec<String> {
+        let mut v: Vec<String> = m.drain().map(|e| format!("{e:?}")).collect();
         v.sort();
         v
     }
@@ -1834,12 +1833,12 @@ mod test {
     /// nothing and reports nothing; one a released island splits still inserts its ends.
     #[test]
     fn insert_unmerged_reports_a_group_once() {
-        use crate::building_blocks::fast_hash::FastMap as HashMap;
+        use crate::progress::output::OutputStage;
         let mut a = GroupAggregationSeqs::init(AggFunc::Cnt);
         assert!(a.insert_unmerged(Int(1), vec![0..4usize]));
         assert!(!a.insert_unmerged(Int(1), vec![2..6usize]), "already unmerged");
         a.merge_pending();
-        let mut res = HashMap::default();
+        let mut res = OutputStage::default();
         let _ = a.release_range(10, 12, vec![], &mut res);
         assert!(!a.insert_unmerged(Int(1), vec![10..13usize]), "fully released");
         assert!(a.unmerged_from.is_none());
@@ -1863,7 +1862,7 @@ mod test {
     /// window cutting through them would otherwise keep as two remainders.
     #[test]
     fn insert_unmerged_then_release_range_matches_merged_path() {
-        use crate::building_blocks::fast_hash::FastMap as HashMap;
+        use crate::progress::output::OutputStage;
         let inserts = vec![
             (Int(1), vec![0..3usize]),
             (Int(1), vec![3..6usize]),
@@ -1887,7 +1886,7 @@ mod test {
                         merged.insert(val.clone(), ranges.clone());
                         deferred.insert_unmerged(val.clone(), ranges.clone());
                     }
-                    let (mut rm, mut rd) = (HashMap::default(), HashMap::default());
+                    let (mut rm, mut rd) = (OutputStage::default(), OutputStage::default());
                     let vm = merged.release_range(from, up_to, vec![Int(7)], &mut rm);
                     let vd = deferred.release_range(from, up_to, vec![Int(7)], &mut rd);
                     let at = format!("{agg_f:?} [{from}, {up_to}]");
@@ -1914,7 +1913,7 @@ mod test {
     /// change nothing.
     #[test]
     fn insert_unmerged_random_differential() {
-        use crate::building_blocks::fast_hash::FastMap as HashMap;
+        use crate::progress::output::OutputStage;
         use crate::operators::data_structures::aggregations::aggregation_types::init_aggregation_logic_term;
         use super::aggregate;
         use std::collections::{BTreeMap, BTreeSet};
@@ -1935,9 +1934,9 @@ mod test {
             }
             format!("{:?}", agg.extract())
         }
-        fn pairs(res: HashMap<Valuation, Vec<TransmissionRange>>) -> Vec<(usize, String)> {
+        fn pairs(mut res: OutputStage) -> Vec<(usize, String)> {
             let mut out = Vec::new();
-            for (val, ranges) in res {
+            for (val, ranges) in res.drain() {
                 for r in ranges {
                     for tp in r.start()..=r.end() {
                         out.push((tp, format!("{:?}", val[0])));
@@ -2003,7 +2002,7 @@ mod test {
                 let mut released: BTreeSet<usize> = BTreeSet::new();
                 for step in 0..40 {
                     let at = format!("{agg_f:?} run {run} step {step}");
-                    let (mut rm, mut rd) = (HashMap::default(), HashMap::default());
+                    let (mut rm, mut rd) = (OutputStage::default(), OutputStage::default());
                     let want = match rand(20) {
                         0..=11 => {
                             // one or two sorted, disjoint ranges; few distinct terms, so
@@ -2086,7 +2085,7 @@ mod test {
     /// the same aggregates and released sets, and emit the same verdicts.
     #[test]
     fn one_aggregate_insert_per_record_equals_one_per_beta() {
-        use crate::building_blocks::fast_hash::FastMap as HashMap;
+        use crate::progress::output::OutputStage;
         use crate::operators::data_structures::runs::range_insert::emitted_multiset;
         use crate::parser::formula_syntax_tree::Constant;
         use rand::rngs::StdRng;
@@ -2176,7 +2175,7 @@ mod test {
                 let mut per_record = Groups::new();
                 for step in 0..30 {
                     let at = format!("{agg_f:?} seed {seed} step {step}");
-                    let (mut by_beta, mut by_record) = (HashMap::default(), HashMap::default());
+                    let (mut by_beta, mut by_record) = (OutputStage::default(), OutputStage::default());
                     match rng.random_range(0..10) {
                         0..=6 => {
                             let group = rng.random_range(0..2);

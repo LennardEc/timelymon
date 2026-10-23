@@ -12,9 +12,12 @@ pub struct Diag {
     /// did not clip it there (`SettledView::reread`).
     pub clamp_hit: bool,
     /// `TIMELYMON_COVERPROBE`: report a covering emission whose payload is
-    /// relabelled up to the floor of the lowest open element (`cover_target`),
-    /// and, in a partitioned emission, a span that no held capability covers
-    /// and a span for which no cover can be minted at all.
+    /// relabelled up to the floor of the lowest open element (`[CLAMP]
+    /// payload`, `cover_target`), a min-stamped batch relabelled up to the
+    /// floor of the held capability (`[CLAMP] min stamp`,
+    /// `min_stamp_clamped`), and, in a partitioned emission, a span that no
+    /// held capability covers (`[WAIVER]`) and a span for which no cover can
+    /// be minted at all (`[DROPPED]`).
     pub cover_probe: bool,
     /// `TIMELYMON_PARKPROBE`: report an aggregate of the EVENTUALLY
     /// aggregation that is still parked below the floor the operator

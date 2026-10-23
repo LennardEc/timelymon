@@ -4,7 +4,7 @@ use crate::operators::data_structures::aggregations::aggregation_sequences::no_g
 use crate::operators::data_structures::aggregations::aggregation_sequences::no_group_aggregation_sequence::AggrIntervalReturn::{RInterval, RPoint};
 use crate::operators::data_structures::aggregations::aggregation_types::{init_aggregation_logic_term};
 use crate::parser::formula_syntax_tree::{AggFunc, Constant};
-use crate::progress::output::Stage;
+use crate::progress::output::OutputStage;
 use crate::types::TransmissionRange;
 use crate::types::TransmissionRange::{Multiple, Single};
 
@@ -204,7 +204,7 @@ impl NoGroupAggregationSeqs {
         self: &mut Self,
         from: usize,
         up_to: usize,
-        res: &mut impl Stage,
+        res: &mut OutputStage,
     ) {
         if from > up_to {
             return;
@@ -283,7 +283,7 @@ impl NoGroupAggregationSeqs {
     pub fn release(
         self: &mut Self,
         up_to: usize,
-        res: &mut impl Stage,
+        res: &mut OutputStage,
     ) {
         let mut index: Option<usize> = None;
         let mut special_case: Option<SpecialCase> = None;
@@ -804,7 +804,7 @@ fn compare(interval: &AggrInterval, time_point: usize) -> i8 {
 
 #[cfg(test)]
 mod test {
-    use crate::building_blocks::fast_hash::FastMap as HashMap;
+    use crate::progress::output::OutputStage;
     use itertools::Itertools;
     use crate::operators::data_structures::aggregations::aggregation_sequences::no_group_aggregation_sequence::{AggrInterval, NoGroupAggregationSeqs};
     use crate::operators::data_structures::aggregations::aggregation_sequences::no_group_aggregation_sequence::AggrInterval::{DefaultInfInterval, DefaultInterval, DefaultPoint, Interval, Point};
@@ -812,7 +812,7 @@ mod test {
     use crate::parser::formula_syntax_tree::AggFunc;
     use crate::parser::formula_syntax_tree::Constant::Int;
     use crate::types::TransmissionRange::{Multiple, Single};
-    use crate::types::{TransmissionRange, TransmissionType, Valuation};
+    use crate::types::TransmissionType;
 
     /*#[allow(unused)]
     fn debug_printer(v: &mut Vec<AggrInterval>) -> String {
@@ -827,12 +827,12 @@ mod test {
         x.join(", ")
     }*/
 
-    /// Every `(tp, value)` pair a result map stands for, sorted. Ranges are
-    /// expanded so a shape change cannot hide a verdict difference.
+    /// Every `(tp, value)` pair a stage holds, sorted, taken from it. Ranges
+    /// are expanded so a shape change cannot hide a verdict difference.
     #[allow(unused)]
-    fn emitted_pairs(res: &HashMap<Valuation, Vec<TransmissionRange>>) -> Vec<(usize, i64)> {
+    fn emitted_pairs(res: &mut OutputStage) -> Vec<(usize, i64)> {
         let mut out = Vec::new();
-        for (val, ranges) in res.iter() {
+        for (val, ranges) in res.drain() {
             let v = match val.first() {
                 Some(Int(n)) => *n,
                 _ => panic!("unexpected valuation {val:?}"),
@@ -855,18 +855,18 @@ mod test {
         let mut aggreg = NoGroupAggregationSeqs::init(Int(0), AggFunc::Sum);
         aggreg.insert(Int(5), ranges_to_transmission_range(vec![0..6usize]));
 
-        let mut island: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::default();
+        let mut island = OutputStage::default();
         aggreg.release_range(3, 5, &mut island);
-        assert_eq!(vec![(3usize, 5i64), (4, 5), (5, 5)], emitted_pairs(&island));
+        assert_eq!(vec![(3usize, 5i64), (4, 5), (5, 5)], emitted_pairs(&mut island));
 
         // the cover is untouched: a hole would break binary_search_interval
         assert_eq!(0, aggreg.lowest_pending_tp().unwrap());
 
-        let mut gap: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::default();
+        let mut gap = OutputStage::default();
         aggreg.release_range(0, 5, &mut gap);
         assert_eq!(
             vec![(0usize, 5i64), (1, 5), (2, 5)],
-            emitted_pairs(&gap),
+            emitted_pairs(&mut gap),
             "only previously unreleased positions may be emitted"
         );
     }
@@ -876,13 +876,13 @@ mod test {
         let mut aggreg = NoGroupAggregationSeqs::init(Int(0), AggFunc::Cnt);
         aggreg.insert(Int(1), ranges_to_transmission_range(vec![0..4usize]));
 
-        let mut first: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::default();
+        let mut first = OutputStage::default();
         aggreg.release_range(0, 3, &mut first);
-        assert_eq!(4, emitted_pairs(&first).len());
+        assert_eq!(4, emitted_pairs(&mut first).len());
 
-        let mut again: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::default();
+        let mut again = OutputStage::default();
         aggreg.release_range(0, 3, &mut again);
-        assert!(emitted_pairs(&again).is_empty(), "no position twice");
+        assert!(emitted_pairs(&mut again).is_empty(), "no position twice");
     }
 
     /// The ungrouped aggregate is total, so an untouched tp still has a value.
@@ -891,11 +891,11 @@ mod test {
         let mut aggreg = NoGroupAggregationSeqs::init(Int(0), AggFunc::Sum);
         aggreg.insert(Int(7), ranges_to_transmission_range(vec![5..6usize]));
 
-        let mut res: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::default();
+        let mut res = OutputStage::default();
         aggreg.release_range(0, 6, &mut res);
         assert_eq!(
             vec![(0usize, 0i64), (1, 0), (2, 0), (3, 0), (4, 0), (5, 7), (6, 0)],
-            emitted_pairs(&res)
+            emitted_pairs(&mut res)
         );
     }
 
@@ -905,11 +905,11 @@ mod test {
         let mut aggreg = NoGroupAggregationSeqs::init(Int(0), AggFunc::Sum);
         aggreg.insert(Int(2), ranges_to_transmission_range(vec![0..10usize]));
 
-        let mut res: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::default();
+        let mut res = OutputStage::default();
         aggreg.release_range(4, 9, &mut res);
         assert_eq!(0, aggreg.lowest_pending_tp().unwrap(), "island must not advance the floor");
 
-        let mut res2: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::default();
+        let mut res2 = OutputStage::default();
         aggreg.release_range(0, 3, &mut res2);
         assert_eq!(10, aggreg.lowest_pending_tp().unwrap(), "closing the prefix advances it");
     }
@@ -1060,13 +1060,13 @@ mod test {
             (vec![Int(0)], vec![Single(25)]),
         ];
 
-        let mut res: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::default();
+        let mut res = OutputStage::default();
         aggreg.release(10usize, &mut res);
         assert_eq!(correct1, debug_result(&mut aggreg.sats));
         println!("{:?}", res);
 
         let correct1 = vec![(vec![Int(0)], vec![Single(28)])];
-        let mut res: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::default();
+        let mut res = OutputStage::default();
         aggreg.release(27usize, &mut res);
         assert_eq!(correct1, debug_result(&mut aggreg.sats));
         println!("{:?}", res);

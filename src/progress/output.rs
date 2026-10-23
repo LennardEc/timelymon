@@ -174,24 +174,6 @@ impl OutputStage {
     }
 }
 
-/// What the aggregation sequences stage their releases into: an operator's
-/// [`OutputStage`], or the map of an operator that does not hold one yet.
-pub trait Stage {
-    fn push_transmission(&mut self, tuple: Valuation, ranges: Vec<TransmissionRange>);
-}
-
-impl Stage for OutputStage {
-    fn push_transmission(&mut self, tuple: Valuation, ranges: Vec<TransmissionRange>) {
-        OutputStage::push_transmission(self, tuple, ranges);
-    }
-}
-
-impl Stage for FastMap<Valuation, Vec<TransmissionRange>> {
-    fn push_transmission(&mut self, tuple: Valuation, ranges: Vec<TransmissionRange>) {
-        crate::operators::temporal_shared_functions::transmission_ranges_to_result(tuple, ranges, self);
-    }
-}
-
 /// Appends `range` to `out`, or joins it to the last range of `out` when it
 /// starts at most one past that range's end.
 fn push_merged(out: &mut Vec<TransmissionRange>, range: TransmissionRange) {
@@ -392,7 +374,7 @@ pub(crate) mod legacy {
     use crate::types::{cover_target, range_to_transmission_range, TDataTime, TransmissionRange, Valuation};
     use std::ops::Range;
 
-    /// `temporal_shared_functions::ranges_to_result`.
+    /// `temporal_shared_functions::ranges_to_result`, removed.
     pub(crate) fn ranges_to_result(
         tuple: Vec<Constant>,
         vals: Vec<Range<usize>>,
@@ -409,7 +391,7 @@ pub(crate) mod legacy {
         merge_new_ranges(existing_ranges, ranges);
     }
 
-    /// `temporal_shared_functions::transmission_ranges_to_result`.
+    /// `temporal_shared_functions::transmission_ranges_to_result`, removed.
     pub(crate) fn transmission_ranges_to_result(
         tuple: Vec<Constant>,
         ranges: Vec<TransmissionRange>,
@@ -422,7 +404,7 @@ pub(crate) mod legacy {
         merge_new_ranges(existing_ranges, ranges);
     }
 
-    /// `temporal_shared_functions::merge_new_ranges`.
+    /// `temporal_shared_functions::merge_new_ranges`, removed.
     pub(crate) fn merge_new_ranges(existing: &mut Vec<TransmissionRange>, mut new_ranges: Vec<TransmissionRange>) {
         fn push_merged(out: &mut Vec<TransmissionRange>, range: TransmissionRange) {
             if let Some(last) = out.last_mut() {
@@ -457,11 +439,12 @@ pub(crate) mod legacy {
         }
     }
 
-    /// `types::emit_cover_partitioned` up to its mints, with `elements` the
-    /// bounds of the capability set in its order: each batch with the stamp
-    /// it minted, `None` where it dropped the batch. A batch under an element
-    /// lies inside it, so the element's own capability mints its cover; a
-    /// stamp `cover_target` gives is reached by an element, which mints it.
+    /// `types::emit_cover_partitioned` (removed) up to its mints, with
+    /// `elements` the bounds of the capability set in its order: each batch
+    /// with the stamp it minted, `None` where it dropped the batch. A batch
+    /// under an element lies inside it, so the element's own capability mints
+    /// its cover; a stamp `cover_target` gives is reached by an element, which
+    /// mints it.
     pub(crate) fn partition(
         elements: &[(usize, usize)],
         batch: Vec<(Valuation, Vec<TransmissionRange>)>,
@@ -550,9 +533,9 @@ pub(crate) mod legacy {
     }
 
     /// The LETPAST aggregations' single cover through
-    /// `types::emit_cover_from_set`, up to its mint, with `elements` the
-    /// bounds of the capability set in its order: the stamp of the staged
-    /// batch, `None` where it dropped the batch.
+    /// `types::emit_cover_from_set` (removed), up to its mint, with
+    /// `elements` the bounds of the capability set in its order: the stamp of
+    /// the staged batch, `None` where it dropped the batch.
     pub(crate) fn single_cover(
         elements: &[(usize, usize)],
         results: &HashMap<Valuation, Vec<TransmissionRange>>,
@@ -567,7 +550,7 @@ pub(crate) mod legacy {
         TDataTime::TimePoint(floor.max(lowest_tp))
     }
 
-    /// The cross product's staging (`relational_operators`).
+    /// The cross product's staging (`relational_operators`, removed).
     pub(crate) fn relational_ranges_to_result_unsorted_unmerged(
         tups: Vec<Valuation>,
         tps: usize,
@@ -582,7 +565,7 @@ pub(crate) mod legacy {
     }
 
     /// The cross product's sort and merge before it sends
-    /// (`relational_operators`).
+    /// (`relational_operators`, removed).
     pub(crate) fn rational_sorted_merged_ranges(results: &mut HashMap<Valuation, Vec<TransmissionRange>>) {
         for (_, vecs) in results.iter_mut() {
             merge_and_sort_ranges(vecs);
@@ -618,7 +601,7 @@ pub(crate) mod legacy {
 
 #[cfg(test)]
 mod tests {
-    use super::{legacy, OutputStage, Partition, Stage};
+    use super::{legacy, OutputStage, Partition};
     use crate::building_blocks::fast_hash::FastMap;
     use crate::operators::test_infrastructure::test_seeds;
     use crate::parser::formula_syntax_tree::Constant::Int;
@@ -921,16 +904,13 @@ mod tests {
     /// of time points) and every list of at most two ranges on 0..=8 pushed
     /// onto it (2,071, the empty one included), 530,176 cases: the merge is
     /// the frozen merge, spelling included, and a push stages what the
-    /// frozen push staged, through the stage and through `Stage` on either,
-    /// so an empty push onto nothing inserts no key.
+    /// frozen push staged, so an empty push onto nothing inserts no key.
     #[test]
     fn a_push_merges_as_the_frozen_push() {
         let existing: Vec<Vec<TransmissionRange>> = (0..256).map(runs_of).collect();
         let pushed = lists(&ranges_on(8), 2);
         assert_eq!(pushed.len(), 2_071);
-        let new_map = || Map::with_capacity_and_hasher(8, Default::default());
-        let (mut stage, mut by_stage_trait, mut map, mut by_map_trait) =
-            (OutputStage::with_capacity(8), OutputStage::with_capacity(8), new_map(), new_map());
+        let (mut stage, mut map) = (OutputStage::with_capacity(8), Map::with_capacity_and_hasher(8, Default::default()));
         let mut cases = 0;
         for old in &existing {
             for new in &pushed {
@@ -942,19 +922,12 @@ mod tests {
                 assert_eq!(merged, want, "{}", at());
 
                 stage.clear();
-                by_stage_trait.clear();
                 map.clear();
-                by_map_trait.clear();
                 for ranges in [old, new] {
                     stage.push_transmission(val(0), ranges.clone());
-                    Stage::push_transmission(&mut by_stage_trait, val(0), ranges.clone());
                     legacy::transmission_ranges_to_result(val(0), ranges.clone(), &mut map);
-                    Stage::push_transmission(&mut by_map_trait, val(0), ranges.clone());
                 }
-                let want = map.iter().collect_vec();
-                assert_eq!(stage.staged.iter().collect_vec(), want, "{}", at());
-                assert_eq!(by_stage_trait.staged.iter().collect_vec(), want, "{}", at());
-                assert_eq!(by_map_trait.iter().collect_vec(), want, "{}", at());
+                assert_eq!(stage.staged.iter().collect_vec(), map.iter().collect_vec(), "{}", at());
                 cases += 1;
             }
         }

@@ -50,32 +50,6 @@ impl std::str::FromStr for TransmissionRange {
     }
 }
 
-pub fn merge_and_sort_ranges(ranges: &mut Vec<TransmissionRange>) -> Vec<TransmissionRange> {
-    // Step 1: Sort the ranges by their start value
-    ranges.sort_unstable_by(|a, b| a.start().cmp(&b.start()));
-
-    // Step 2: Merge overlapping or bordering ranges
-    let initial_capacity = (ranges.len() / 2).max(1);
-    let mut merged_ranges: Vec<TransmissionRange> = Vec::with_capacity(initial_capacity);
-    for range in ranges {
-        if let Some(last) = merged_ranges.last_mut() {
-            if range.start() <= last.end() + 1 {
-                // Merge the ranges by updating the end value
-                let new_end = last.end().max(range.end());
-                last.set_range(last.start(), new_end);
-            } else {
-                // No overlap or adjacency, add the current range as a new entry
-                merged_ranges.push(range.clone());
-            }
-        } else {
-            // First range, just add it
-            merged_ranges.push(range.clone());
-        }
-    }
-
-    merged_ranges
-}
-
 impl TransmissionRange {
     // Getter for the start value
     pub fn start(&self) -> usize {
@@ -1550,9 +1524,9 @@ pub fn cover_target<I: IntoIterator<Item = (usize, usize)>>(
     if reaches(lo2, hi2) {
         // THE CLAMP IS THE RELABELLING PATH, and it is reached exactly when the
         // published floor has outrun an emission the operator still owed. The
-        // partitioned emitter has carried a probe for its own waiver bucket
+        // partitioned send has carried a probe for its own waiver bucket
         // since that path was written; this is the same event on the
-        // single-cover route, which `emit_cover_from_set` takes, so the two
+        // single-cover route (`OutputStage::flush_single_cover`), so the two
         // together make "the owed set never outran an emission" checkable
         // rather than assumed. Relabelling keeps the verdict but detaches the
         // batch time from the positions inside it, which is what makes a
@@ -1567,23 +1541,6 @@ pub fn cover_target<I: IntoIterator<Item = (usize, usize)>>(
     } else {
         None
     }
-}
-
-/// Covering emission from an owed set. Callers pass the batch's payload span;
-/// this replaced the exact `emit_from_set(caps, lowest)` in the producer flip,
-/// and the exact form is deleted.
-///
-/// One deliberate corner change relative to the exact form, for the sweep to
-/// carry: with an exact island below the tail and a target between the two,
-/// the exact form returned `None` (silent drop behind a compiled-out assert),
-/// while this clamps to the tail and EMITS. Emitting clamped beats dropping.
-pub fn emit_cover_from_set(
-    caps: &timely::dataflow::operators::CapabilitySet<TDataTime>,
-    lo: usize,
-    hi: usize,
-) -> Option<timely::dataflow::operators::Capability<TDataTime>> {
-    let target = cover_target(caps.iter().filter_map(|c| c.time().bounds()), lo, hi)?;
-    caps.try_delayed(&target)
 }
 
 #[cfg(test)]
@@ -1711,8 +1668,8 @@ mod cover_target_arms {
 /// used to do whenever `less_equal` failed -- is unsound in the case that
 /// matters. When EVERY element of the owed set is dropped the capability set
 /// EMPTIES, and an empty set is a promise the operator is finished. It is not:
-/// it keeps computing, and `emit_cover_partitioned` then has no element to mint
-/// from and silently discards every later verdict. The future family made that
+/// it keeps computing, and the partitioned send (`OutputStage`) then has no
+/// element to mint from and silently discards every later verdict. The future family made that
 /// routine rather than exotic while its owed set, before the rule floors, fell
 /// back to `lo = 0` whenever a stretch's downward reach was unboundable --
 /// maximally conservative as a claim, and maximally destructive as a dropped
@@ -1912,123 +1869,6 @@ pub fn check_parked_covered<G: fmt::Debug>(
         }
         assert!(x > hi, "the verdict of {holder:?} parked at {x} lies under no capability of the operator: {covers:?}");
     }
-}
-
-/// Partition a batch by the owed set's elements and mint ONE covering
-/// capability per part: the batch-splitting upgrade of the flip's decision 1,
-/// required once a set holds several islands, because a batch spanning two
-/// islands has no single covering element. Ranges outside every bounded
-/// element clamp-cover under the minimal OPEN element as before (the
-/// terminal-emission waiver); with no open element those ranges are dropped
-/// under a debug assertion, the pre-hull behaviour.
-pub fn emit_cover_partitioned(
-    caps: &timely::dataflow::operators::CapabilitySet<TDataTime>,
-    batch: Vec<(Valuation, Vec<TransmissionRange>)>,
-) -> Vec<(
-    timely::dataflow::operators::Capability<TDataTime>,
-    Vec<(Valuation, Vec<TransmissionRange>)>,
-)> {
-    let mut elements: Vec<(usize, usize)> =
-        caps.iter().filter_map(|c| c.time().bounds()).collect();
-    elements.sort_unstable();
-    // one bucket per element, plus the waiver bucket (index = elements.len())
-    let mut buckets: Vec<Vec<(Valuation, Vec<TransmissionRange>)>> =
-        vec![Vec::new(); elements.len() + 1];
-    let mut spans: Vec<Option<(usize, usize)>> = vec![None; elements.len() + 1];
-    for (val, ranges) in batch {
-        let mut per: Vec<Vec<TransmissionRange>> = vec![Vec::new(); elements.len() + 1];
-        for r in ranges {
-            let (mut lo, hi) = (r.start(), r.end());
-            while lo <= hi {
-                let ix = elements
-                    .iter()
-                    .position(|(el, eh)| *el <= lo && lo <= *eh)
-                    .unwrap_or(elements.len());
-                let cut = if ix < elements.len() {
-                    elements[ix].1.min(hi)
-                } else {
-                    // run to the next element's start, or to the end
-                    elements
-                        .iter()
-                        .filter(|(el, _)| *el > lo)
-                        .map(|(el, _)| *el - 1)
-                        .min()
-                        .unwrap_or(hi)
-                        .min(hi)
-                };
-                per[ix].push(if lo == cut {
-                    TransmissionRange::Single(lo)
-                } else {
-                    TransmissionRange::Multiple(lo, cut)
-                });
-                spans[ix] = Some(match spans[ix] {
-                    None => (lo, cut),
-                    Some((a, b)) => (a.min(lo), b.max(cut)),
-                });
-                if cut == hi {
-                    break;
-                }
-                lo = cut + 1;
-            }
-        }
-        for (ix, rs) in per.into_iter().enumerate() {
-            if !rs.is_empty() {
-                buckets[ix].push((val.clone(), rs));
-            }
-        }
-    }
-    let mut out = Vec::new();
-    for (ix, bucket) in buckets.into_iter().enumerate() {
-        if bucket.is_empty() {
-            continue;
-        }
-        let (lo, hi) = spans[ix].unwrap();
-        let cap = if ix < elements.len() {
-            caps.try_delayed(&TDataTime::covering(lo, hi))
-        } else {
-            // THE WAIVER BUCKET IS THE SILENT LOSS PATH. A position lands here
-            // when NO held capability covers it, and `cover_target` then mints
-            // it under the floor instead -- relabelling it upward. That keeps
-            // the verdict but detaches the batch time from the positions inside
-            // it, which is what makes a downstream `By(1)` consumer derive an
-            // illegal time, and it is invisible to every other check: the
-            // assert below only fires when even the relabelling fails.
-            //
-            // Under a CORRECT owed set nothing reaches here, so this is the
-            // detector for "the published floor outran the emission". It is an
-            // env-gated print rather than a debug_assert because HEAD relies on
-            // this path today; the fix that removes that reliance is verified by
-            // requiring this to stay silent.
-            if crate::core::diag::diag().cover_probe {
-                eprintln!(
-                    "[WAIVER] uncovered span [{lo},{hi}] caps={:?}",
-                    caps.iter().map(|c| c.time().clone()).collect::<Vec<_>>()
-                );
-            }
-            // waiver bucket: clamp-cover under the minimal open element
-            cover_target(
-                caps.iter().filter_map(|c| c.time().bounds()),
-                lo,
-                hi,
-            )
-            .and_then(|t| caps.try_delayed(&t))
-        };
-        if let Some(cap) = cap {
-            out.push((cap, bucket));
-        } else {
-            if crate::core::diag::diag().cover_probe {
-                eprintln!("[DROPPED] span [{lo},{hi}] caps={:?}",
-                    caps.iter().map(|c| c.time().clone()).collect::<Vec<_>>());
-            }
-            debug_assert!(
-                false,
-                "partitioned emission with no mintable cover for [{lo},{hi}]: caps={:?} bucket_tps={:?}",
-                caps.iter().map(|c| c.time()).collect::<Vec<_>>(),
-                bucket.iter().map(|(_, rs)| rs.iter().map(|r| (r.start(), r.end())).collect::<Vec<_>>()).collect::<Vec<_>>()
-            );
-        }
-    }
-    out
 }
 
 /// Readers the progress views replaced, frozen: the oracles of their tests.
