@@ -13,6 +13,16 @@ use crate::types::{cover_target, range_to_transmission_range, TDataTime, Transmi
 use std::ops::Range;
 use timely::dataflow::operators::{Capability, CapabilitySet};
 
+/// Debug and checks builds refuse an emission that relabels a verdict or
+/// drops one: a batch in the waiver bucket of a partitioned send, a bucket
+/// nothing can carry, a single cover clamped up to the lowest open element,
+/// a min stamp clamped up to the held capability's floor
+/// (`types::min_stamp_clamped`), and a staged batch cleared for want of a
+/// capability. A relabelled batch's stamp no longer covers its time points,
+/// and a dropped one is a lost verdict. Release builds relabel and drop as
+/// before; `TIMELYMON_COVERPROBE` reports each relabel and drop of a send.
+pub(crate) const EMISSION_CHECKS: bool = cfg!(any(debug_assertions, feature = "checks"));
+
 /// What an operator has computed and not yet sent, by valuation.
 ///
 /// Each staged list is sorted by start, and a range that starts at most one
@@ -90,8 +100,24 @@ impl OutputStage {
     }
 
     /// Drops everything staged: what a scalar send does with a batch it has
-    /// no capability for.
+    /// no capability for. Debug and checks builds refuse to drop a staged
+    /// verdict so ([`EMISSION_CHECKS`]); a clear of nothing is no drop.
     pub fn clear(&mut self) {
+        if !self.staged.is_empty() && crate::core::diag::diag().cover_probe {
+            eprintln!(
+                "[DROPPED] scalar send of {} staged valuation(s) from time point {:?}: no capability",
+                self.staged.len(),
+                self.lowest()
+            );
+        }
+        if EMISSION_CHECKS {
+            assert!(
+                self.staged.is_empty(),
+                "a scalar send dropped {} staged valuation(s), the lowest time point {:?}, with no capability to send them under",
+                self.staged.len(),
+                self.lowest()
+            );
+        }
         self.staged.clear();
     }
 
@@ -104,9 +130,10 @@ impl OutputStage {
     /// time points under an element go in one bucket, given to `give` with
     /// the capability for the cover of what it carries; those under none go
     /// in the waiver bucket, the last, clamped up under the lowest open
-    /// element (`types::cover_target`), or dropped where there is none, which
-    /// debug builds refuse. The buckets go in the order of the elements'
-    /// bounds, and inside a bucket the valuations keep the order of the stage.
+    /// element (`types::cover_target`), or dropped where there is none; debug
+    /// and checks builds refuse both ([`EMISSION_CHECKS`]). The buckets go in
+    /// the order of the elements' bounds, and inside a bucket the valuations
+    /// keep the order of the stage.
     pub fn flush_partitioned(
         &mut self,
         caps: &CapabilitySet<TDataTime>,
@@ -121,9 +148,10 @@ impl OutputStage {
 
     /// Sends everything staged as one batch, stamped with the cover of its
     /// lowest and its highest time point, or clamped up under the lowest open
-    /// element where no element reaches it (`types::cover_target`). False
-    /// when nothing in `caps` can carry the batch: it is dropped, and the
-    /// caller decides what that means. Nothing staged is nothing to drop.
+    /// element where no element reaches it (`types::cover_target`), which
+    /// debug and checks builds refuse ([`EMISSION_CHECKS`]). False when
+    /// nothing in `caps` can carry the batch: it is dropped, and the caller
+    /// decides what that means. Nothing staged is nothing to drop.
     pub fn flush_single_cover(
         &mut self,
         caps: &CapabilitySet<TDataTime>,
@@ -133,10 +161,22 @@ impl OutputStage {
             return true;
         };
         self.batch.extend(self.staged.drain());
-        let cap = cover_target(caps.iter().filter_map(|c| c.time().bounds()), lo, hi)
-            .and_then(|target| caps.try_delayed(&target));
+        let target = cover_target(caps.iter().filter_map(|c| c.time().bounds()), lo, hi);
+        if let (true, Some(target)) = (EMISSION_CHECKS, &target) {
+            assert!(
+                target.bounds().is_some_and(|(from, _)| from == lo),
+                "single-cover emission relabels [{lo},{hi}] up to {target:?}: caps={:?}",
+                caps.iter().map(|c| c.time()).collect::<Vec<_>>()
+            );
+        }
+        let cap = target.and_then(|target| caps.try_delayed(&target));
         if let Some(cap) = &cap {
             give(cap, &mut self.batch);
+        } else if crate::core::diag::diag().cover_probe {
+            eprintln!(
+                "[DROPPED] single cover [{lo},{hi}] caps={:?}",
+                caps.iter().map(|c| c.time().clone()).collect::<Vec<_>>()
+            );
         }
         self.batch.clear();
         cap.is_some()
@@ -308,7 +348,12 @@ impl Partition {
 
     /// Gives each bucket of the last split to `give` under the capability
     /// `caps` mints for its stamp, in order, and empties it. A bucket nothing
-    /// can carry is dropped, which debug builds refuse.
+    /// can carry is dropped, and the waiver bucket relabelled; debug and
+    /// checks builds refuse both ([`EMISSION_CHECKS`]). Each bucket is minted
+    /// and given before the next is minted, so in such a build the buckets
+    /// before a refused one have gone out when it fails (where the send this
+    /// replaced minted every bucket before giving any): the run fails
+    /// either way, and release builds send the same.
     fn send(
         &mut self,
         caps: &CapabilitySet<TDataTime>,
@@ -326,11 +371,10 @@ impl Partition {
                 // then mints it under the floor instead -- relabelling it
                 // upward. That keeps the verdict but detaches the batch time
                 // from the positions inside it, which is what makes a
-                // downstream `By(1)` consumer derive an illegal time, and it
-                // is invisible to every other check: the assertion below
-                // fires only when even the relabelling fails. Under a correct
-                // owed set nothing reaches here, so this probe line is the
-                // detector for "the published floor outran the emission".
+                // downstream `By(1)` consumer derive an illegal time. Under a
+                // correct owed set nothing reaches here, so this probe line is
+                // the detector for "the published floor outran the emission"
+                // in release builds; debug and checks builds refuse it below.
                 eprintln!(
                     "[WAIVER] uncovered span [{lo},{hi}] caps={:?}",
                     caps.iter().map(|c| c.time().clone()).collect::<Vec<_>>()
@@ -340,6 +384,14 @@ impl Partition {
                 .target(ix, caps.iter().filter_map(|c| c.time().bounds()))
                 .and_then(|target| caps.try_delayed(&target));
             if let Some(cap) = cap {
+                if EMISSION_CHECKS {
+                    assert!(
+                        ix < waiver,
+                        "partitioned emission relabels [{lo},{hi}], which no held capability covers, up to {:?}: caps={:?}",
+                        cap.time(),
+                        caps.iter().map(|c| c.time()).collect::<Vec<_>>()
+                    );
+                }
                 give(&cap, &mut self.buckets[ix]);
             } else {
                 if crate::core::diag::diag().cover_probe {
@@ -348,15 +400,16 @@ impl Partition {
                         caps.iter().map(|c| c.time().clone()).collect::<Vec<_>>()
                     );
                 }
-                debug_assert!(
-                    false,
-                    "partitioned emission with no mintable cover for [{lo},{hi}]: caps={:?} bucket_tps={:?}",
-                    caps.iter().map(|c| c.time()).collect::<Vec<_>>(),
-                    self.buckets[ix]
-                        .iter()
-                        .map(|(_, rs)| rs.iter().map(|r| (r.start(), r.end())).collect::<Vec<_>>())
-                        .collect::<Vec<_>>()
-                );
+                if EMISSION_CHECKS {
+                    panic!(
+                        "partitioned emission with no mintable cover for [{lo},{hi}]: caps={:?} bucket_tps={:?}",
+                        caps.iter().map(|c| c.time()).collect::<Vec<_>>(),
+                        self.buckets[ix]
+                            .iter()
+                            .map(|(_, rs)| rs.iter().map(|r| (r.start(), r.end())).collect::<Vec<_>>())
+                            .collect::<Vec<_>>()
+                    );
+                }
             }
             self.buckets[ix].clear();
         }
@@ -601,7 +654,7 @@ pub(crate) mod legacy {
 
 #[cfg(test)]
 mod tests {
-    use super::{legacy, OutputStage, Partition};
+    use super::{legacy, OutputStage, Partition, EMISSION_CHECKS};
     use crate::building_blocks::fast_hash::FastMap;
     use crate::operators::test_infrastructure::test_seeds;
     use crate::parser::formula_syntax_tree::Constant::Int;
@@ -758,6 +811,28 @@ mod tests {
         }
     }
 
+    /// Whether the single cover `stamp` of a batch whose lowest time point is
+    /// `lowest` relabels it, clamped up under the lowest open element.
+    fn relabels(stamp: &Option<TDataTime>, lowest: usize) -> bool {
+        stamp.as_ref().is_some_and(|stamp| stamp.bounds().is_some_and(|(from, _)| from != lowest))
+    }
+
+    /// Whether a time point of `ranges` lies under none of `elements`, so
+    /// that a partitioned send puts it in the waiver bucket.
+    fn under_no_element<'a>(elements: &[(usize, usize)], ranges: impl IntoIterator<Item = &'a TransmissionRange>) -> bool {
+        ranges.into_iter().any(|r| r.points().any(|tp| !elements.iter().any(|&(lo, hi)| lo <= tp && tp <= hi)))
+    }
+
+    /// What the tests do in debug and checks builds in place of a send those
+    /// builds refuse: both sides drain, only when they hold something, as the
+    /// operators' blocks did.
+    fn drain_both(stage: &mut OutputStage, map: &mut Map) {
+        if !map.is_empty() {
+            stage.drain().for_each(drop);
+            map.drain().for_each(drop);
+        }
+    }
+
     /// One operation of the staging test, on valuation `val(k)` where it
     /// names one.
     #[derive(Debug)]
@@ -853,12 +928,18 @@ mod tests {
             }
             Op::SingleCover(times) => {
                 let stamp = (!map.is_empty()).then(|| legacy::single_cover(&bounds_of(times), map));
+                if EMISSION_CHECKS && stamp.as_ref().is_some_and(|stamp| relabels(stamp, legacy::lowest(map))) {
+                    return drain_both(stage, map);
+                }
                 let batch: Vec<TransmissionType> = if map.is_empty() { Vec::new() } else { map.drain().collect() };
                 let carried = stage.flush_single_cover(&caps_of(root, times), recorder(&mut sent));
                 assert_eq!(carried, stamp.as_ref().is_none_or(Option::is_some), "{}", at());
                 assert_sent(&sent, &stamp.flatten().map(|stamp| (stamp, batch)).into_iter().collect(), at);
             }
             Op::Partitioned(times) => {
+                if EMISSION_CHECKS && under_no_element(&bounds_of(times), map.values().flatten()) {
+                    return drain_both(stage, map);
+                }
                 let want = if map.is_empty() {
                     Sent::new()
                 } else {
@@ -868,6 +949,9 @@ mod tests {
                 assert_sent(&sent, &want, at);
             }
             Op::Clear => {
+                if EMISSION_CHECKS && !map.is_empty() {
+                    return drain_both(stage, map);
+                }
                 stage.clear();
                 if !map.is_empty() {
                     map.drain().for_each(drop);
@@ -996,8 +1080,8 @@ mod tests {
                 legacy::merge_new_ranges(&mut want, new.clone());
                 assert_eq!(merged, want, "{}", at());
 
-                stage.clear();
-                map.clear();
+                stage.drain().for_each(drop);
+                map.drain().for_each(drop);
                 for ranges in [old, new] {
                     stage.push_transmission(val(0), ranges.clone());
                     legacy::transmission_ranges_to_result(val(0), ranges.clone(), &mut map);
@@ -1053,10 +1137,11 @@ mod tests {
     /// random capability times on 0..=12. Sent at once, a batch goes out as
     /// the frozen partition splits it as it is, and what is staged stays;
     /// staged and flushed, it goes out as the frozen partition splits what
-    /// the frozen push staged. A part the frozen partition dropped is not
-    /// given; debug builds, which refuse the drop, leave those batches out.
-    /// Some batch goes out otherwise at once than staged: a send at once does
-    /// not merge.
+    /// the frozen push staged. A bucket the frozen partition dropped is not
+    /// given; debug and checks builds, which refuse a waiver bucket and a
+    /// drop, leave out the batches with a time point under no element. Some
+    /// batch goes out otherwise at once than staged: a send at once does not
+    /// merge.
     #[test]
     fn a_send_is_the_frozen_partition_under_real_capabilities() {
         let seeds = test_seeds!();
@@ -1080,8 +1165,8 @@ mod tests {
                     legacy::transmission_ranges_to_result(tuple.clone(), ranges.clone(), &mut map);
                 }
                 let want_staged = legacy::partition(&elements, map.drain().collect());
-                if cfg!(debug_assertions) && want_now.iter().chain(&want_staged).any(|(stamp, _)| stamp.is_none()) {
-                    stage.clear();
+                if EMISSION_CHECKS && under_no_element(&elements, batch.iter().flat_map(|(_, ranges)| ranges)) {
+                    stage.drain().for_each(drop);
                     continue;
                 }
                 let caps = caps_of(root, &caps_times);
@@ -1095,7 +1180,8 @@ mod tests {
                 sent += 1;
                 sent_otherwise += usize::from(now != staged);
             }
-            assert!(sent > 1_000 && sent_otherwise > 0, "{sent} batches sent, {sent_otherwise} otherwise at once");
+            let enough = if EMISSION_CHECKS { 100 } else { 1_000 };
+            assert!(sent > enough && sent_otherwise > 0, "{sent} batches sent, {sent_otherwise} otherwise at once");
         });
     }
 
@@ -1105,7 +1191,8 @@ mod tests {
     /// single cover's stamp, or drops it where that dropped it, and says so.
     /// Under each capability time on 0..=6 that can carry its stamp,
     /// `min_stamp_clamped` mints the frozen stamp for every lowest time point
-    /// on 0..=7.
+    /// on 0..=7. Debug and checks builds leave out the relabelling stamps,
+    /// which they refuse.
     #[test]
     fn a_single_cover_and_a_min_stamp_are_the_frozen_stamps() {
         with_root(|root| {
@@ -1123,6 +1210,10 @@ mod tests {
                         }
                         let at = || format!("caps {list:?}, lo {lo}, hi {hi}");
                         let stamp = legacy::single_cover(&elements, &map);
+                        if EMISSION_CHECKS && relabels(&stamp, lo) {
+                            drain_both(&mut stage, &mut map);
+                            continue;
+                        }
                         let batch: Vec<TransmissionType> = map.drain().collect();
                         let mut sent = Sent::new();
                         let carried = stage.flush_single_cover(&caps, recorder(&mut sent));
@@ -1135,7 +1226,8 @@ mod tests {
                 let held = root.delayed(t);
                 for lowest in 0..=7 {
                     let want = legacy::min_stamp(t.bounds(), lowest);
-                    if held.time().less_equal(&want) {
+                    let clamps = t.bounds().is_some_and(|(floor, _)| floor > lowest);
+                    if held.time().less_equal(&want) && !(EMISSION_CHECKS && clamps) {
                         let minted = min_stamp_clamped(&held, lowest);
                         assert_eq!(spelled(minted.time()), spelled(&want), "held {t:?}, lowest {lowest}");
                     }
@@ -1144,14 +1236,100 @@ mod tests {
         });
     }
 
-    /// A part that nothing can carry is dropped, which debug builds refuse
-    /// with the message of the send this replaced.
-    #[test]
-    #[cfg_attr(not(debug_assertions), ignore = "what it checks is the debug assertion on a dropped part")]
-    #[should_panic(expected = "partitioned emission with no mintable cover for [5,5]: caps=[] bucket_tps=[[(5, 5)]]")]
-    fn a_part_nothing_can_carry_is_refused_in_debug_builds() {
+    /// The message of the panic `f` raises, or `None` when it returns.
+    fn panic_of(f: impl FnOnce()) -> Option<String> {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).err().map(|e| {
+            e.downcast_ref::<String>().cloned().or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default()
+        })
+    }
+
+    /// A stage holding `val(k)` at the `k`-th of `tps`.
+    fn staged_at(tps: &[usize]) -> OutputStage {
         let mut stage = OutputStage::default();
-        stage.push_ranges(val(0), vec![5..6]);
-        stage.flush_partitioned(&CapabilitySet::new(), |_, _| panic!("a part went out with no capability"));
+        for (k, &tp) in tps.iter().enumerate() {
+            stage.push_ranges(val(k), vec![tp..tp + 1]);
+        }
+        stage
+    }
+
+    /// Each emission that relabels or drops a verdict, built on purpose,
+    /// under a capability open from 5: debug and checks builds refuse it with
+    /// a message naming it, and release builds send as before.
+    /// - Time point 2 in a partitioned send lies in the waiver bucket: release
+    ///   builds send it under time point 5.
+    /// - Under no capability at all it is dropped: release builds send
+    ///   nothing, and the message is the one of the send this replaced.
+    /// - Time points 2 and 3 in a single cover: release builds send them
+    ///   under time point 5.
+    /// - A min stamp at 2 under the held capability open from 5: release
+    ///   builds stamp the batch at 5.
+    /// - A clear of a staged verdict: release builds drop it.
+    #[test]
+    fn a_relabelling_or_dropping_emission_is_refused_in_debug_and_checks_builds() {
+        with_root(|root| {
+            let open_5 = caps_of(root, &[TDataTime::open(5)]);
+            let one = |tp: usize| (val(0), vec![Single(tp)]);
+            let cases: [(&str, Box<dyn Fn() -> (Option<String>, Sent)>, Sent); 5] = [
+                (
+                    "partitioned emission relabels [2,2], which no held capability covers, up to TimePoint(5)",
+                    Box::new(|| {
+                        let (mut stage, mut sent) = (staged_at(&[2]), Sent::new());
+                        (panic_of(|| stage.flush_partitioned(&open_5, recorder(&mut sent))), sent)
+                    }),
+                    vec![(TimePoint(5), vec![one(2)])],
+                ),
+                (
+                    "partitioned emission with no mintable cover for [2,2]: caps=[] bucket_tps=[[(2, 2)]]",
+                    Box::new(|| {
+                        let (mut stage, mut sent) = (staged_at(&[2]), Sent::new());
+                        (panic_of(|| stage.flush_partitioned(&CapabilitySet::new(), recorder(&mut sent))), sent)
+                    }),
+                    vec![],
+                ),
+                (
+                    "single-cover emission relabels [2,3] up to TimePoint(5)",
+                    Box::new(|| {
+                        let (mut stage, mut sent) = (staged_at(&[2, 3]), Sent::new());
+                        (panic_of(|| assert!(stage.flush_single_cover(&open_5, recorder(&mut sent)))), sent)
+                    }),
+                    {
+                        // the batch in the order of the map staged_at stands for
+                        let mut map = Map::default();
+                        for (k, tp) in [(0, 2), (1, 3)] {
+                            legacy::ranges_to_result(val(k), vec![tp..tp + 1], &mut map);
+                        }
+                        vec![(TimePoint(5), map.drain().collect())]
+                    },
+                ),
+                (
+                    "min-stamped emission relabels time point 2 up to 5: held capability Interval(5, 18446744073709551615)",
+                    Box::new(|| {
+                        let (mut stage, mut sent) = (staged_at(&[2]), Sent::new());
+                        let held = root.delayed(&TDataTime::open(5));
+                        (panic_of(|| stage.flush_scalar(|lo| min_stamp_clamped(&held, lo), recorder(&mut sent))), sent)
+                    }),
+                    vec![(TimePoint(5), vec![one(2)])],
+                ),
+                (
+                    "a scalar send dropped 1 staged valuation(s), the lowest time point Some(2), with no capability to send them under",
+                    Box::new(|| {
+                        let mut stage = staged_at(&[2]);
+                        let refused = panic_of(|| stage.clear());
+                        assert!(EMISSION_CHECKS || stage.is_empty(), "release builds drop it");
+                        (refused, Sent::new())
+                    }),
+                    vec![],
+                ),
+            ];
+            for (message, emit, released) in cases {
+                let (refused, sent) = emit();
+                if EMISSION_CHECKS {
+                    assert!(refused.as_deref().is_some_and(|m| m.starts_with(message)), "{message}: {refused:?}");
+                } else {
+                    assert_eq!(refused, None, "release builds refuse nothing: {message}");
+                    assert_sent(&sent, &released, || message.to_string());
+                }
+            }
+        });
     }
 }

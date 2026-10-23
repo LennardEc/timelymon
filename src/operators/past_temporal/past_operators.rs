@@ -39,7 +39,7 @@ use crate::core::projection::{OutOfRange, Projection};
 use crate::core::run::Run;
 use crate::progress::cycle::{published_floor, CycleInputs, CycleOperator};
 use crate::progress::frontiers::{time_domain_ceiling, Frontiers, Input, InputSet, Port};
-use crate::progress::output::OutputStage;
+use crate::progress::output::{OutputStage, EMISSION_CHECKS};
 use crate::progress::owed::OwedSet;
 use crate::progress::settled::{SettledView, TimedView, TopRule, EOS_UNBOUNDED};
 use crate::progress::time_message::TimeMessage;
@@ -1520,8 +1520,8 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // semantics that a hulls variant has to reproduce. Emission
                     // still goes through the single cover
                     // (`OutputStage::flush_single_cover`), whose owed set keeps an
-                    // open tail, so the extra releases are covered by the
-                    // existing clamp waiver.
+                    // open tail; a release it does not cover is clamped in
+                    // release builds and refused in debug and checks builds.
                     // The safe inputs' floor and END OF INPUT, as in
                     // once_agg_let_past. EITHER operand can carry the
                     // feedback: the rhs is the strict-past guard, but that
@@ -1587,10 +1587,12 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         // every time point the arrival can cause, so a
                         // re-surfaced round's batch goes out under it
                         // unclamped; otherwise the single cover clamps to the
-                        // tail, which is the old `.max(floor)` terminal-emission
-                        // waiver, unchanged.
+                        // tail in release builds (the old `.max(floor)`
+                        // terminal-emission waiver), and debug and checks builds
+                        // refuse the clamp, as they refuse a drop for want of
+                        // any capability.
                         if !results.flush_single_cover(&caps, |emit_cap, part| output.session(emit_cap).give_container(part)) {
-                            debug_assert!(false, "since_agg_let_past: emission from an empty owed set");
+                            assert!(!EMISSION_CHECKS, "since_agg_let_past: emission from an empty owed set");
                         }
                     }
 
@@ -2754,10 +2756,12 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         // every time point the arrival can cause, so a
                         // re-surfaced round's batch goes out under it
                         // unclamped; otherwise the single cover clamps to the
-                        // tail, which is the old `.max(floor)` terminal-emission
-                        // waiver, unchanged.
+                        // tail in release builds (the old `.max(floor)`
+                        // terminal-emission waiver), and debug and checks builds
+                        // refuse the clamp, as they refuse a drop for want of
+                        // any capability.
                         if !results.flush_single_cover(&caps, |emit_cap, part| output.session(emit_cap).give_container(part)) {
-                            debug_assert!(false, "once_agg_let_past: emission from an empty owed set");
+                            assert!(!EMISSION_CHECKS, "once_agg_let_past: emission from an empty owed set");
                         }
                     }
 
