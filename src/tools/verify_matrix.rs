@@ -380,6 +380,10 @@ pub const MATRIX: &[MatrixEntry] = &[
     // negated UNTIL
     repo("nuntil-1", &[NegUntil], "(NOT A(x0,x1)) UNTIL [3,7] B(x0,x1)", S, LogRef::Repo("data/Regression/neguntil_straddle_ooo.csv"), "regression_replays.sh:140"),
     repo("nuntil-2", &[NegUntil, OnceFinite], "(NOT A(x0,x1)) UNTIL [0,4] (ONCE [1,2] B(x0,x1))", S, T11, "tests/tp_eq_ts_binary.rs:38"),
+    MatrixEntry {
+        unbounded_as: Some("auto"),
+        ..repo("nuntil-3", &[NegUntil], "(NOT A(x0,x1)) UNTIL [1,*) B(x0,x1)", S, T11, "tests/tp_eq_ts_binary.rs:64")
+    },
     nokia("nk-N3", &[NegUntil, Join, Projection], NOKIA_N3),
     wikimedia("wm-D18", &[NegUntil, Join, Projection], WM_D18, RC_1M, RC_LINES, "open_loop_both_week/formulas/D18"),
     // EVENTUALLY, finite
@@ -419,6 +423,11 @@ pub const MATRIX: &[MatrixEntry] = &[
     ),
     repo("anti-3", &[AntiJoin, Projection], "A(x0,x1) AND NOT (EXISTS x2. B(x0,x2))", S, T11, "tests/relational_island_claims.rs:198"),
     repo("anti-4", &[AntiJoin, EventuallyFinite], "A(x0,x1) AND NOT (EVENTUALLY [0,3] B(x0,x1))", S, T11, "regression_replays.sh:365"),
+    // an unbounded future right operand
+    MatrixEntry {
+        unbounded_as: Some("auto"),
+        ..repo("anti-5", &[AntiJoin, NegUntil], "A(x0,x1) AND NOT ((NOT B(x0,x1)) UNTIL [1,*) A(x0,x1))", S, T11, "STEP9_PLAN.md §5")
+    },
     nokia("nk-N7", &[AntiJoin, OnceFinite, Projection], NOKIA_N7),
     nokia("nk-N8", &[AntiJoin, OnceFinite, Projection], NOKIA_N8),
     repo("union-1", &[Union, OnceFinite], "(ONCE[0,5] A(x0,x1)) OR B(x0,x1)", S, T11, "regression_replays.sh:300"),
