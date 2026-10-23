@@ -2,12 +2,11 @@ use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{AntiIntervals, AntiSatisfactionDs};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_neg_until::overlap_free_anti_partial_sequence::{NegativeBetaAlphaSequenceAInf};
-use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_functions::{clean_up_neg_future_a, negated_beta_a};
-use crate::operators::data_structures::runs::fold::{fold_extend, insert_run, Pending};
+use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_functions::{clean_up_neg_future_a, negated_beta_a, negated_record_updates};
+use crate::operators::data_structures::runs::fold::{fold_extend, insert_run};
 use crate::operators::data_structures::runs::parked::{one_by_one, Probe, StretchBound};
 use crate::operators::data_structures::runs::rules::{NotUntil, Until};
 use crate::operators::data_structures::overlap_free_partial_sequences::types::FutureSatA;
-use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::time_update_neg;
 use crate::operators::data_structures::types::CleanUp;
 use crate::timeunits::TimeInterval;
 use crate::types::Valuation;
@@ -70,47 +69,10 @@ pub fn compute_beta(
             result.push((tuple.clone(), insert_run::<_, Until>(&mut beta.satisfactions, sat)));
         }
 
-        let mut updates = Vec::new();
-        for (index, b) in beta.satisfactions.iter().enumerate() {
-            let lower = if b.prev_tp < b.lowest_out {
-                b.prev_tp
-            } else {
-                b.lowest_out
-            };
-            if lower > cut.scan_end() {
-                break;
-            }
-            // Below: the record reaches down as the stretch below it settles.
-            let low = cut.settled_down_from(lower);
-            let down = if low < lower {
-                betas.satisfactions.future_from_to(lower).and_then(|intervals| {
-                    time_update_neg(b.prev_tp, b.current_tp, intervals.clamp_lower(low), betas.interval, obs_seq, compute_sats)
-                })
-            } else {
-                None
-            };
-            // Above: the window of the record's last beta ends at the last
-            // time point whose timestamp lies a or more below the beta's. While
-            // the beta's timestamp, or the next time point's after that end,
-            // is unknown, the window is read to end as early as they allow;
-            // it reaches up as they arrive.
-            let up = betas
-                .satisfactions
-                .future_from_to(b.current_tp)
-                .and_then(|intervals| {
-                    let low = cut.settled_down_from(b.current_tp);
-                    compute_sats(obs_seq, betas.interval, b.current_tp, intervals.clamp_lower(low))
-                })
-                .map(|(_, high)| high)
-                .filter(|&high| high > b.highest_out);
-            match (down, up) {
-                (Some((new_low, new_high)), up) => {
-                    updates.push(Pending::both(index, new_low, up.map_or(new_high, |up| up.max(new_high))))
-                }
-                (None, Some(high)) => updates.push(Pending::both(index, b.lowest_out, high)),
-                (None, None) => {}
-            }
-        }
+        // The window of a beta ends at the last time point whose timestamp
+        // lies a or more below the beta's.
+        let updates =
+            negated_record_updates(&beta.satisfactions, &mut betas.satisfactions, betas.interval, cut, obs_seq, compute_sats);
 
         // process updates
         let res = fold_extend::<_, NotUntil>(&mut beta.satisfactions, &updates).emitted;

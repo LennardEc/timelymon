@@ -1,7 +1,7 @@
 use crate::operators::data_structures::observation_sequence::{window_offsets, ObservationSequence};
 use crate::operators::data_structures::observation_sequence::TimeMode::Future;
 use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{AntiIntervals, AntiPartialSequence, AntiSatisfactionDs};
-use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::drain_expired_sats_prefix;
+use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::{drain_expired_sats_prefix, time_update_neg};
 use crate::operators::data_structures::types::CleanUp;
 use crate::parser::formula_syntax_tree::Constant;
 use crate::building_blocks::fast_hash::FastMap as HashMap;
@@ -465,6 +465,55 @@ where
         *c = max(*c, cut.floor());
     }
     result
+}
+
+/// The update pass of a NOT UNTIL subscriber whose window starts above 0
+/// (a_b / a_inf): the extension of each of its `records`, in order, while
+/// the record's lower end lies at or below the cut's scan end. Below, a
+/// record reaches down as the stretch below it settles. Above, the window of
+/// its last beta ends where `compute_sats` reads it under the timestamps
+/// known now: while the beta's timestamp, or one the window's end reads, is
+/// unknown, the window is read as narrow as they allow, and the record
+/// reaches up as they arrive.
+pub(crate) fn negated_record_updates(
+    records: &[FutureSatA],
+    evidence: &mut AntiPartialSequence,
+    interval: TimeInterval,
+    cut: &SettledCut,
+    obs_seq: &mut ObservationSequence,
+    compute_sats: fn(&mut ObservationSequence, TimeInterval, usize, AntiIntervals) -> Option<(usize, usize)>,
+) -> Vec<Pending> {
+    let mut updates = Vec::new();
+    for (index, b) in records.iter().enumerate() {
+        let lower = min(b.prev_tp, b.lowest_out);
+        if lower > cut.scan_end() {
+            break;
+        }
+        let low = cut.settled_down_from(lower);
+        let down = if low < lower {
+            evidence.future_from_to(lower).and_then(|intervals| {
+                time_update_neg(b.prev_tp, b.current_tp, intervals.clamp_lower(low), interval, obs_seq, compute_sats)
+            })
+        } else {
+            None
+        };
+        let up = evidence
+            .future_from_to(b.current_tp)
+            .and_then(|intervals| {
+                let low = cut.settled_down_from(b.current_tp);
+                compute_sats(obs_seq, interval, b.current_tp, intervals.clamp_lower(low))
+            })
+            .map(|(_, high)| high)
+            .filter(|&high| high > b.highest_out);
+        match (down, up) {
+            (Some((new_low, new_high)), up) => {
+                updates.push(Pending::both(index, new_low, up.map_or(new_high, |up| up.max(new_high))))
+            }
+            (None, Some(high)) => updates.push(Pending::both(index, b.lowest_out, high)),
+            (None, None) => {}
+        }
+    }
+    updates
 }
 
 #[cfg(test)]
