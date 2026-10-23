@@ -13,6 +13,7 @@
 //! What a visit releases is still decided by the alpha's own unpark rule
 //! against the whole settled set; the index only decides which keys to look at.
 
+use crate::core::run::{Run, RunSet};
 use crate::operators::data_structures::satisfaction_sequence::types::BetaFrontierInfo;
 use crate::operators::data_structures::satisfaction_sequence::types::BetaFrontierInfo::{
     AllElapsed, ElapsedUpTo, NoneElapsed,
@@ -39,16 +40,43 @@ use std::collections::BTreeMap;
 /// time point the beta side had already settled parked is kept apart and
 /// visited at the next change, whatever it settles, as the walk over every key
 /// did (`revisit`).
+///
+/// For the prefix release (a negated side that is not covering) the index also
+/// keeps the time points at which alphas are parked (`parked_points`): what
+/// each insert left parked, less everything at or below the bound of each
+/// release, which takes every alpha parked there. So the anti-join reads them
+/// without a walk over every key.
 pub(crate) struct ParkIndex<K> {
     buckets: BTreeMap<usize, Vec<K>>,
     /// Keys to visit at the next change, with the span of the insert that
     /// left a settled time point parked.
     revisits: Vec<(K, usize, usize)>,
+    /// The time points alphas are parked at, under the prefix release.
+    points: RunSet,
 }
 
 impl<K> ParkIndex<K> {
     pub(crate) fn new() -> Self {
-        Self { buckets: BTreeMap::new(), revisits: Vec::new() }
+        Self { buckets: BTreeMap::new(), revisits: Vec::new(), points: RunSet::new() }
+    }
+
+    /// Under the prefix release: an insert left alphas parked at `[lo, hi]`.
+    pub(crate) fn note_parked(&mut self, lo: usize, hi: usize) {
+        self.points.insert(Run::new(lo, hi));
+    }
+
+    /// Under the prefix release: a release took every alpha parked at or
+    /// below `upto`.
+    pub(crate) fn release_upto(&mut self, upto: usize) {
+        match upto.checked_add(1) {
+            Some(above) => self.points.remove_below(above),
+            None => self.points.clear(),
+        }
+    }
+
+    /// Under the prefix release, the time points alphas are parked at.
+    pub(crate) fn parked_points(&self) -> &RunSet {
+        &self.points
     }
 
     /// File key `id` under a parked interval starting at `pos`.

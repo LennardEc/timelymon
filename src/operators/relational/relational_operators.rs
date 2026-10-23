@@ -176,11 +176,23 @@ pub trait RelationalOperators<'scope, T: Timestamp> {
 /// claimed on top. An alpha is parked only at a time point its input had not
 /// settled, which the set owed then, and the time point stays owed until the
 /// alpha is released, so every parked time point lies under a capability the
-/// operator holds (`held`, their bounds). Each such stretch is claimed cut
-/// along those capabilities, a piece inside one, so that the downgrade keeps
-/// every piece whole: a stretch claimed as one element could span two
-/// capabilities, the island at 4 and the tail from 5 say, and be clipped to
-/// one of them.
+/// operator holds (`held`, their bounds).
+///
+/// With a tail, nothing parked is declared settled: the set is the complement
+/// of the settled time points no parked alpha holds, its elements the maximal
+/// stretches of what is owed, the last one open, as a LETPAST loop's
+/// (`letpast_owed`). Each lies inside one element the set already holds, as
+/// there: the settled sets only grow, an alpha is parked only where the set
+/// owed, and the previous activation claimed every maximal stretch of what
+/// was owed then. So the set has as many elements as what is owed has
+/// stretches, however long a parked stretch grows under a negated side that
+/// stays live below it. Without a tail the elements are no longer the
+/// maximal stretches (the live stretches above the open element are claimed
+/// apart), so each parked stretch both inputs have settled is claimed cut
+/// along the held capabilities, a piece inside one, so that the downgrade
+/// keeps every piece whole: a stretch claimed as one element could span two
+/// capabilities, a bounded one at 4 and the open one from 5 say, and be
+/// clipped to one of them.
 pub(crate) fn relational_owed(
     data: &SettledView,
     eos: usize,
@@ -188,6 +200,14 @@ pub(crate) fn relational_owed(
     held: impl IntoIterator<Item = (usize, usize)>,
     owed: &mut OwedSet,
 ) {
+    if data.has_tail() && !parked_at.is_empty() {
+        let mut declared = RunSet::new();
+        declared.extend_sorted(data.cut(eos).settled_stretches());
+        let settled = std::mem::take(&mut declared);
+        settled.subtract_into(parked_at, &mut declared);
+        owed.set_complement(declared.as_slice().iter().copied(), None, false);
+        return;
+    }
     let drained = data.drained();
     let end = owed.set_complement(data.cut(eos).settled_stretches(), None, drained);
     if drained {
@@ -248,13 +268,15 @@ fn claim_under_held(run: Run, held: &[(usize, usize)], owed: &mut OwedSet) {
 ///
 /// The prefix release (`set_release` false: a negated side that is not
 /// covering) releases an alpha only once the negated side's floor passes its
-/// time point, so it holds alphas above an island of the negated side at time
-/// points both inputs have settled: every parked stretch counts. The release
-/// against the settled set releases an alpha in the activation the negated
-/// side settles its time point, so the alphas it holds parked lie where that
-/// side is live, which the complement owes already; only an insert that left
-/// a settled time point parked holds one there, until the next change visits
-/// it (`ParkIndex::revisits`), so only those count.
+/// time point, so it holds alphas above a live stretch of the negated side at
+/// time points both inputs have settled: every parked stretch counts, as the
+/// park index keeps them (`ParkIndex::parked_points`), with no walk over every
+/// key. The release against the settled set releases an alpha in the
+/// activation the negated side settles its time point, so the alphas it holds
+/// parked lie where that side is live, which the complement owes already;
+/// only an insert that left a settled time point parked holds one there,
+/// until the next change visits it (`ParkIndex::revisits`), so only those
+/// count.
 fn parked_time_points<V>(
     set_release: bool,
     parked: &ParkIndex<Valuation>,
@@ -262,21 +284,32 @@ fn parked_time_points<V>(
     alpha_of: fn(&V) -> &dyn AntiSatisfactionSequenceAlpha,
     out: &mut RunSet,
 ) {
-    out.clear();
     if !set_release {
-        collect_parked(store.values().map(alpha_of), usize::MAX, out);
+        out.clone_from(parked.parked_points());
+        // Test, debug and checks builds: the index keeps every parked time point.
+        #[cfg(any(test, debug_assertions, feature = "checks"))]
+        {
+            let mut all = RunSet::new();
+            collect_parked(store.values().map(alpha_of), usize::MAX, &mut all);
+            assert!(all.is_subset_of(out), "the park index lost parked time points: {all:?} parked, {out:?} kept");
+        }
         return;
     }
+    out.clear();
     for (key, lo, hi) in parked.revisits() {
         let Some(entry) = store.get(key) else {
             continue;
         };
-        // the parked intervals reaching into the span, as `parks_settled` reads them
-        let reaching = alpha_of(entry).parked_starting_in(0, *hi);
-        for interval in reaching.iter().rev().take_while(|i| i.maximum_of() >= *lo) {
+        for interval in parked_reaching(alpha_of(entry), *lo, *hi) {
             out.insert(Run::new(interval.minimum_of(), interval.maximum_of()));
         }
     }
+}
+
+/// The parked intervals of `alpha` reaching into `[lo, hi]`: disjoint and in
+/// order, so a suffix of those that start at or below `hi`, from the last.
+fn parked_reaching(alpha: &dyn AntiSatisfactionSequenceAlpha, lo: usize, hi: usize) -> impl Iterator<Item = &Intervals> {
+    alpha.parked_starting_in(0, hi).iter().rev().take_while(move |i| i.maximum_of() >= lo)
 }
 
 /// Test, debug and checks builds: every time point a relational operator
@@ -2302,6 +2335,9 @@ fn span_of(ranges: &[TransmissionRange]) -> Option<(usize, usize)> {
 /// stretches the index takes cover only what was unsettled. The visit files
 /// the key under what stays parked in the span, so it is not filed now: an
 /// entry at a time point settled before the advance would never be taken.
+///
+/// Under the prefix release the index also notes where the insert left the
+/// key parked (`ParkIndex::parked_points`).
 fn file_inserted(
     parked: &mut ParkIndex<Valuation>,
     key: &Valuation,
@@ -2310,6 +2346,11 @@ fn file_inserted(
     hi: usize,
     beta_frontier: BetaFrontierInfo,
 ) {
+    if !matches!(beta_frontier, BetaFrontierInfo::Elapsed(_)) {
+        for interval in parked_reaching(alpha, lo, hi) {
+            parked.note_parked(interval.minimum_of(), interval.maximum_of());
+        }
+    }
     if parks_settled(alpha, lo, hi, beta_frontier) {
         parked.revisit(key.clone(), lo, hi);
     } else {
@@ -2325,10 +2366,7 @@ fn parks_settled(
     hi: usize,
     beta_frontier: BetaFrontierInfo,
 ) -> bool {
-    // the parked intervals reaching into the span: disjoint and in order, so
-    // a suffix of those that start at or below its end
-    let reaching = alpha.parked_starting_in(0, hi);
-    reaching.iter().rev().take_while(|i| i.maximum_of() >= lo).any(|i| {
+    parked_reaching(alpha, lo, hi).any(|i| {
         let (a, b) = (i.minimum_of().max(lo), i.maximum_of().min(hi));
         match beta_frontier {
             AllElapsed => true,
@@ -2412,6 +2450,10 @@ fn release_parked<V>(
         taken.sort_unstable();
         taken.dedup();
         visits.extend(taken.drain(..).map(|key| (key, lo, hi)));
+        // the prefix release takes every alpha parked up to `hi` (its one range starts at 0)
+        if !matches!(beta_frontier, BetaFrontierInfo::Elapsed(_)) {
+            parked.release_upto(hi);
+        }
     }
     parked.take_revisits(visits);
     for (key, lo, hi) in visits.drain(..) {
@@ -2936,13 +2978,13 @@ mod relational_owed_set {
     }
 
     /// An anti-join owes the time points it holds parked alphas at, however
-    /// far both inputs have got, each cut along the capabilities it holds:
-    /// with both inputs settled below their tail at 10, alphas parked at 3
-    /// to 5 under the held island at 3 and the held tail from 4 are owed as
-    /// `TimePoint(3)` and `[4, 5]`, beside `open(10)`. Without a tail (an lhs
-    /// island at 15 left, the rhs drained, `eos` 13), one parked at 12 is
-    /// owed as an element of its own beside the fallback open element, as
-    /// the island is.
+    /// far both inputs have got. With both inputs settled below their tail
+    /// at 10, alphas parked at 3 to 5 are owed as the stretch `[3, 5]` beside
+    /// `open(10)`, and alphas parked at 8 and 9 join the open element,
+    /// `open(8)`, whatever the capabilities held. Without a tail (an lhs
+    /// stretch at 15 left, the rhs drained, `eos` 13), one parked at 12 is
+    /// owed cut along the capabilities held, as an element of its own beside
+    /// the fallback open element, as the live stretch is.
     #[test]
     fn a_parked_alpha_is_owed_where_both_inputs_settled() {
         let parked = |lo: usize, hi: usize| {
@@ -2954,9 +2996,11 @@ mod relational_owed_set {
         let tail = Antichain::from_elem(TDataTime::open(10));
         let both = SettledView::read(&[tail.borrow(), tail.borrow()]);
         super::relational_owed(&both, 10, &parked(3, 5), [(3, 3), (4, MAX)], &mut owed);
-        assert_eq!(owed.guaranteed(), [TDataTime::open(10), TimePoint(3), TDataTime::Interval(4, 5)]);
-        let (island, drained) = (Antichain::from_elem(TimePoint(15)), Antichain::new());
-        let view = SettledView::read(&[island.borrow(), drained.borrow()]);
+        assert_eq!(owed.guaranteed(), [TDataTime::Interval(3, 5), TDataTime::open(10)]);
+        super::relational_owed(&both, 10, &parked(8, 9), [(0, MAX)], &mut owed);
+        assert_eq!(owed.guaranteed(), [TDataTime::open(8)]);
+        let (live, drained) = (Antichain::from_elem(TimePoint(15)), Antichain::new());
+        let view = SettledView::read(&[live.borrow(), drained.borrow()]);
         super::relational_owed(&view, 13, &parked(12, 12), [(0, MAX)], &mut owed);
         let bounded: Vec<_> = owed.guaranteed().iter().filter_map(|el| el.bounds()).filter(|(_, hi)| *hi != MAX).collect();
         assert!(bounded.contains(&(12, 12)) && bounded.contains(&(15, 15)), "{:?}", owed.guaranteed());
