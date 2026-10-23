@@ -101,12 +101,12 @@ impl OutputStage {
     }
 
     /// Sends everything staged under `caps`, split by the set's elements: the
-    /// time points under an element go in one part, given to `give` with the
-    /// capability for the cover of what it carries; those under none go in a
-    /// last part, clamped up under the lowest open element
-    /// (`types::cover_target`), or dropped where there is none, which debug
-    /// builds refuse. The parts go in the order of the elements' bounds, and
-    /// inside a part the valuations keep the order of the stage.
+    /// time points under an element go in one bucket, given to `give` with
+    /// the capability for the cover of what it carries; those under none go
+    /// in the waiver bucket, the last, clamped up under the lowest open
+    /// element (`types::cover_target`), or dropped where there is none, which
+    /// debug builds refuse. The buckets go in the order of the elements'
+    /// bounds, and inside a bucket the valuations keep the order of the stage.
     pub fn flush_partitioned(
         &mut self,
         caps: &CapabilitySet<TDataTime>,
@@ -220,45 +220,45 @@ fn sort_and_merge(ranges: &mut Vec<TransmissionRange>) {
 }
 
 /// The buffers of a send split by the elements of a capability set: the
-/// elements' bounds, sorted, and per element, plus one for what lies under
-/// none of them, the part it carries and the time points the part spans.
-/// `pieces` collects one valuation's pieces per part.
+/// elements' bounds, sorted, and per element, plus the waiver bucket for what
+/// lies under none of them, the bucket it fills and the time points the
+/// bucket spans. `pieces` collects one valuation's pieces per bucket.
 #[derive(Clone, Debug, Default)]
 struct Partition {
     elements: Vec<(usize, usize)>,
-    parts: Vec<Vec<TransmissionType>>,
+    buckets: Vec<Vec<TransmissionType>>,
     spans: Vec<Option<(usize, usize)>>,
     pieces: Vec<Vec<TransmissionRange>>,
 }
 
 impl Partition {
     /// Splits `batch` by `elements`, the bounds of a capability set's
-    /// elements in any order: a time point goes to the part of the first
+    /// elements in any order: a time point goes to the bucket of the first
     /// element, by bounds, that holds it, and one under no element to the
-    /// last part, up to the next element's start. The pieces a range is cut
-    /// into are spelled anew, a valuation's pieces in one part stay one
-    /// record, and each part keeps the order of `batch`.
+    /// waiver bucket, the last, up to the next element's start. The pieces a
+    /// range is cut into are spelled anew, a valuation's pieces in one bucket
+    /// stay one record, and each bucket keeps the order of `batch`.
     fn split(
         &mut self,
         elements: impl IntoIterator<Item = (usize, usize)>,
         batch: impl IntoIterator<Item = TransmissionType>,
     ) {
-        let Partition { elements: els, parts, spans, pieces } = self;
+        let Partition { elements: els, buckets, spans, pieces } = self;
         els.clear();
         els.extend(elements);
         els.sort_unstable();
-        let under_none = els.len();
-        parts.resize_with(under_none + 1, Vec::new);
-        parts.iter_mut().for_each(Vec::clear);
+        let waiver = els.len();
+        buckets.resize_with(waiver + 1, Vec::new);
+        buckets.iter_mut().for_each(Vec::clear);
         spans.clear();
-        spans.resize(under_none + 1, None);
-        pieces.resize_with(under_none + 1, Vec::new);
+        spans.resize(waiver + 1, None);
+        pieces.resize_with(waiver + 1, Vec::new);
         for (val, ranges) in batch {
             for r in ranges {
                 let (mut lo, hi) = (r.start(), r.end());
                 while lo <= hi {
-                    let ix = els.iter().position(|(el, eh)| *el <= lo && lo <= *eh).unwrap_or(under_none);
-                    let cut = if ix < under_none {
+                    let ix = els.iter().position(|(el, eh)| *el <= lo && lo <= *eh).unwrap_or(waiver);
+                    let cut = if ix < waiver {
                         els[ix].1.min(hi)
                     } else {
                         // run to the next element's start, or to the end
@@ -279,24 +279,24 @@ impl Partition {
                     lo = cut + 1;
                 }
             }
-            // The valuation is cloned into every part it reaches but the
+            // The valuation is cloned into every bucket it reaches but the
             // last, which takes it.
             let Some(last) = pieces.iter().rposition(|rs| !rs.is_empty()) else {
                 continue;
             };
             for ix in 0..last {
                 if !pieces[ix].is_empty() {
-                    parts[ix].push((val.clone(), std::mem::take(&mut pieces[ix])));
+                    buckets[ix].push((val.clone(), std::mem::take(&mut pieces[ix])));
                 }
             }
-            parts[last].push((val, std::mem::take(&mut pieces[last])));
+            buckets[last].push((val, std::mem::take(&mut pieces[last])));
         }
     }
 
-    /// The stamp part `ix` asks for: the cover of its span under its
-    /// element, or for the part under no element the clamp-cover
+    /// The stamp bucket `ix` asks for: the cover of its span under its
+    /// element, or for the waiver bucket the clamp-cover
     /// `types::cover_target` finds among `elements` (the capability set's, in
-    /// its order). `None` when the part is empty or nothing can carry it.
+    /// its order). `None` when the bucket is empty or nothing can carry it.
     fn target(&self, ix: usize, elements: impl IntoIterator<Item = (usize, usize)>) -> Option<TDataTime> {
         let (lo, hi) = self.spans[ix]?;
         if ix < self.elements.len() {
@@ -306,31 +306,31 @@ impl Partition {
         }
     }
 
-    /// Gives each part of the last split to `give` under the capability
-    /// `caps` mints for its stamp, in order, and empties it. A part nothing
+    /// Gives each bucket of the last split to `give` under the capability
+    /// `caps` mints for its stamp, in order, and empties it. A bucket nothing
     /// can carry is dropped, which debug builds refuse.
     fn send(
         &mut self,
         caps: &CapabilitySet<TDataTime>,
         give: &mut impl FnMut(&Capability<TDataTime>, &mut Vec<TransmissionType>),
     ) {
-        let under_none = self.elements.len();
-        for ix in 0..=under_none {
-            if self.parts[ix].is_empty() {
+        let waiver = self.elements.len();
+        for ix in 0..=waiver {
+            if self.buckets[ix].is_empty() {
                 continue;
             }
             let (lo, hi) = self.spans[ix].unwrap();
-            if ix == under_none && crate::core::diag::diag().cover_probe {
-                // THE PART UNDER NO ELEMENT IS THE SILENT LOSS PATH. A
-                // position lands here when NO held capability covers it, and
-                // `cover_target` then mints it under the floor instead --
-                // relabelling it upward. That keeps the verdict but detaches
-                // the batch time from the positions inside it, which is what
-                // makes a downstream `By(1)` consumer derive an illegal time,
-                // and it is invisible to every other check: the assertion
-                // below fires only when even the relabelling fails. Under a
-                // correct owed set nothing reaches here, so this probe line is
-                // the detector for "the published floor outran the emission".
+            if ix == waiver && crate::core::diag::diag().cover_probe {
+                // THE WAIVER BUCKET IS THE SILENT LOSS PATH. A position lands
+                // here when NO held capability covers it, and `cover_target`
+                // then mints it under the floor instead -- relabelling it
+                // upward. That keeps the verdict but detaches the batch time
+                // from the positions inside it, which is what makes a
+                // downstream `By(1)` consumer derive an illegal time, and it
+                // is invisible to every other check: the assertion below
+                // fires only when even the relabelling fails. Under a correct
+                // owed set nothing reaches here, so this probe line is the
+                // detector for "the published floor outran the emission".
                 eprintln!(
                     "[WAIVER] uncovered span [{lo},{hi}] caps={:?}",
                     caps.iter().map(|c| c.time().clone()).collect::<Vec<_>>()
@@ -340,7 +340,7 @@ impl Partition {
                 .target(ix, caps.iter().filter_map(|c| c.time().bounds()))
                 .and_then(|target| caps.try_delayed(&target));
             if let Some(cap) = cap {
-                give(&cap, &mut self.parts[ix]);
+                give(&cap, &mut self.buckets[ix]);
             } else {
                 if crate::core::diag::diag().cover_probe {
                     eprintln!(
@@ -352,13 +352,13 @@ impl Partition {
                     false,
                     "partitioned emission with no mintable cover for [{lo},{hi}]: caps={:?} bucket_tps={:?}",
                     caps.iter().map(|c| c.time()).collect::<Vec<_>>(),
-                    self.parts[ix]
+                    self.buckets[ix]
                         .iter()
                         .map(|(_, rs)| rs.iter().map(|r| (r.start(), r.end())).collect::<Vec<_>>())
                         .collect::<Vec<_>>()
                 );
             }
-            self.parts[ix].clear();
+            self.buckets[ix].clear();
         }
     }
 }
@@ -610,7 +610,7 @@ mod tests {
     use crate::types::TDataTime::{self, TimePoint};
     use crate::types::TransmissionRange::{self, Multiple, Single};
     use crate::types::{min_stamp_clamped, TransmissionType, Valuation};
-    use itertools::Itertools;
+    use itertools::{iproduct, Itertools};
     use rand::rngs::StdRng;
     use rand::RngExt;
     use std::ops::Range;
@@ -774,13 +774,22 @@ mod tests {
         Clear,
     }
 
-    fn draw(rng: &mut StdRng, times: &[TDataTime]) -> Op {
-        let k = rng.random_range(0..6);
+    impl Op {
+        /// A drain, a send or a clear: what an operator does with its stage
+        /// at a flush point.
+        fn flushes(&self) -> bool {
+            matches!(self, Op::Drain | Op::Scalar | Op::SingleCover(_) | Op::Partitioned(_) | Op::Clear)
+        }
+    }
+
+    /// An operation over the valuations `val(0..vals)`.
+    fn draw(rng: &mut StdRng, times: &[TDataTime], vals: usize) -> Op {
+        let k = rng.random_range(0..vals);
         let n = rng.random_range(0..=3);
         match rng.random_range(0..20) {
             0..=5 => Op::Ranges(k, (0..n).map(|_| range(rng)).collect()),
             6..=11 => Op::Transmission(k, (0..n).map(|_| either_spelling(rng)).collect()),
-            12 | 13 => Op::Unmerged((0..n.max(1)).map(|_| (rng.random_range(0..6), rng.random_range(0..=12))).collect()),
+            12 | 13 => Op::Unmerged((0..n.max(1)).map(|_| (rng.random_range(0..vals), rng.random_range(0..=12))).collect()),
             14 => Op::Cut(rng.random_range(0..=12)),
             15 => Op::Drain,
             16 => Op::Scalar,
@@ -797,7 +806,9 @@ mod tests {
     }
 
     /// `op` on the stage and, through the frozen functions, on the map; a
-    /// send gives what the frozen send gave from the map.
+    /// send gives what the frozen send gave from the map. As the operators'
+    /// blocks did, a send drains the map only when it is not empty, and so
+    /// does a clear, which stands for a scalar send with no capability.
     fn apply(op: &Op, stage: &mut OutputStage, map: &mut Map, root: &Capability<TDataTime>, at: &impl Fn() -> String) {
         let mut sent = Sent::new();
         match op {
@@ -842,60 +853,129 @@ mod tests {
             }
             Op::SingleCover(times) => {
                 let stamp = (!map.is_empty()).then(|| legacy::single_cover(&bounds_of(times), map));
-                let batch: Vec<TransmissionType> = map.drain().collect();
+                let batch: Vec<TransmissionType> = if map.is_empty() { Vec::new() } else { map.drain().collect() };
                 let carried = stage.flush_single_cover(&caps_of(root, times), recorder(&mut sent));
                 assert_eq!(carried, stamp.as_ref().is_none_or(Option::is_some), "{}", at());
                 assert_sent(&sent, &stamp.flatten().map(|stamp| (stamp, batch)).into_iter().collect(), at);
             }
             Op::Partitioned(times) => {
-                let want = sent_of(legacy::partition(&bounds_of(times), map.drain().collect()));
+                let want = if map.is_empty() {
+                    Sent::new()
+                } else {
+                    sent_of(legacy::partition(&bounds_of(times), map.drain().collect()))
+                };
                 stage.flush_partitioned(&caps_of(root, times), recorder(&mut sent));
                 assert_sent(&sent, &want, at);
             }
             Op::Clear => {
                 stage.clear();
-                map.clear();
+                if !map.is_empty() {
+                    map.drain().for_each(drop);
+                }
             }
         }
     }
 
-    /// 10,000 random sequences of 60 operations over 6 valuations, each run
-    /// on a stage and on a map beside it driven by the frozen functions, once
-    /// with room for 8 valuations and once with none: pushes of ranges
-    /// (empty and reversed ones included) and of staged ranges (a time point
-    /// spelled either way); unmerged time points joined at once; ceiling
-    /// cuts; and drains, scalar sends, single covers and sends split by a
-    /// capability set, or a clear. After every operation the stage holds what
-    /// the map holds in the map's order, so the two have one layout, with
-    /// the map's lowest and highest time point; every send gives what the
-    /// frozen send gave from the map, in order and under the same stamps,
-    /// and a scalar send hands its mint exactly the lowest time point. Before
-    /// each drain, a clone of the stage drains in the map's order too.
+    /// The stage holds what the map holds, in the map's order, with the
+    /// map's lowest and highest time point.
+    fn assert_same(stage: &OutputStage, map: &Map, at: &impl Fn() -> String) {
+        assert_eq!(stage.staged.iter().collect_vec(), map.iter().collect_vec(), "{}", at());
+        let lowest = (!map.is_empty()).then(|| legacy::lowest(map));
+        let highest = (!map.is_empty()).then(|| legacy::highest(map));
+        assert_eq!((stage.lowest(), stage.highest()), (lowest, highest), "{}", at());
+        assert_eq!(stage.is_empty(), map.is_empty(), "{}", at());
+    }
+
+    /// Random sequences on a stage and on a map beside it driven by the
+    /// frozen functions, once with room for 8 valuations and once with none:
+    /// pushes of ranges (empty and reversed ones included) and of staged
+    /// ranges (a time point spelled either way); unmerged time points joined
+    /// at once; ceiling cuts; and drains, scalar sends, single covers and
+    /// sends split by a capability set, or a clear. Two families: 10,000
+    /// sequences of 60 operations over 6 valuations, and 2,000 of 120 over 40
+    /// valuations, where a table outgrows one group of buckets, so that a cut
+    /// can leave deleted slots behind, and a cut precedes half of the
+    /// flushes.
+    /// After every operation the stage holds what the map holds in the map's
+    /// order, so the two have one layout, with the map's lowest and highest
+    /// time point; every send gives what the frozen send gave from the map,
+    /// in order and under the same stamps, and a scalar send hands its mint
+    /// exactly the lowest time point. Before each drain, a clone of the stage
+    /// drains in the map's order too.
     #[test]
     fn a_stage_is_the_frozen_map_after_every_operation() {
         let seeds = test_seeds!();
         let (base, test) = (seeds.base(), seeds.test());
         with_root(move |root| {
             let times = capability_times(12);
-            for capacity in [8, 0] {
-                for seed in 0..10_000u64 {
-                    let mut rng = DerivedSeed::new(base).label(test).index(seed).rng();
-                    let (mut stage, mut map) = if capacity == 0 {
-                        (OutputStage::default(), Map::default())
-                    } else {
-                        (OutputStage::with_capacity(capacity), Map::with_capacity_and_hasher(capacity, Default::default()))
-                    };
-                    for step in 0..60 {
-                        let op = draw(&mut rng, &times);
-                        let at = || format!("capacity {capacity}, seed {seed}, step {step}, {op:?}");
-                        apply(&op, &mut stage, &mut map, root, &at);
-                        assert_eq!(stage.staged.iter().collect_vec(), map.iter().collect_vec(), "{}", at());
-                        let lowest = (!map.is_empty()).then(|| legacy::lowest(&map));
-                        let highest = (!map.is_empty()).then(|| legacy::highest(&map));
-                        assert_eq!((stage.lowest(), stage.highest()), (lowest, highest), "{}", at());
-                        assert_eq!(stage.is_empty(), map.is_empty(), "{}", at());
+            for (vals, steps, sequences) in [(6, 60, 10_000u64), (40, 120, 2_000)] {
+                for capacity in [8, 0] {
+                    for seed in 0..sequences {
+                        let family = DerivedSeed::new(base).label(test);
+                        let family = if vals == 6 { family } else { family.label("40 valuations") };
+                        let mut rng = family.index(seed).rng();
+                        let (mut stage, mut map) = if capacity == 0 {
+                            (OutputStage::default(), Map::default())
+                        } else {
+                            (OutputStage::with_capacity(capacity), Map::with_capacity_and_hasher(capacity, Default::default()))
+                        };
+                        for step in 0..steps {
+                            let op = draw(&mut rng, &times, vals);
+                            if vals > 6 && op.flushes() && rng.random_bool(0.5) {
+                                let cut = Op::Cut(rng.random_range(0..=12));
+                                let at = || format!("{vals} valuations, capacity {capacity}, seed {seed}, step {step}, {cut:?}");
+                                apply(&cut, &mut stage, &mut map, root, &at);
+                                assert_same(&stage, &map, &at);
+                            }
+                            let at = || format!("{vals} valuations, capacity {capacity}, seed {seed}, step {step}, {op:?}");
+                            apply(&op, &mut stage, &mut map, root, &at);
+                            assert_same(&stage, &map, &at);
+                        }
                     }
                 }
+            }
+        });
+    }
+
+    /// A flush of a stage that holds nothing leaves its map as it is, as the
+    /// operators' `!results.is_empty()` guard left theirs, for each flush: a
+    /// map a cut emptied keeps its deleted slots. Each table filled with 14,
+    /// 20, 28, 40 or 56 valuations (56 fill 64 buckets, so the cut leaves
+    /// deleted slots in its runs of full ones), cut to nothing, flushed and
+    /// filled again with 1 to 120 (2,400 cases): the stage keeps the order of
+    /// the map that was not drained. A drain of the emptied map gives the
+    /// same later order on all of them: a table puts a valuation into the
+    /// first slot of its probe sequence that holds none, deleted or empty
+    /// alike.
+    #[test]
+    fn a_flush_of_nothing_keeps_the_layout() {
+        with_root(|root| {
+            let caps = caps_of(root, &[TDataTime::open(0)]);
+            let new_map = || Map::with_capacity_and_hasher(8, Default::default());
+            for (n, m, flush) in iproduct!([14, 20, 28, 40, 56], 1..=120, ["partitioned", "single cover", "scalar", "clear"]) {
+                let (mut stage, mut kept, mut drained) = (OutputStage::with_capacity(8), new_map(), new_map());
+                let push = |stage: &mut OutputStage, kept: &mut Map, drained: &mut Map, k: usize| {
+                    stage.push_ranges(val(k), vec![k % 13..k % 13 + 1]);
+                    for map in [kept, drained] {
+                        legacy::ranges_to_result(val(k), vec![k % 13..k % 13 + 1], map);
+                    }
+                };
+                (0..n).for_each(|k| push(&mut stage, &mut kept, &mut drained, k));
+                stage.retain(|_, _| false);
+                kept.retain(|_, _| false);
+                drained.retain(|_, _| false);
+                let nothing = |_: &Capability<TDataTime>, _: &mut Vec<TransmissionType>| panic!("nothing is staged");
+                match flush {
+                    "partitioned" => stage.flush_partitioned(&caps, nothing),
+                    "single cover" => assert!(stage.flush_single_cover(&caps, nothing)),
+                    "scalar" => stage.flush_scalar(|_| panic!("nothing is staged"), nothing),
+                    _ => stage.clear(),
+                }
+                drained.drain().for_each(drop);
+                (n..n + m).for_each(|k| push(&mut stage, &mut kept, &mut drained, k));
+                let at = || format!("{n} then {m}, {flush}");
+                assert_eq!(stage.staged.iter().collect_vec(), kept.iter().collect_vec(), "{}", at());
+                assert_eq!(kept.iter().collect_vec(), drained.iter().collect_vec(), "{}", at());
             }
         });
     }
@@ -941,9 +1021,9 @@ mod tests {
         batch: Vec<TransmissionType>,
     ) -> Vec<(Option<TDataTime>, Vec<TransmissionType>)> {
         p.split(elements.iter().copied(), batch);
-        (0..p.parts.len())
-            .filter(|&ix| !p.parts[ix].is_empty())
-            .map(|ix| (p.target(ix, elements.iter().copied()), p.parts[ix].clone()))
+        (0..p.buckets.len())
+            .filter(|&ix| !p.buckets[ix].is_empty())
+            .map(|ix| (p.target(ix, elements.iter().copied()), p.buckets[ix].clone()))
             .collect()
     }
 

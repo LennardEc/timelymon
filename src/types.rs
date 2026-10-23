@@ -1341,8 +1341,8 @@ impl SettledCut {
 /// recorded in OPERATOR_PROGRESS_STRATEGY.md and belongs to the future
 /// family's owed-set conversion.
 ///
-/// The clamp relabels the batch, as the waiver of a covering emission does
-/// (`cover_target`), so `TIMELYMON_COVERPROBE` reports it too, with the
+/// The clamp relabels the batch, as the waiver bucket of a partitioned send
+/// does (`cover_target`), so `TIMELYMON_COVERPROBE` reports it too, with the
 /// capability it clamped to.
 pub fn min_stamp_clamped(
     cap: &timely::dataflow::operators::Capability<TDataTime>,
@@ -1491,7 +1491,7 @@ pub fn downgrade_owed_letpast(
 /// the set can carry the batch and the caller must skip (and assert), never
 /// silently retime.
 ///
-/// Two arms, mirroring `emit_from_set` with the decided clamp-cover semantics:
+/// Two arms, the decided clamp-cover semantics:
 ///
 /// * Direct: some element reaches the whole cover (`el <= lo && hi <= eh`).
 ///   An open tail at or below `lo` does; an exact island does only for a
@@ -1636,9 +1636,9 @@ mod cover_target_arms {
         assert_eq!(cover_target(std::iter::empty(), 3, 3), None);
     }
 
-    /// Parity with the exact `emit_from_set` semantics on its whole domain:
-    /// open-only sets and single-point targets, gridded. The sweep replaces the
-    /// exact form with this one; on this domain nothing may change.
+    /// Parity with the exact stamp the cover replaced (the lowest time point,
+    /// clamped up to the open floor) on that stamp's whole domain: open-only
+    /// sets and single-point targets, gridded; on it nothing may change.
     #[test]
     fn single_point_open_tail_parity_with_the_exact_form() {
         for k in 0..6usize {
@@ -1669,13 +1669,13 @@ mod cover_target_arms {
 /// matters. When EVERY element of the owed set is dropped the capability set
 /// EMPTIES, and an empty set is a promise the operator is finished. It is not:
 /// it keeps computing, and the partitioned send (`OutputStage`) then has no
-/// element to mint from and silently discards every later verdict. The future family made that
-/// routine rather than exotic while its owed set, before the rule floors, fell
-/// back to `lo = 0` whenever a stretch's downward reach was unboundable --
-/// maximally conservative as a claim, and maximally destructive as a dropped
-/// one. It needs no gap in the trace, only an input frontier with no open tail,
-/// so that no `open(floor)` element is published alongside to catch the
-/// emission.
+/// element to mint from and silently discards every later verdict. The future
+/// family made that routine rather than exotic while its owed set, before the
+/// rule floors, fell back to `lo = 0` whenever a stretch's downward reach was
+/// unboundable -- maximally conservative as a claim, and maximally destructive
+/// as a dropped one. It needs no gap in the trace, only an input frontier with
+/// no open tail, so that no `open(floor)` element is published alongside to
+/// catch the emission.
 ///
 /// Measured on `data/OpenBugs/t11_rand.csv` at 4 workers before this clip,
 /// `B(x,y) UNTIL [0,6] A(x,y)` lost a TAIL SUFFIX of its verdicts in 28 of 200

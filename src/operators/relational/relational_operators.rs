@@ -152,10 +152,9 @@ pub trait RelationalOperators<'scope, T: Timestamp> {
 /// `A AND NOT B`, 4 workers): eos 293, rhs islands {293, 294, 297..299}, caps
 /// {[293,294], open(296)} became {open(296)}. A later unpark or arrival at 293
 /// then has no capability; the send under the owed set (`OutputStage`)
-/// relabels it upward (the waiver), and a consumer behind an exchange can
-/// settle and clean 293 before the relabelled batch arrives: `EXISTS x0.
-/// EXISTS x1. (A(x0,x1) AND NOT
-/// B(x0,x1))` printed a verdict twice.
+/// relabels it upward (its waiver bucket), and a consumer behind an exchange
+/// can settle and clean 293 before the relabelled batch arrives:
+/// `EXISTS x0. EXISTS x1. (A(x0,x1) AND NOT B(x0,x1))` printed a verdict twice.
 ///
 /// So without a tail every maximal run of input islands at or above the open
 /// element is claimed as an element of its own: the view's live
@@ -723,13 +722,13 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                             if let Some(anti_sats_beta) = beta_stash.get_mut(&beta_key) {
                                 let join_res = anti_sats_beta.anti_join(tmp_res);
                                 if !join_res.is_empty() {
-                                    stage.send_now(&caps, [(tuple, join_res)], |cap, part| {
-                                        output.session(cap).give_container(part)
+                                    stage.send_now(&caps, [(tuple, join_res)], |emit_cap, part| {
+                                        output.session(emit_cap).give_container(part)
                                     });
                                 }
                             } else {
-                                stage.send_now(&caps, [(tuple, tmp_res)], |cap, part| {
-                                    output.session(cap).give_container(part)
+                                stage.send_now(&caps, [(tuple, tmp_res)], |emit_cap, part| {
+                                    output.session(emit_cap).give_container(part)
                                 });
                             }
                         }
@@ -792,8 +791,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                                 if join_res.is_empty() {
                                     return;
                                 }
-                                stage.send_now(&caps, [(alpha_key, join_res)], |cap, part| {
-                                    output.session(cap).give_container(part)
+                                stage.send_now(&caps, [(alpha_key, join_res)], |emit_cap, part| {
+                                    output.session(emit_cap).give_container(part)
                                 });
                             },
                         );
@@ -842,8 +841,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                             if join_res.is_empty() {
                                 continue;
                             }
-                            stage.send_now(&caps, [(alpha_key.clone(), join_res)], |cap, part| {
-                                output.session(cap).give_container(part)
+                            stage.send_now(&caps, [(alpha_key.clone(), join_res)], |emit_cap, part| {
+                                output.session(emit_cap).give_container(part)
                             });
                         }
                     }
@@ -958,8 +957,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
 
                             let join_res = beta.anti_join(tmp_res);
                             if !join_res.is_empty() {
-                                stage.send_now(&caps, [(tuple, join_res)], |cap, part| {
-                                    output.session(cap).give_container(part)
+                                stage.send_now(&caps, [(tuple, join_res)], |emit_cap, part| {
+                                    output.session(emit_cap).give_container(part)
                                 });
                             }
                         }
@@ -1017,8 +1016,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                             |alpha_key, (_, beta), tmp_res| {
                                 let join_res = beta.anti_join(tmp_res);
                                 if !join_res.is_empty() {
-                                    stage.send_now(&caps, [(alpha_key, join_res)], |cap, part| {
-                                        output.session(cap).give_container(part)
+                                    stage.send_now(&caps, [(alpha_key, join_res)], |emit_cap, part| {
+                                        output.session(emit_cap).give_container(part)
                                     });
                                 }
                             },
@@ -1065,8 +1064,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
 
                             let join_res = beta.anti_join(tmp_res);
                             if !join_res.is_empty() {
-                                stage.send_now(&caps, [(alpha_key.clone(), join_res)], |cap, part| {
-                                    output.session(cap).give_container(part)
+                                stage.send_now(&caps, [(alpha_key.clone(), join_res)], |emit_cap, part| {
+                                    output.session(emit_cap).give_container(part)
                                 });
                             }
                         }
@@ -1179,7 +1178,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                         if caps.is_empty() {
                             debug_assert!(false, "cross_product: emission from an empty owed set");
                         }
-                        results.flush_partitioned(&caps, |cap, part| output.session(cap).give_container(part));
+                        results.flush_partitioned(&caps, |emit_cap, part| output.session(emit_cap).give_container(part));
                     }
 
                     // GC: an entry at time-point tp is only read, or dedup-written,
@@ -1334,7 +1333,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                         if caps.is_empty() {
                             debug_assert!(false, "cross_product: emission from an empty owed set");
                         }
-                        results.flush_partitioned(&caps, |cap, part| output.session(cap).give_container(part));
+                        results.flush_partitioned(&caps, |emit_cap, part| output.session(emit_cap).give_container(part));
                     }
 
                     // GC: an entry at time-point tp is only read, or dedup-written,
@@ -1496,13 +1495,13 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                             if let Some(anti_sats_beta) = beta_stash.get_mut(&beta_key) {
                                 let join_res = anti_sats_beta.anti_join(tmp_res);
                                 if !join_res.is_empty() {
-                                    stage.send_now(&caps, [(tuple, join_res)], |cap, part| {
-                                        output.session(cap).give_container(part)
+                                    stage.send_now(&caps, [(tuple, join_res)], |emit_cap, part| {
+                                        output.session(emit_cap).give_container(part)
                                     });
                                 }
                             } else {
-                                stage.send_now(&caps, [(tuple, tmp_res)], |cap, part| {
-                                    output.session(cap).give_container(part)
+                                stage.send_now(&caps, [(tuple, tmp_res)], |emit_cap, part| {
+                                    output.session(emit_cap).give_container(part)
                                 });
                             }
                         }
@@ -1557,8 +1556,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                             if join_res.is_empty() {
                                 continue;
                             }
-                            stage.send_now(&caps, [(alpha_key.clone(), join_res)], |cap, part| {
-                                output.session(cap).give_container(part)
+                            stage.send_now(&caps, [(alpha_key.clone(), join_res)], |emit_cap, part| {
+                                output.session(emit_cap).give_container(part)
                             });
                         }
                     }
@@ -1608,8 +1607,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                             if join_res.is_empty() {
                                 continue;
                             }
-                            stage.send_now(&caps, [(alpha_key.clone(), join_res)], |cap, part| {
-                                output.session(cap).give_container(part)
+                            stage.send_now(&caps, [(alpha_key.clone(), join_res)], |emit_cap, part| {
+                                output.session(emit_cap).give_container(part)
                             });
                         }
                     }
@@ -1800,8 +1799,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
 
                             let join_res = beta.anti_join(tmp_res);
                             if !join_res.is_empty() {
-                                stage.send_now(&caps, [(tuple, join_res)], |cap, part| {
-                                    output.session(cap).give_container(part)
+                                stage.send_now(&caps, [(tuple, join_res)], |emit_cap, part| {
+                                    output.session(emit_cap).give_container(part)
                                 });
                             }
                         }
@@ -1852,8 +1851,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
 
                             let join_res = beta.anti_join(tmp_res);
                             if !join_res.is_empty() {
-                                stage.send_now(&caps, [(alpha_key.clone(), join_res)], |cap, part| {
-                                    output.session(cap).give_container(part)
+                                stage.send_now(&caps, [(alpha_key.clone(), join_res)], |emit_cap, part| {
+                                    output.session(emit_cap).give_container(part)
                                 });
                             }
                         }
@@ -1901,8 +1900,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
 
                             let join_res = beta.anti_join(tmp_res);
                             if !join_res.is_empty() {
-                                stage.send_now(&caps, [(alpha_key.clone(), join_res)], |cap, part| {
-                                    output.session(cap).give_container(part)
+                                stage.send_now(&caps, [(alpha_key.clone(), join_res)], |emit_cap, part| {
+                                    output.session(emit_cap).give_container(part)
                                 });
                             }
                         }

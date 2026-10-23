@@ -238,7 +238,7 @@ pub fn lazy_neg_since_join<'scope>(
                 // aggregation) is notified at an undated time point only by
                 // a stamp at it.
                 if !verdicts.is_empty() {
-                    stage.send_now(&caps, verdicts, |cap, part| output.session(cap).give_container(part));
+                    stage.send_now(&caps, verdicts, |emit_cap, part| output.session(emit_cap).give_container(part));
                 }
             }
 

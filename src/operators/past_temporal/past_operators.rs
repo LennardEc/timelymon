@@ -658,7 +658,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // stretches, a batch spanning two of them has no single
                     // covering element, so each part mints from the element
                     // of its own stretch.
-                    results.flush_partitioned(&caps, |cap, part| output.session(cap).give_container(part));
+                    results.flush_partitioned(&caps, |emit_cap, part| output.session(emit_cap).give_container(part));
 
                     // Clean-up, after this activation's emissions: the keys
                     // whose due window the settled set of the inputs, the time
@@ -863,7 +863,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // stretches, a batch spanning two of them has no single
                     // covering element, so each part mints from the element
                     // of its own stretch.
-                    results.flush_partitioned(&caps, |cap, part| output.session(cap).give_container(part));
+                    results.flush_partitioned(&caps, |emit_cap, part| output.session(emit_cap).give_container(part));
 
                     // Clean-up, after this activation's emissions: the keys
                     // whose due window the settled set of the inputs, the time
@@ -1189,7 +1189,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                     // One partitioned emission for BOTH passes: a batch spanning
                     // two islands has no single covering element.
-                    results.flush_partitioned(&caps, |cap, part| output.session(cap).give_container(part));
+                    results.flush_partitioned(&caps, |emit_cap, part| output.session(emit_cap).give_container(part));
 
                     // Clean-up of the SINCE state, after this activation's
                     // releases and emissions: the keys whose due window the
@@ -1541,12 +1541,14 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             CleanUp::Keep == agg.release(tp, tup.clone(), &mut results)
                         });
 
-                        // Emission from the owed set: an arrival-minted
-                        // island mints a re-surfaced round's tp EXACTLY when
-                        // it can; otherwise the single cover clamps to the
+                        // Emission from the owed set: the open capability a
+                        // feedback arrival mints (`CycleInputs::mint`) covers
+                        // every time point the arrival can cause, so a
+                        // re-surfaced round's batch goes out under it
+                        // unclamped; otherwise the single cover clamps to the
                         // tail, which is the old `.max(floor)` terminal-emission
                         // waiver, unchanged.
-                        if !results.flush_single_cover(&caps, |cap, part| output.session(cap).give_container(part)) {
+                        if !results.flush_single_cover(&caps, |emit_cap, part| output.session(emit_cap).give_container(part)) {
                             debug_assert!(false, "since_agg_let_past: emission from an empty owed set");
                         }
                     }
@@ -1694,7 +1696,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 results.clear();
                             }
                         } else {
-                            results.flush_partitioned(&caps, |cap, part| output.session(cap).give_container(part));
+                            results.flush_partitioned(&caps, |emit_cap, part| output.session(emit_cap).give_container(part));
                         }
                     });
 
@@ -1728,7 +1730,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 |emit_cap, part| output.session(emit_cap).give_container(part),
                             );
                         } else {
-                            results.flush_partitioned(&caps, |cap, part| output.session(cap).give_container(part));
+                            results.flush_partitioned(&caps, |emit_cap, part| output.session(emit_cap).give_container(part));
                         }
                     });
                     let ports = [data_frontier.frontier()];
@@ -1971,7 +1973,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // stretches, a batch spanning two of them has no single
                     // covering element, so each part mints from the element
                     // of its own stretch.
-                    results.flush_partitioned(&caps, |cap, part| output.session(cap).give_container(part));
+                    results.flush_partitioned(&caps, |emit_cap, part| output.session(emit_cap).give_container(part));
 
                     // Clean-up at the keys whose due window is settled; the
                     // agenda follows each visited key's slot (only the sweep
@@ -2154,7 +2156,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // stretches, a batch spanning two of them has no single
                     // covering element, so each part mints from the element
                     // of its own stretch.
-                    results.flush_partitioned(&caps, |cap, part| output.session(cap).give_container(part));
+                    results.flush_partitioned(&caps, |emit_cap, part| output.session(emit_cap).give_container(part));
 
                     // Downgrade after every emission of this activation to the
                     // owed HULLS: the dilated claims of the inputs' live
@@ -2405,7 +2407,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     //
                     // Partitioned: a batch spanning two islands has no single
                     // covering element, so each part mints from its own.
-                    results.flush_partitioned(&caps, |cap, part| output.session(cap).give_container(part));
+                    results.flush_partitioned(&caps, |emit_cap, part| output.session(emit_cap).give_container(part));
 
                     // GC only for finite intervals: an infinite Once must keep its earliest
                     // satisfactions and their obs_seq entries live forever (mirrors
@@ -2706,12 +2708,14 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             CleanUp::Keep == agg.release(tp, tup.clone(), &mut results)
                         });
 
-                        // Emission from the owed set: an arrival-minted
-                        // island mints a re-surfaced round's tp EXACTLY when
-                        // it can; otherwise the single cover clamps to the
+                        // Emission from the owed set: the open capability a
+                        // feedback arrival mints (`CycleInputs::mint`) covers
+                        // every time point the arrival can cause, so a
+                        // re-surfaced round's batch goes out under it
+                        // unclamped; otherwise the single cover clamps to the
                         // tail, which is the old `.max(floor)` terminal-emission
                         // waiver, unchanged.
-                        if !results.flush_single_cover(&caps, |cap, part| output.session(cap).give_container(part)) {
+                        if !results.flush_single_cover(&caps, |emit_cap, part| output.session(emit_cap).give_container(part)) {
                             debug_assert!(false, "once_agg_let_past: emission from an empty owed set");
                         }
                     }
@@ -3014,7 +3018,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // stretches, a batch spanning two of them has no single
                     // covering element, so each part mints from the element
                     // of its own stretch.
-                    results.flush_partitioned(&caps, |cap, part| output.session(cap).give_container(part));
+                    results.flush_partitioned(&caps, |emit_cap, part| output.session(emit_cap).give_container(part));
 
                     // Clean-up, after the sweep has answered every pending beta
                     // it can: the keys whose due window the settled set of the
