@@ -49,6 +49,35 @@ fn a_window_read_before_its_beta_is_dated_reaches_up_once_it_is() {
     );
 }
 
+/// `UNDATED_BETA` with the beta of (7,8) at 1 too, dated from the start (line
+/// 4). As the anti-join's right operand the NOT UNTIL holds at 0 and 1, so
+/// of the two time points where A holds only 2 passes.
+const ANTI_JOIN_OVER_UNDATED_BETA: &str = "tp=0, ts=0
+tp=1, ts=1
+tp=3, ts=10
+A, tp=1, x0=7, x1=8
+>ELAPSED 0<
+>ELAPSED 1<
+A, tp=2, x0=7, x1=8
+tp=2, ts=5
+>ELAPSED 2<
+>ELAPSED 3<
+";
+
+/// The verdict at 1 that the right operand's window reaches only once the
+/// beta at 2 is dated keeps (7,8) at 1 out. Before, the window stayed
+/// short and the anti-join gave (7,8) at 1 as well. VeriMon gives (7,8) at
+/// 2 only.
+#[test]
+fn an_anti_join_keeps_out_what_a_window_reaches_once_its_beta_is_dated() {
+    check_stepped(
+        "A(x0,x1) AND NOT ((NOT B(x0,x1)) UNTIL [1,*) A(x0,x1))",
+        ANTI_JOIN_OVER_UNDATED_BETA,
+        &[(2, "(7,8)")],
+        &[],
+    );
+}
+
 /// The alphas of (7,8) at 0 and 2 and its beta at 1, a watermark that
 /// settles them (line 4), the timestamp of 3 and a watermark that settles it
 /// (line 6); then the beta of (5,5) at 4, a key not seen before (line 7),

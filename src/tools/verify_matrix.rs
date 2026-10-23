@@ -384,6 +384,7 @@ pub const MATRIX: &[MatrixEntry] = &[
         unbounded_as: Some("auto"),
         ..repo("nuntil-3", &[NegUntil], "(NOT A(x0,x1)) UNTIL [1,*) B(x0,x1)", S, T11, "tests/tp_eq_ts_binary.rs:64")
     },
+    repo("nuntil-4", &[NegUntil], "(NOT A(x0,x1)) UNTIL [2,5] B(x0,x1)", S, T11, "tests/tp_eq_ts_binary.rs:63"),
     nokia("nk-N3", &[NegUntil, Join, Projection], NOKIA_N3),
     wikimedia("wm-D18", &[NegUntil, Join, Projection], WM_D18, RC_1M, RC_LINES, "open_loop_both_week/formulas/D18"),
     // EVENTUALLY, finite
@@ -426,7 +427,7 @@ pub const MATRIX: &[MatrixEntry] = &[
     // an unbounded future right operand
     MatrixEntry {
         unbounded_as: Some("auto"),
-        ..repo("anti-5", &[AntiJoin, NegUntil], "A(x0,x1) AND NOT ((NOT B(x0,x1)) UNTIL [1,*) A(x0,x1))", S, T11, "STEP9_PLAN.md §5")
+        ..repo("anti-5", &[AntiJoin, NegUntil], "A(x0,x1) AND NOT ((NOT B(x0,x1)) UNTIL [1,*) A(x0,x1))", S, T11, "tests/neg_until_unbounded_window.rs:74")
     },
     nokia("nk-N7", &[AntiJoin, OnceFinite, Projection], NOKIA_N7),
     nokia("nk-N8", &[AntiJoin, OnceFinite, Projection], NOKIA_N8),
