@@ -473,7 +473,10 @@ fn split_ranges_by_set(
         .iter()
         .map(|r| transmission_range_to_interval(r))
         .collect();
-    covered.sort();
+    // By start: the merge below walks both lists upward. `Intervals`' derived
+    // order puts every `Literal` before every `Interval`, which parked the
+    // settled part of a range arriving with a later single time point.
+    covered.sort_by_key(|i| i.clone().minimum_of());
     let released = split_stash_by_set(&mut covered, settled);
     let to_tr = |v: Vec<Intervals>| -> Vec<TransmissionRange> {
         v.into_iter()

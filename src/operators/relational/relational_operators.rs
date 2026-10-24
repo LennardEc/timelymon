@@ -3569,10 +3569,9 @@ mod park_index_release {
         // the straggler settles
         let out = step(&[(10, MAX)], vec![], &mut store);
         assert_eq!(out, BTreeMap::from([(a.clone(), BTreeSet::from([3]))]));
-        // a range followed by a later single time point: an insert between
-        // two advances parks the settled 10 and 11 (`split_ranges_by_set`'s
-        // order), and the next advance releases them, as the walk did,
-        // although it settles only 14
+        // a range followed by a later single time point, inserted between two
+        // advances: its settled 10 and 11 go out at the insert, whatever order
+        // the ranges came in
         let out = step(&[(12, 12), (14, MAX)], vec![], &mut store);
         assert!(out.is_empty(), "{out:?}");
         let out = step(
@@ -3580,9 +3579,9 @@ mod park_index_release {
             vec![(a.clone(), vec![Multiple(10, 12), Single(15)])],
             &mut store,
         );
-        assert!(out.is_empty(), "{out:?}");
-        let out = step(&[(12, 12), (15, MAX)], vec![], &mut store);
         assert_eq!(out, BTreeMap::from([(a.clone(), BTreeSet::from([10, 11]))]));
+        let out = step(&[(12, 12), (15, MAX)], vec![], &mut store);
+        assert!(out.is_empty(), "{out:?}");
         let out = step(&[(16, MAX)], vec![], &mut store);
         assert_eq!(out, BTreeMap::from([(a.clone(), BTreeSet::from([12, 15]))]));
     }
