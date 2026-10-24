@@ -2319,8 +2319,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // first time point at or above s with a delivered timestamp.
                     //
                     // Purely ADDITIVE: it releases only what the scalar pass
-                    // cannot reach, and leaves `released_up_to` to that pass
-                    // (`release_range` advances it only on a prefix release).
+                    // cannot reach; each group's released set records the
+                    // window it releases (`release_range`), and the scalar
+                    // pass the prefix.
                     // An infinite window reaches back forever, so nothing above
                     // a live time-point is ever final and the whole pass is
                     // skipped -- the same reason `once_infinite` publishes no

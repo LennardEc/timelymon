@@ -16,7 +16,7 @@
 //! - The operator itself parks nothing: `results` is fully drained before the
 //!   downgrade in the same activation and the shared sequences emit eagerly
 //!   when ts knowledge completes, so no parked-min clamp is needed (contrast
-//!   until_agg's lowest_pending_tp).
+//!   the temporal aggregations' `AggregationTable::lowest_pending`).
 //! - GC: the two sides are MIN-COUPLED (joint_clean_up_cut) because each
 //!   side's stored intervals are probed by the OTHER side's emissions; a side
 //!   with no safe bound (infinite future) vetoes GC of both, like

@@ -276,7 +276,7 @@ impl GroupAggregationSeqs {
     ///
     /// `release_range(0, up_to)` is `release(up_to)` exactly, which is the
     /// property `release_range_from_zero_matches_release` pins: same emissions,
-    /// same order, same survivors, same `released_up_to`.
+    /// same order, same survivors, same released set.
     ///
     /// Partial aggregates split at both ends, mirroring `release`'s single-ended
     /// split: the part inside the window is emitted at its own positions and the
@@ -1394,9 +1394,9 @@ mod test {
         assert_eq!(correct, debug_result(&mut aggreg.sats));
     }
 
-    // released_up_to defense: released tps are final -- inserts at/below the
-    // release watermark are discarded, straddling ranges are truncated, and a
-    // one-tp remainder becomes Single(b) (never a degenerate Multiple(x,x)).
+    // Released time points are final: inserts at released ones are
+    // discarded, straddling ranges are truncated, and a one-tp remainder
+    // becomes Single(b) (never a degenerate Multiple(x,x)).
     #[test]
     fn released_time_points_clip_late_inserts() {
         use crate::progress::output::OutputStage;
@@ -1452,7 +1452,7 @@ mod test {
 
     /// The equivalence the whole change rests on: on a WELL-FORMED sequence,
     /// from 0 the range drain IS the prefix drain -- same emissions in the same
-    /// order, same survivors, same `released_up_to`. Checked at every cut point.
+    /// order, same survivors, same released set. Checked at every cut point.
     ///
     /// "Well-formed" is load-bearing and is NOT a modelling convenience: an
     /// adversarial differential over 504k random insert sequences found the two
@@ -1597,10 +1597,10 @@ mod test {
         );
     }
 
-    /// `released_up_to` means "everything at or below this is emitted", and late
-    /// inserts at or below it are DISCARDED. A range release that leaves a
-    /// prefix parked has not earned that claim; advancing it would silently drop
-    /// legitimate late data for the still-parked time-points.
+    /// The released set means "every time point in it is emitted", and late
+    /// inserts there are DISCARDED. A range release that leaves a prefix parked
+    /// has not earned that claim for the prefix; recording it would silently
+    /// drop legitimate late data for the still-parked time points.
     #[test]
     fn release_range_does_not_claim_a_parked_prefix_as_released() {
         use crate::progress::output::OutputStage;
