@@ -722,6 +722,10 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
             Pipeline,
             "Until finite",
             move |capability, _| {
+                // An unbounded window's notifications, one per message, which
+                // hold the output frontier back to the message until every
+                // input passes it. A bounded window keeps none: its capabilities
+                // are the owed set alone.
                 let mut notificator: FrontierNotificator<TDataTime> =
                     FrontierNotificator::default();
                 let mut notifier = NotificatorWithMemory::init();
@@ -757,9 +761,9 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         due.register_time(time.time());
                         if let Some(m) = TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))) {
                             named.name_range(m.lo, m.hi);
-                            // One notification for the message: the work it
-                            // wakes is monotone and clamped to the settled floor.
-                            notificator.notify_at(time.delayed(&TimePoint(m.hi), 0));
+                            if !gapped {
+                                notificator.notify_at(time.delayed(&TimePoint(m.hi), 0));
+                            }
                             // End-of-stream flush needs the highest registered tp
                             // (see since_agg): unregistered => releases up to 0 only.
                             notifier.register_time_points(m.lo, m.hi);
@@ -820,7 +824,9 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     lhs_input.for_each_time(|time, data| {
                         due.register_time(time.time());
                         if let Some((tp, _)) = time.time().bounds() {
-                            notificator.notify_at(time.delayed(&TimePoint(tp), 0));
+                            if !gapped {
+                                notificator.notify_at(time.delayed(&TimePoint(tp), 0));
+                            }
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 // The store refiles the key at its slot.
                                 alphas.upsert(&tuple, || init_overlap_free_partial_future(interval), |pseq, entry| {
@@ -844,7 +850,9 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     rhs_input.for_each_time(|time, data| {
                         due.register_time(time.time());
                         if let Some((tp, _)) = time.time().bounds() {
-                            notificator.notify_at(time.delayed(&TimePoint(tp), 0));
+                            if !gapped {
+                                notificator.notify_at(time.delayed(&TimePoint(tp), 0));
+                            }
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let key_assignments = rhs_key.gather(&tuple);
                                 // The store refiles the key at its slot.
@@ -984,12 +992,14 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     // `all` was read before the erosion.
                     due.clean(&all, &mut alphas, &mut obs_seq);
 
-                    // Drain pending notifications. With a finite window the
-                    // owed set published at the end of the activation is the
-                    // advance: it passes only what the erosion released, so
-                    // nothing stays parked outside it (test and checks builds
-                    // assert that after the downgrade). With an unbounded one
-                    // the release above advances the held capability.
+                    // Drain the notifications every input has passed (an
+                    // unbounded window's; a bounded one registers none). With a
+                    // finite window the owed set published at the end of the
+                    // activation is the advance: it passes only what the
+                    // erosion released, so nothing stays parked outside it (test
+                    // and checks builds assert that after the downgrade). With an
+                    // unbounded one the release above advances the held
+                    // capability.
                     notificator.for_each(&[&time_frontier, &lhs_frontier, &rhs_frontier], |_, _| {});
 
 
