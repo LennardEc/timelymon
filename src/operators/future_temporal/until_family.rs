@@ -14,7 +14,9 @@ use std::ops::Range;
 
 use crate::core::projection::Projection;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
-use crate::operators::data_structures::overlap_free_partial_sequences::future_until::overlap_free_partial_sequence::OverlapFreePartialSequencesFuture;
+use crate::operators::data_structures::overlap_free_partial_sequences::future_until::overlap_free_partial_sequence::{
+    init_overlap_free_partial_future, OverlapFreePartialSequencesFuture,
+};
 use crate::operators::due_clean::{DueClean, HistoryCut};
 use crate::operators::due_windows::DueWindows;
 use crate::operators::framework::{Cx, DueVisits, Emitted, Family, Sink};
@@ -33,11 +35,15 @@ pub(crate) struct Until {
     /// The key of a beta: its columns the alpha shares, in their order; a
     /// position past the tuple is left out.
     rhs_key: Projection,
+    /// The keys convert their parked betas (UNTIL; its aggregation's keep
+    /// them): at a due visit whose outcome is final, and at the end of the
+    /// stream.
+    flushes: bool,
 }
 
 impl Until {
-    pub(crate) fn new(interval: TimeInterval, rhs_key: Projection) -> Self {
-        Until { interval, rhs_key }
+    pub(crate) fn new(interval: TimeInterval, rhs_key: Projection, flushes: bool) -> Self {
+        Until { interval, rhs_key, flushes }
     }
 
     /// The due windows of a bounded UNTIL: every key filed under its due
@@ -61,11 +67,15 @@ impl Family for Until {
     /// The settled set of the time input and both data inputs.
     const INPUTS: InputSet = InputSet::DATA;
 
-    /// A key converts the parked betas left at the end of the stream, so a
-    /// due-window visit converts a parked beta whose outcome is final instead
-    /// of dropping it.
+    /// A flushing key converts the parked betas left at the end of the stream,
+    /// so a due-window visit converts a parked beta whose outcome is final
+    /// instead of dropping it.
     fn new_state(&self) -> Self::State {
-        flushing_until_key(self.interval)
+        if self.flushes {
+            flushing_until_key(self.interval)
+        } else {
+            init_overlap_free_partial_future(self.interval)
+        }
     }
 
     fn store_key<'t>(&self, port: Port, tuple: &'t Valuation) -> Cow<'t, Valuation> {
@@ -136,6 +146,9 @@ impl Family for Until {
     /// in the map's order, mirroring until_agg's release_all flush. The store
     /// refiles each key whose slot the flush moved.
     fn on_eos<K: Sink>(&self, store: &mut KeyedStore<Valuation, Self::State>, cx: &mut Cx<'_, Self::Due, K>) {
+        if !self.flushes {
+            return;
+        }
         store.for_each_mut(|_, state| {
             let emitted = state.flush_parked(cx.obs);
             cx.put_all(emitted);

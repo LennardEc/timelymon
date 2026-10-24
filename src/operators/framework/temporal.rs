@@ -195,12 +195,19 @@ impl<F: Family, K: Sink, P: Progress> TemporalOp<F, K, P> {
         // The end of the stream: what the keys still owe goes out under the
         // capabilities the previous activation's owed set left, before the
         // downgrade.
-        if self.end.eos == EosGate::WhileHeld && self.view.at_top() && self.progress.holds() {
+        let eos = match self.end.eos {
+            EosGate::Never => false,
+            EosGate::WhileHeld => self.view.at_top() && self.progress.holds(),
+            EosGate::Always => self.view.at_top(),
+        };
+        if eos {
             let TemporalOp { family, obs, store, due, clocks, ports, sink, stage, .. } = self;
             family.on_eos(store, &mut Cx::new(obs, due, clocks, ports, sink, stage));
+            self.sink.on_eos(&mut self.stage);
             self.progress.flush(&mut self.stage, &mut give);
         }
-        self.progress.publish(time, data, &self.view, &self.clocks, self.sink.pending_floor(), &mut self.obs);
+        let (pending, released) = (self.sink.pending_floor(), self.sink.take_released());
+        self.progress.publish(time, data, &self.view, &self.clocks, pending, released, &mut self.obs);
         // Activation-end check: the agenda files each key at its slot.
         #[cfg(debug_assertions)]
         self.store.check_coherent(self.name);

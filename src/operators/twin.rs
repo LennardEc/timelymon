@@ -83,6 +83,10 @@ pub(crate) enum TwinOperator {
     OnceAgg(TimeInterval, AggFunc),
     /// The closure `once_agg` replaced.
     OnceAggLegacy(TimeInterval, AggFunc),
+    /// `AGG x; (x UNTIL interval x)`: the alpha and the beta port.
+    UntilAgg(TimeInterval, AggFunc),
+    /// The closure the bounded `until_agg` replaced.
+    UntilAggClosure(TimeInterval, AggFunc),
     /// `x UNTIL interval x`, bounded: the alpha and the beta port.
     UntilFinite(TimeInterval),
     /// The closure `until_finite` replaced.
@@ -108,6 +112,8 @@ impl TwinOperator {
             | TwinOperator::NotUntilClosure(_)
             | TwinOperator::SinceAgg(..)
             | TwinOperator::SinceAggLegacy(..)
+            | TwinOperator::UntilAgg(..)
+            | TwinOperator::UntilAggClosure(..)
             | TwinOperator::UntilFinite(_)
             | TwinOperator::UntilFiniteLegacy(_) => {
                 &[Port::Alpha, Port::Beta]
@@ -245,6 +251,22 @@ pub(crate) fn run_twin(op: TwinOperator, script: &[(TwinStep, usize)], workers: 
                         drop(beta_stream);
                         let (r, x) = ("r".to_string(), "x".to_string());
                         alpha.once_agg_legacy(time_stream.broadcast(), &attrs, interval, default_options(), agg, r, x, vec![]).1
+                    }
+                    TwinOperator::UntilAgg(interval, agg) => {
+                        let alpha = alpha_stream.distribute_agg(LHS, &attrs, &attrs, &vec![]);
+                        let beta = beta_stream.distribute_agg(RHS, &attrs, &attrs, &vec![]);
+                        let (r, x) = ("r".to_string(), "x".to_string());
+                        alpha
+                            .until_agg(beta, time_stream.broadcast(), &attrs, &attrs, interval, default_options(), agg, r, x, vec![])
+                            .1
+                    }
+                    TwinOperator::UntilAggClosure(interval, agg) => {
+                        let alpha = alpha_stream.distribute_agg(LHS, &attrs, &attrs, &vec![]);
+                        let beta = beta_stream.distribute_agg(RHS, &attrs, &attrs, &vec![]);
+                        let (r, x) = ("r".to_string(), "x".to_string());
+                        alpha
+                            .until_agg_closure(beta, time_stream.broadcast(), &attrs, &attrs, interval, default_options(), agg, r, x, vec![])
+                            .1
                     }
                     TwinOperator::UntilFinite(interval) => {
                         let alpha =
@@ -601,6 +623,16 @@ mod tests {
         for interval in aggregation_windows() {
             for agg in [AggFunc::Cnt, AggFunc::Sum, AggFunc::Max] {
                 assert_twins(TwinOperator::OnceAgg(interval, agg), TwinOperator::OnceAggLegacy(interval, agg), 24);
+            }
+        }
+    }
+
+    #[test]
+    fn until_agg_matches_its_twin() {
+        for (a, b) in [(0, 2), (1, 3), (2, 5)] {
+            let interval = TimeInterval::new(a, TS::new(b));
+            for agg in [AggFunc::Cnt, AggFunc::Sum, AggFunc::Max] {
+                assert_twins(TwinOperator::UntilAgg(interval, agg), TwinOperator::UntilAggClosure(interval, agg), 30);
             }
         }
     }

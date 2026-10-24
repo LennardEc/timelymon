@@ -29,7 +29,7 @@ use crate::operators::data_structures::types::CleanUp::Keep;
 use crate::operators::non_temporal_shared_functions::{get_common_variables, split_keys};
 use crate::operators::operator_templates::past_operators_template::PastOperatorsTemplate;
 use crate::operators::framework::{
-    past_window_capability, Aggregate, DatedOrder, EndPath, EosGate, HullsProgress, SweepMode, TemporalOp, TimePath, Verdicts, VisitOrder, WalkRule,
+    past_window_capability, Aggregate, AggregateWindow, DatedOrder, EndPath, EosGate, HullsProgress, SweepMode, TemporalOp, TimePath, Verdicts, VisitOrder, WalkRule,
 };
 use crate::operators::past_temporal::once_due::OnceDue;
 #[cfg(test)]
@@ -1220,7 +1220,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                 let progress = HullsProgress::new(capability, interval, cycle, &[], PastHulls::default());
                 let family = Since::new(interval, rhs_key);
                 let due = SinceDue::new(interval);
-                let sink = Aggregate::new(agg_f, group_key, term_index, erosion, false);
+                let sink = Aggregate::new(agg_f, group_key, term_index, AggregateWindow::Past { erosion }, false, None);
                 let mut op = TemporalOp::new("since_agg", family, due, path, end, obs, sink, progress);
                 move |(time_input, time_frontier), (lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
                     time_input.for_each_time(|time, data| {
@@ -2285,7 +2285,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
             let due = (!interval.is_infinite()).then(|| OnceDue::new(interval));
             // A sweep reaches many keys of a group: their terms are merged once
             // per group at its end.
-            let sink = Aggregate::new(agg_f, group_key, term_index, erosion, true);
+            let sink = Aggregate::new(agg_f, group_key, term_index, AggregateWindow::Past { erosion }, true, None);
             let mut op = TemporalOp::new("once_agg", Once::new(interval, true), due, path, end, obs, sink, progress);
             move |(data_input, data_frontier), (time_input, time_frontier), output| {
                 time_input.for_each_time(|time, data| {

@@ -10,6 +10,7 @@ use timely::dataflow::operators::CapabilitySet;
 use timely::progress::frontier::AntichainRef;
 
 use crate::core::high_water::{AllInputs, DataInputs, HighWater, TimeInput};
+use crate::core::run::Run;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::skipped_sweep::SweepState;
 use crate::operators::start_rule::StartRule;
@@ -226,10 +227,17 @@ pub(crate) trait Sink {
         _clocks: &Clocks,
     ) {
     }
+    /// The end of the stream (`EosGate`): what the sink still holds.
+    fn on_eos(&mut self, _stage: &mut OutputStage) {}
     /// The lowest time point the sink still holds a verdict at, which the
     /// progress keeps owed.
     fn pending_floor(&self) -> Option<usize> {
         None
+    }
+    /// The stretches the sink's release passed in this activation, taken out
+    /// (`Entitlement::Released`).
+    fn take_released(&mut self) -> Vec<Run> {
+        Vec::new()
     }
     /// After the downgrade, with the capabilities still held.
     fn check_held(&self, _caps: &CapabilitySet<TDataTime>) {}

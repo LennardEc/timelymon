@@ -30,7 +30,7 @@ use crate::core::projection::{OutOfRange, Projection};
 use crate::core::run::Run;
 use crate::progress::frontiers::{Frontiers, InputSet, Port};
 use crate::operators::framework::{
-    DatedOrder, EndPath, Eos, EosGate, FromStart, RuleFloorProgress, SweepMode, TemporalOp, TimePath, Verdicts, VisitOrder,
+    Aggregate, AggregateWindow, DatedOrder, EndPath, Entitlement, Eos, EosGate, FromStart, RuleFloorProgress, SweepMode, TemporalOp, TimePath, Verdicts, VisitOrder,
     WalkRule,
 };
 use crate::operators::future_temporal::until_family::Until;
@@ -78,6 +78,20 @@ pub trait FutureOperators<'scope, T: Timestamp> {
     ) -> MonitorReturn<'scope, T>;
 
     fn until_agg(
+        self,
+        rhs_stream: MonitorStream<'scope, T>,
+        time_stream: TimeStream<'scope, T>,
+        lhs_attrs: &Vec<String>,
+        rhs_attrs: &Vec<String>,
+        interval: TimeInterval,
+        options: OperatorOptions,
+        agg_f: AggFunc,
+        result_var: String,
+        term: String,
+        group_by: Vec<String>,
+    ) -> MonitorReturn<'scope, T>;
+
+    fn until_agg_closure(
         self,
         rhs_stream: MonitorStream<'scope, T>,
         time_stream: TimeStream<'scope, T>,
@@ -189,9 +203,9 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
             Pipeline,
             "Until finite",
             move |capability, _| {
-                let family = Until::new(interval, rhs_key);
+                let family = Until::new(interval, rhs_key, true);
                 let due = family.due();
-                let progress = RuleFloorProgress::new(capability, interval, Eos::Time);
+                let progress = RuleFloorProgress::new(capability, interval, Eos::Time, Entitlement::CutOff);
                 let mut op = TemporalOp::new("until_finite", family, due, path, end, obs, Verdicts, progress);
                 move |(time_input, time_frontier), (lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
                     time_input.for_each_time(|time, data| {
@@ -667,6 +681,94 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
     }
 
     fn until_agg(
+        self,
+        rhs_stream: MonitorStream<'scope, TDataTime>,
+        time_stream: TimeStream<'scope, TDataTime>,
+        lhs_attrs: &Vec<String>,
+        rhs_attrs: &Vec<String>,
+        interval: TimeInterval,
+        options: OperatorOptions,
+        agg_f: AggFunc,
+        result_var: String,
+        term: String,
+        group_by: Vec<String>,
+    ) -> MonitorReturn<'scope, TDataTime> {
+        // An unbounded window has no bounded downward reach, so it holds a
+        // min-stamped capability, not an owed set (see `until_agg_closure`).
+        if interval.is_infinite() {
+            return self.until_agg_closure(
+                rhs_stream, time_stream, lhs_attrs, rhs_attrs, interval, options, agg_f, result_var, term, group_by,
+            );
+        }
+        let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
+        let rhs_key = Projection::new(rhs_index_location, rhs_attrs.len(), OutOfRange::Skip);
+        // tp = ts: the per-time-message sweep and the agenda that steers it
+        // are skipped (see `skipped_sweep`); test builds still run the sweep
+        // and check that it would not have changed a key. Many keys fold into
+        // one group's aggregate, so SUM and AVG visit every key in the map's
+        // order (`Aggregate::order_sensitive`). A timestamp is filed with the
+        // due windows after the sweep.
+        let sweep = if options.tp_eq_ts() { SweepMode::Identity { check: cfg!(test) } } else { SweepMode::Sweep };
+        let path = TimePath { dated: DatedOrder::AfterWalk, sweep, walk: WalkRule::FullAtZero, agenda: !options.tp_eq_ts() };
+        // The due visit runs after the release and before the flush; once
+        // every input is at the top, every aggregate still held goes out.
+        let end = EndPath { cut_at_ceiling: false, visit: VisitOrder::BeforeFlush, eos: EosGate::Always };
+        let obs = ObservationSequence::new(options.lookup());
+
+        let group_by_indices = get_group_by_indices(&rhs_attrs, &group_by);
+        let term_index = get_term_index(&rhs_attrs, term.clone()).unwrap();
+        let mut new_attrs = split_keys(rhs_attrs.clone(), &group_by_indices).0;
+        new_attrs.insert(0, result_var);
+        // The group of a tuple: its group-by columns, in the order of
+        // `group_by`; a position past the tuple panics.
+        let group_key = Projection::new(group_by_indices, rhs_attrs.len(), OutOfRange::Panic);
+
+        let output_stream = self.future_ternary_frontier(
+            rhs_stream,
+            time_stream,
+            Pipeline,
+            Pipeline,
+            Pipeline,
+            "Until finite",
+            move |capability, _| {
+                // The keys keep their parked betas (no flush): a position's
+                // aggregate is released once its whole window is settled.
+                let family = Until::new(interval, rhs_key, false);
+                let due = family.due();
+                // DUAL EROSION: over a settled stretch [s, e] a parked position
+                // is final when its whole window lies at or below e.
+                let window = AggregateWindow::Future { b: interval.get_raw_end() };
+                let sink = Aggregate::new(agg_f, group_key, term_index, window, false, None);
+                // The owed set is the complement of what the erosion released:
+                // the floor passes a position only in the activation that
+                // emitted its parked verdicts.
+                let progress = RuleFloorProgress::new(capability, interval, Eos::Time, Entitlement::Released);
+                let mut op = TemporalOp::new("until_agg", family, due, path, end, obs, sink, progress);
+                move |(time_input, time_frontier), (lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
+                    time_input.for_each_time(|time, data| {
+                        op.on_time(time.time(), TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))));
+                    });
+                    lhs_input.for_each_time(|time, data| {
+                        op.on_data(Port::Alpha, &time, data.flat_map(|d| d.drain(..)));
+                    });
+                    rhs_input.for_each_time(|time, data| {
+                        op.on_data(Port::Beta, &time, data.flat_map(|d| d.drain(..)));
+                    });
+                    op.end_activation(
+                        time_frontier.frontier(),
+                        &[lhs_frontier.frontier(), rhs_frontier.frontier()],
+                        |cap, part| output.session(cap).give_container(part),
+                    );
+                }
+            },
+        );
+
+        (new_attrs, output_stream)
+    }
+
+    /// The UNTIL aggregation as one closure for both windows: the operator of an
+    /// unbounded window, and the twin (`operators::twin`) of the bounded one.
+    fn until_agg_closure(
         self,
         rhs_stream: MonitorStream<'scope, TDataTime>,
         time_stream: TimeStream<'scope, TDataTime>,
@@ -1253,7 +1355,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                 let due = family.due();
                 // tp = ts: a verdict lies at or before its beta; below the
                 // trace's lowest known time point it waits (`FromStart`).
-                let progress = RuleFloorProgress::new(capability, interval, Eos::Time);
+                let progress = RuleFloorProgress::new(capability, interval, Eos::Time, Entitlement::CutOff);
                 let mut op = TemporalOp::new("eventually_finite", family, due, path, end, obs, FromStart::new(), progress);
                 move |(time_input, time_frontier), (data_input, data_frontier), output| {
                     time_input.for_each_time(|time, data| {
@@ -1970,7 +2072,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                 // settled on all three planes is so a fortiori, so everything
                 // the entitlement releases was emitted in this activation or
                 // earlier.
-                let progress = RuleFloorProgress::new(capability, interval, Eos::Data);
+                let progress = RuleFloorProgress::new(capability, interval, Eos::Data, Entitlement::CutOff);
                 let mut op = TemporalOp::new("neg_until", family, due, path, end, obs, FromStart::new(), progress);
                 move |(time_input, time_frontier), (lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
                     time_input.for_each_time(|time, data| {

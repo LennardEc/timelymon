@@ -6,6 +6,7 @@ use timely::dataflow::operators::{Capability, CapabilitySet, InputCapability};
 use timely::progress::frontier::AntichainRef;
 
 use super::family::Clocks;
+use crate::core::run::Run;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::future_temporal::future_shared_functionalities::release_cut_off;
 use crate::operators::past_temporal::past_operators::PastHulls;
@@ -24,8 +25,9 @@ pub(crate) trait Progress {
     fn flush(&self, stage: &mut OutputStage, give: impl FnMut(&Capability<TDataTime>, &mut Vec<TransmissionType>));
     /// Last in an activation: the capabilities go down to what is still owed.
     /// `view` is the inputs' settled set as the due visit read it; `pending`
-    /// is the lowest time point the sink still holds a verdict at, which
-    /// stays owed.
+    /// is the lowest time point the sink still holds a verdict at, and
+    /// `released` the stretches its release passed in this activation.
+    #[allow(clippy::too_many_arguments)]
     fn publish<'f>(
         &mut self,
         time: AntichainRef<'f, TDataTime>,
@@ -33,6 +35,7 @@ pub(crate) trait Progress {
         view: &TimedView,
         clocks: &Clocks,
         pending: Option<usize>,
+        released: Vec<Run>,
         obs: &mut ObservationSequence,
     );
     /// The capabilities held.
@@ -114,6 +117,7 @@ impl Progress for HullsProgress {
         _view: &TimedView,
         _clocks: &Clocks,
         pending: Option<usize>,
+        _released: Vec<Run>,
         obs: &mut ObservationSequence,
     ) {
         self.hulls.owed(
@@ -146,6 +150,19 @@ pub(crate) struct RuleFloorProgress {
     floor: RuleFloor,
     interval: TimeInterval,
     eos: Eos,
+    entitlement: Entitlement,
+}
+
+/// What the rule floor releases.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Entitlement {
+    /// What the safe cut-off entitles over the settled stretches: for an
+    /// operator that emits what it computes in the same activation.
+    CutOff,
+    /// Exactly the stretches the sink's release passed (an aggregation that
+    /// parks its verdicts): the floor passes a position only in the
+    /// activation that emitted what was parked there.
+    Released,
 }
 
 /// Which clock's end is the end of the stream.
@@ -158,12 +175,13 @@ pub(crate) enum Eos {
 }
 
 impl RuleFloorProgress {
-    pub(crate) fn new(capability: Capability<TDataTime>, interval: TimeInterval, eos: Eos) -> Self {
+    pub(crate) fn new(capability: Capability<TDataTime>, interval: TimeInterval, eos: Eos, entitlement: Entitlement) -> Self {
         RuleFloorProgress {
             caps: CapabilitySet::from_elem(capability),
             floor: RuleFloor::default(),
             interval,
             eos,
+            entitlement,
         }
     }
 }
@@ -186,15 +204,35 @@ impl Progress for RuleFloorProgress {
         view: &TimedView,
         clocks: &Clocks,
         pending: Option<usize>,
+        released: Vec<Run>,
         obs: &mut ObservationSequence,
     ) {
-        let b = self.interval.get_raw_end();
-        self.floor.absorb(view.cut(match self.eos {
-            Eos::Time => clocks.time.eos(),
-            Eos::Data => clocks.data.eos(),
-        }).settled_stretches(), |hi| release_cut_off(hi, b, obs));
+        match self.entitlement {
+            Entitlement::CutOff => {
+                let b = self.interval.get_raw_end();
+                let eos = match self.eos {
+                    Eos::Time => clocks.time.eos(),
+                    Eos::Data => clocks.data.eos(),
+                };
+                self.floor.absorb(view.cut(eos).settled_stretches(), |hi| release_cut_off(hi, b, obs));
+            }
+            Entitlement::Released => {
+                for run in released {
+                    self.floor.release(run);
+                }
+            }
+        }
         let owed = self.floor.owed(view.drained());
-        owed.ensure_covers(pending);
+        // Invariant probe on the published floor (env-gated): nothing the sink
+        // holds may lie below it.
+        if self.entitlement == Entitlement::CutOff && crate::core::diag::diag().park_probe {
+            let floor = owed.guaranteed().iter().filter_map(|e| e.bounds()).map(|(lo, _)| lo).min();
+            if let (Some(parked), Some(floor)) = (pending, floor) {
+                if parked < floor {
+                    eprintln!("[PARK-VIOLATION] parked_min={parked} < published_floor={floor} owed={:?}", owed.guaranteed());
+                }
+            }
+        }
         owed.downgrade(&mut self.caps);
     }
 
