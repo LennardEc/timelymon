@@ -11,6 +11,8 @@ pub mod quantifiers;
 mod range_insert_test;
 #[cfg(test)]
 mod range_sweep_test;
+#[cfg(test)]
+pub(crate) mod twin;
 pub mod relational;
 pub mod skipped_sweep;
 pub mod source;
