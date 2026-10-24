@@ -28,7 +28,8 @@ use crate::operators::data_structures::types::CleanUp::Keep;
 use crate::operators::non_temporal_shared_functions::{get_common_variables, split_keys};
 use crate::operators::operator_templates::past_operators_template::PastOperatorsTemplate;
 use crate::operators::past_temporal::once_due::{self, OnceDue};
-use crate::operators::past_temporal::since_due::{moved_down, SinceDue};
+use crate::operators::due_windows::reach::moved_down;
+use crate::operators::past_temporal::since_due::SinceDue;
 use crate::operators::past_temporal::past_shared_functionalities::{
     once_message_selector, once_message_selector_in_letpast, since_message_selector,
 };

@@ -84,35 +84,18 @@
 //! shares.
 
 use crate::building_blocks::state_cleaner_data_structures::due_index::{DueWindow, Finish};
-use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
+use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::OverlapFreePartialSequencesPast as NegSinceSeq;
 use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_types::SinceDueState;
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::OverlapFreePartialSequencesPast as SinceSeq;
 use crate::operators::data_structures::types::CleanUp;
-use crate::operators::due_clean::{
-    dated_at_or_below, finish_by_ts, start_by_ts, ts_bounds, DueClean, DueSeq, DueStates, PastHistoryCut,
-};
+use crate::operators::due_clean::{dated_at_or_below, DueClean, DueSeq, DueStates, PastHistoryCut};
+use crate::operators::due_windows::reach;
+use crate::operators::due_windows::DueWindows;
 use crate::parser::formula_syntax_tree::Constant;
 use crate::progress::settled::{SettledCut, TimedView};
 use crate::timeunits::TimeInterval;
 use crate::types::TDataTime;
-
-/// The first time point whose beta can reach `tp` under a window ending at b:
-/// the one after the last time point dated before `lo(tp) - b`.
-fn reach_down(obs_seq: &mut ObservationSequence, tp: usize, b: usize) -> usize {
-    let lo = ts_bounds(obs_seq, tp).0;
-    start_by_ts(obs_seq, lo.saturating_sub(b))
-}
-
-/// The last time point `tp`'s beta reaches under a window ending at b: the one
-/// before the first time point dated past `hi(tp) + b`; unknown until one is,
-/// which can happen once a time point is dated `lo(tp) + b + 1` or later.
-fn reach_up(obs_seq: &mut ObservationSequence, tp: usize, b: usize) -> Finish {
-    match ts_bounds(obs_seq, tp) {
-        (_, Some(hi)) => finish_by_ts(obs_seq, hi + b),
-        (lo, None) => Finish::Unknown { wake: lo + b + 1 },
-    }
-}
 
 /// The due window of a key with state `state` (module doc); `None` when it
 /// holds nothing. A breaker below an item raises its start to the breaker: no
@@ -150,16 +133,16 @@ pub(crate) fn window(state: &SinceDueState, obs_seq: &mut ObservationSequence) -
     match state.window_end {
         Some(b) => {
             if let (Some(out), Some(top)) = (state.first_out, state.first_top) {
-                let s = reach_down(obs_seq, out, b);
+                let s = reach::down(obs_seq, out, b);
                 let s = broken(obs_seq, s, state.out_breaker);
-                add(s, Some(reach_up(obs_seq, top, b)));
+                add(s, Some(reach::up(obs_seq, top, b)));
             }
             if let Some((tp, _)) = state.first_parked {
-                let f = reach_up(obs_seq, tp, b);
+                let f = reach::up(obs_seq, tp, b);
                 add(tp, Some(f));
             }
             if let Some(k) = state.first_alpha {
-                let s = reach_down(obs_seq, k, b);
+                let s = reach::down(obs_seq, k, b);
                 let s = broken(obs_seq, s, state.alpha_breaker);
                 add(s, removable(k).then_some(Finish::At(k)));
             }
@@ -181,16 +164,6 @@ pub(crate) fn window(state: &SinceDueState, obs_seq: &mut ObservationSequence) -
     let start = start?;
     let finish = finish.unwrap_or(Finish::At(state.first_alpha.unwrap_or(start).max(start)));
     Some(DueWindow { start, finish })
-}
-
-/// Whether an alpha insert moved a key's first alpha from `before` down to
-/// `after` (or gave it its first one): the key's window may start lower.
-pub(crate) fn moved_down(before: Option<usize>, after: Option<usize>) -> bool {
-    match (before, after) {
-        (Some(b), Some(a)) => a < b,
-        (None, Some(_)) => true,
-        _ => false,
-    }
 }
 
 /// Where a visit applies the clean-up rule: the last time point of the settled
@@ -265,8 +238,7 @@ impl DueSeq for dyn NegSinceSeq {
 /// Clean-up of a SINCE, NOT SINCE or SINCE aggregation operator through due
 /// windows (module doc).
 pub(crate) struct SinceDue {
-    due: DueClean,
-    history: PastHistoryCut,
+    windows: DueWindows<PastHistoryCut>,
 }
 
 impl SinceDue {
@@ -281,17 +253,17 @@ impl SinceDue {
     }
 
     fn with(due: DueClean, interval: TimeInterval) -> Self {
-        Self { due, history: PastHistoryCut::new(interval) }
+        Self { windows: DueWindows::new(due, PastHistoryCut::new(interval)) }
     }
 
     pub(crate) fn register_time(&mut self, time: &TDataTime) {
-        self.due.register_time(time);
+        self.windows.register_time(time);
     }
 
     /// A new key: file it under the window of its state.
     pub(crate) fn file(&mut self, key: Vec<Constant>, state: &SinceDueState, obs_seq: &mut ObservationSequence) {
         let window = window(state, obs_seq);
-        self.due.file(key, window);
+        self.windows.file(key, window);
     }
 
     /// The key now holds the items of `state` (a beta insert's subscriber, a
@@ -299,7 +271,7 @@ impl SinceDue {
     /// them where they start or end earlier.
     pub(crate) fn lower(&mut self, key: &Vec<Constant>, state: &SinceDueState, obs_seq: &mut ObservationSequence) {
         if let Some(window) = window(state, obs_seq) {
-            self.due.lower(key, window);
+            self.windows.lower(key, window);
         }
     }
 
@@ -315,10 +287,10 @@ impl SinceDue {
     ) {
         let first = state.first_alpha.unwrap_or(tp).min(tp);
         let start = match state.window_end {
-            Some(b) => reach_down(obs_seq, first, b),
+            Some(b) => reach::down(obs_seq, first, b),
             None => 0,
         };
-        self.due.lower(key, DueWindow::new(start.min(tp), tp));
+        self.windows.lower(key, DueWindow::new(start.min(tp), tp));
     }
 
     /// A time point was dated with `ts`: file the keys whose window end can
@@ -329,7 +301,7 @@ impl SinceDue {
         states: &mut impl DueStates<S>,
         obs_seq: &mut ObservationSequence,
     ) {
-        self.due.dated(ts, states, obs_seq);
+        self.windows.dated(ts, states, obs_seq);
     }
 
     /// Visit the keys whose window the settled set of the inputs covers, the
@@ -342,12 +314,7 @@ impl SinceDue {
         states: &mut impl DueStates<S>,
         obs_seq: &mut ObservationSequence,
     ) {
-        let Some(cut) = self.due.clean(view, states, obs_seq) else {
-            return;
-        };
-        if let Some(bound) = self.history.bound(&self.due, &cut, obs_seq) {
-            obs_seq.clean_up_ts(bound);
-        }
+        self.windows.clean(view, states, obs_seq);
     }
 
     /// `clean` under the frontiers `fs`, the time input's first, for the
@@ -359,19 +326,20 @@ impl SinceDue {
         states: &mut impl DueStates<S>,
         obs_seq: &mut ObservationSequence,
     ) {
-        self.clean(&TimedView::read(fs), states, obs_seq);
+        self.windows.clean_frontiers(fs, states, obs_seq);
     }
 
     /// Number of keys held; equals the operator's key count between cleans.
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
-        self.due.len()
+        self.windows.len()
     }
 }
 
 #[cfg(test)]
 mod since_due_tests {
-    use super::{moved_down, window, SinceDue};
+    use super::{window, SinceDue};
+    use crate::operators::due_windows::reach::moved_down;
     use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_types::SinceDueState;
     use crate::building_blocks::fast_hash::FastMap as HashMap;
     use crate::building_blocks::state_cleaner_data_structures::due_index::{DueWindow, Finish};

@@ -77,6 +77,7 @@ use crate::operators::data_structures::observation_sequence::{
 use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::OverlapFreeSequencesPast as OnceSeq;
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::due_clean::{ts_bounds, DueClean, DueSeq, DueStates, PastHistoryCut};
+use crate::operators::due_windows::DueWindows;
 use crate::parser::formula_syntax_tree::Constant;
 use crate::progress::settled::{SettledCut, TimedView};
 use crate::timeunits::TimeInterval;
@@ -226,26 +227,25 @@ fn moved_down(before: Mark, after: Mark) -> bool {
 
 /// Clean-up of a bounded ONCE operator through due windows (module doc).
 pub(crate) struct OnceDue {
-    due: DueClean,
-    history: PastHistoryCut,
+    windows: DueWindows<PastHistoryCut>,
 }
 
 impl OnceDue {
     /// For a bounded window.
     pub(crate) fn new(interval: TimeInterval) -> Self {
         debug_assert!(!interval.is_infinite(), "once due: unbounded window");
-        Self { due: DueClean::new(interval), history: PastHistoryCut::new(interval) }
+        Self { windows: DueWindows::new(DueClean::new(interval), PastHistoryCut::new(interval)) }
     }
 
     pub(crate) fn register_time(&mut self, time: &TDataTime) {
-        self.due.register_time(time);
+        self.windows.register_time(time);
     }
 
     /// A new key holds its first betas: file it under the window of its first
     /// run.
     pub(crate) fn file(&mut self, key: Vec<Constant>, seq: &dyn OnceSeq, obs_seq: &mut ObservationSequence) {
-        let window = window_of(seq, obs_seq).map(|w| self.due.filed(w, first_read(seq)));
-        self.due.file(key, window);
+        let window = window_of(seq, obs_seq).map(|w| self.windows.filed(w, first_read(seq)));
+        self.windows.file(key, window);
     }
 
     /// The key's state changed (betas inserted, or an update placed parked
@@ -262,7 +262,7 @@ impl OnceDue {
             return;
         }
         if let Some(window) = window_of(seq, obs_seq) {
-            self.due.lower(key, self.due.filed(window, first_read(seq)));
+            self.windows.lower(key, self.windows.filed(window, first_read(seq)));
         }
     }
 
@@ -274,7 +274,7 @@ impl OnceDue {
         betas: &mut impl DueStates<dyn OnceSeq>,
         obs_seq: &mut ObservationSequence,
     ) {
-        self.due.dated(ts, betas, obs_seq);
+        self.windows.dated(ts, betas, obs_seq);
     }
 
     /// Visit the keys whose window the settled set of the inputs covers, the
@@ -286,12 +286,7 @@ impl OnceDue {
         betas: &mut impl DueStates<dyn OnceSeq>,
         obs_seq: &mut ObservationSequence,
     ) {
-        let Some(cut) = self.due.clean(view, betas, obs_seq) else {
-            return;
-        };
-        if let Some(bound) = self.history.bound(&self.due, &cut, obs_seq) {
-            obs_seq.clean_up_ts(bound);
-        }
+        self.windows.clean(view, betas, obs_seq);
     }
 
     /// `clean` under the frontiers `fs`, the time input's first, for the
@@ -303,13 +298,13 @@ impl OnceDue {
         betas: &mut impl DueStates<dyn OnceSeq>,
         obs_seq: &mut ObservationSequence,
     ) {
-        self.clean(&TimedView::read(fs), betas, obs_seq);
+        self.windows.clean_frontiers(fs, betas, obs_seq);
     }
 
     /// Number of keys held; equals the operator's key count between cleans.
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
-        self.due.len()
+        self.windows.len()
     }
 }
 

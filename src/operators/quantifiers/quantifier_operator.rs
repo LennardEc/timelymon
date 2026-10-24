@@ -4,7 +4,7 @@ use crate::operators::non_temporal_shared_functions::get_wanted_indices;
 use crate::operators::quantifiers::dedup_sequence::DedupSequence;
 use crate::building_blocks::state_cleaner_data_structures::due_index::DueWindow;
 use crate::operators::relational::rel_due::RelDue;
-use crate::operators::relational::relational_operators::ends_sooner;
+use crate::operators::due_windows::reach::moved_down;
 use crate::progress::settled::SettledView;
 use crate::types::{TDataTime, TransmissionRange, TransmissionType, Valuation};
 use crate::building_blocks::fast_hash::FastMap as HashMap;
@@ -156,6 +156,6 @@ fn window_of(range: Option<(usize, usize)>) -> Option<DueWindow> {
 /// Whether the earliest interval moved earlier at either end: one arrived out
 /// of order ahead of it, or merged into it from below.
 fn starts_or_ends_sooner(before: Option<(usize, usize)>, after: Option<(usize, usize)>) -> bool {
-    ends_sooner(before.map(|r| r.1), after.map(|r| r.1))
+    moved_down(before.map(|r| r.1), after.map(|r| r.1))
         || matches!((before, after), (Some((b, _)), Some((a, _))) if a < b)
 }

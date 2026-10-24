@@ -82,28 +82,11 @@ use crate::operators::data_structures::overlap_free_partial_sequences::future_ne
 use crate::operators::data_structures::overlap_free_partial_sequences::future_until::overlap_free_partial_sequence::OverlapFreePartialSequencesFuture as UntilSeq;
 use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::PartialSequence;
 use crate::operators::data_structures::types::CleanUp;
-use crate::operators::due_clean::{finish_by_ts, start_by_ts, ts_bounds, DueClean, DueSeq, UNDATED};
+use crate::operators::due_clean::{start_by_ts, ts_bounds, DueClean, DueSeq, UNDATED};
+use crate::operators::due_windows::reach;
 use crate::parser::formula_syntax_tree::Constant;
 use crate::progress::settled::SettledCut;
 use crate::types::Valuation;
-
-/// The first time point that can carry a timestamp at least ts(tp) - b, `tp`
-/// read at its least timestamp: positions below it are out of the reach of
-/// an item at `tp`, and the one before it is dated (or it is 0).
-pub(crate) fn reach_start(obs_seq: &mut ObservationSequence, tp: usize, b: usize) -> usize {
-    let (low, _) = ts_bounds(obs_seq, tp);
-    start_by_ts(obs_seq, low.saturating_sub(b))
-}
-
-/// The last time point that can carry a timestamp at most ts(tp) + b, `tp`
-/// read at its greatest timestamp: the one after it is dated past that
-/// bound. Unknown while none is, or `tp` has no upper bound yet.
-pub(crate) fn reach_finish(obs_seq: &mut ObservationSequence, tp: usize, b: usize) -> Finish {
-    match ts_bounds(obs_seq, tp) {
-        (_, Some(up)) => finish_by_ts(obs_seq, up + b),
-        (low, None) => Finish::Unknown { wake: low + b + 1 },
-    }
-}
 
 /// The window of a bounded item whose earliest witness (or alpha) is `first`
 /// and whose latest one (for a = 0, its highest output) is `last`: one hop
@@ -115,7 +98,7 @@ pub(crate) fn bounded_window(
     last: usize,
     b: usize,
 ) -> DueWindow {
-    DueWindow { start: reach_start(obs_seq, first, b), finish: reach_finish(obs_seq, last, b) }
+    DueWindow { start: reach::down(obs_seq, first, b), finish: reach::up(obs_seq, last, b) }
 }
 
 /// A window of an unbounded interval with a > 0, widened to the time points
@@ -291,7 +274,7 @@ pub(crate) fn bounded_trim(
     b: usize,
     obs_seq: &mut ObservationSequence,
 ) -> Option<usize> {
-    let from = reach_start(obs_seq, first, b);
+    let from = reach::down(obs_seq, first, b);
     let high = cut.bound_from(from).checked_sub(1).filter(|h| *h >= from)?;
     let (top, _) = ts_bounds(obs_seq, high + 1);
     let reach = top.checked_sub(b).filter(|r| *r > 0)?;
@@ -527,12 +510,12 @@ pub(crate) fn min_subscriber_tp<S>(subscribers: &HashMap<Valuation, S>, min_tp: 
 
 /// The window of an interval `[first, last]` that a bounded NOT UNTIL tuple's
 /// dedup record holds as emitted: a beta at or above `first` derives a
-/// position of it again only within b after `last` (`reach_finish`), and
+/// position of it again only within b after `last` (`reach::up`), and
 /// only while `first`'s timestamp box can still move, which the dated time
 /// point before the start rules out.
 pub(crate) fn dedup_window(obs_seq: &mut ObservationSequence, first: usize, last: usize, b: usize) -> DueWindow {
     let start = boxed(obs_seq, DueWindow::new(first, first)).start;
-    DueWindow { start, finish: reach_finish(obs_seq, last, b) }
+    DueWindow { start, finish: reach::up(obs_seq, last, b) }
 }
 
 /// The time points whose input a parked UNTIL beta at `tp` (chain start
@@ -548,7 +531,7 @@ pub(crate) fn parked_resolution(
     obs_seq: &mut ObservationSequence,
 ) -> DueWindow {
     let start = match bound {
-        Some(b) => reach_start(obs_seq, tp, b),
+        Some(b) => reach::down(obs_seq, tp, b),
         None => hole_below(alphas, seq).unwrap_or(0),
     };
     boxed(obs_seq, DueWindow::new(start.min(tp), tp))
@@ -557,7 +540,7 @@ pub(crate) fn parked_resolution(
 #[cfg(test)]
 mod until_due_tests {
     use super::{
-        bounded_trim, dedup_window, presence_at_or_above, presence_below, reach_finish, reach_start,
+        bounded_trim, dedup_window, presence_at_or_above, presence_below, reach,
     };
     use crate::building_blocks::fast_hash::FastMap as HashMap;
     use crate::building_blocks::state_cleaner_data_structures::due_index::{DueWindow, Finish};
@@ -615,20 +598,20 @@ mod until_due_tests {
         assert_eq!(ts_bounds(&obs, 9), (30, None));
         // an item at 4 (ts 15) under b = 3 is reached from ts 12 on: from 1
         // on, 0 (ts 10) is dated below that
-        assert_eq!(reach_start(&mut obs, 4, 3), 1);
+        assert_eq!(reach::down(&mut obs, 4, 3), 1);
         // the undated 6 may carry 20: it reaches down to 5
-        assert_eq!(reach_start(&mut obs, 6, 0), 5);
-        assert_eq!(reach_start(&mut obs, 4, 100), 0);
+        assert_eq!(reach::down(&mut obs, 6, 0), 5);
+        assert_eq!(reach::down(&mut obs, 4, 100), 0);
         // reached up to ts 15: 4 is the last, 5 (ts 20) the first dated past it
-        assert_eq!(reach_finish(&mut obs, 1, 3), Finish::At(4));
+        assert_eq!(reach::up(&mut obs, 1, 3), Finish::At(4));
         // up to ts 23: the undated 6 can carry it, 7 is dated past it
-        assert_eq!(reach_finish(&mut obs, 5, 3), Finish::At(6));
+        assert_eq!(reach::up(&mut obs, 5, 3), Finish::At(6));
         // up to ts 33: nothing is dated past it yet
-        assert_eq!(reach_finish(&mut obs, 7, 3), Finish::Unknown { wake: 34 });
+        assert_eq!(reach::up(&mut obs, 7, 3), Finish::Unknown { wake: 34 });
         // the undated 6 reads at its upper bound 30
-        assert_eq!(reach_finish(&mut obs, 6, 3), Finish::Unknown { wake: 34 });
+        assert_eq!(reach::up(&mut obs, 6, 3), Finish::Unknown { wake: 34 });
         // above the last dated time point: no upper bound yet
-        assert_eq!(reach_finish(&mut obs, 9, 3), Finish::Unknown { wake: 34 });
+        assert_eq!(reach::up(&mut obs, 9, 3), Finish::Unknown { wake: 34 });
         // a dedup interval from the undated 6 starts with 6's undated
         // stretch: the dated 5 before it fixes its box from below
         assert_eq!(dedup_window(&mut obs, 6, 6, 3).start, 6);
