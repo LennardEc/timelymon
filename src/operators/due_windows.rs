@@ -18,6 +18,7 @@
 use crate::building_blocks::state_cleaner_data_structures::due_index::DueWindow;
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 use crate::operators::due_clean::{DueClean, DueSeq, DueStates, HistoryCut, PastHistoryCut};
+use crate::operators::future_temporal::eventually_due::ParkedReads;
 use crate::parser::formula_syntax_tree::Constant;
 use crate::progress::settled::{SettledCut, TimedView};
 use crate::types::TDataTime;
@@ -41,6 +42,29 @@ impl HistoryPolicy for PastHistoryCut {
 impl HistoryPolicy for Option<HistoryCut> {
     fn prune(&mut self, due: &DueClean, cut: &SettledCut, obs_seq: &mut ObservationSequence) {
         if let Some(bound) = self.as_mut().and_then(|h| h.bound(due, cut, obs_seq)) {
+            obs_seq.clean_up_tp(bound);
+        }
+    }
+}
+
+/// EVENTUALLY's history: by time point, without the stored window starts
+/// (`HistoryCut::bound_open`), and never below what a parked beta at a time
+/// point without a timestamp reads (`ParkedReads`, noted at every change of
+/// a key's state, whatever its window does).
+pub(crate) struct OpenHistory {
+    cut: Option<HistoryCut>,
+    pub(crate) parked: ParkedReads,
+}
+
+impl OpenHistory {
+    pub(crate) fn new(cut: Option<HistoryCut>) -> Self {
+        Self { cut, parked: ParkedReads::default() }
+    }
+}
+
+impl HistoryPolicy for OpenHistory {
+    fn prune(&mut self, _due: &DueClean, cut: &SettledCut, obs_seq: &mut ObservationSequence) {
+        if let Some(bound) = self.cut.as_mut().and_then(|h| h.bound_open(self.parked.lowest(), cut, obs_seq)) {
             obs_seq.clean_up_tp(bound);
         }
     }
@@ -115,8 +139,22 @@ impl<H: HistoryPolicy> DueWindows<H> {
         self.clean(&TimedView::read(fs), states, obs_seq);
     }
 
+    /// The agenda, for a family's own filing rules (UNTIL's
+    /// `file_or_lower_alpha` and `file_or_lower_beta`, EVENTUALLY's
+    /// `file_or_lower`).
+    pub(crate) fn agenda(&mut self) -> &mut DueClean {
+        &mut self.due
+    }
+
+    pub(crate) fn history(&self) -> &H {
+        &self.history
+    }
+
+    pub(crate) fn history_mut(&mut self) -> &mut H {
+        &mut self.history
+    }
+
     /// Number of keys held; equals the operator's key count between passes.
-    #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
         self.due.len()
     }

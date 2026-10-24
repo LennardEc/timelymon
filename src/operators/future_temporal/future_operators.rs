@@ -20,7 +20,8 @@ use crate::operators::data_structures::types::CleanUp;
 use crate::operators::non_temporal_shared_functions::{get_common_variables, split_keys};
 use crate::operators::operator_templates::future_operators_template::FutureOperatorTemplates;
 use crate::operators::due_clean::{DueClean, DueStates, HistoryCut};
-use crate::operators::future_temporal::eventually_due::{file_or_lower, window_marks, ParkedReads};
+use crate::operators::due_windows::{DueWindows, OpenHistory};
+use crate::operators::future_temporal::eventually_due::{file_or_lower, window_marks};
 use crate::operators::future_temporal::future_shared_functionalities::{eventually_message_selector, release_cut_off, safe_cut_off, until_message_selector};
 use crate::operators::skipped_sweep::check_skipped_sweep;
 use crate::operators::start_rule::StartRule;
@@ -144,11 +145,10 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         // has). tp axis (anchor admission is anchor >= lower).
         let mut alphas: KeyedStore<Vec<Constant>, Box<dyn OverlapFreePartialSequencesFuture>> =
             KeyedStore::new(sweeps);
-        // Clean-up agenda: every key of `alphas`, filed under its due window.
-        let mut due = DueClean::new(interval);
+        // Clean-up agenda: every key of `alphas`, filed under its due window;
+        // after each pass the history below what is still read is dropped.
+        let mut due = DueWindows::new(DueClean::new(interval), HistoryCut::new(interval));
         let mut all = TimedView::new();
-        // After each pass the history below what is still read is dropped.
-        let mut prune = HistoryCut::new(interval);
         let mut obs_seq = ObservationSequence::new(options.lookup());
         let mut results = OutputStage::with_capacity(8);
         // The verdicts the due visits convert (`TakingResolved`).
@@ -234,7 +234,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                         .for_each(|(tup, vals)| {
                                             results.push_ranges(tup, vals);
                                         });
-                                    file_or_lower_alpha(&mut due, &tuple, pseq.as_ref(), entry == Entry::New, first_alpha, arrived, &mut obs_seq);
+                                    file_or_lower_alpha(due.agenda(), &tuple, pseq.as_ref(), entry == Entry::New, first_alpha, arrived, &mut obs_seq);
                                 });
                             }
                         };
@@ -249,7 +249,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                 // tp ceiling.
                                 let vals = alphas.upsert(&key_assignments, || flushing_until_key(interval), |pseq, entry| {
                                     let vals = pseq.insert_betas(&tuple, &sats, &mut obs_seq);
-                                    file_or_lower_beta(&mut due, &key_assignments, &tuple, pseq.as_ref(), entry == Entry::New, &mut obs_seq);
+                                    file_or_lower_beta(due.agenda(), &key_assignments, &tuple, pseq.as_ref(), entry == Entry::New, &mut obs_seq);
                                     vals
                                 });
                                 results.push_ranges(tuple, vals);
@@ -266,11 +266,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     let ports = [lhs_frontier.frontier(), rhs_frontier.frontier()];
                     all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::DATA);
                     let mut keys = TakingResolved { keys: &mut alphas, resolved: &mut resolved };
-                    if let Some(cut) = due.clean(&all, &mut keys, &mut obs_seq) {
-                        if let Some(bound) = prune.as_mut().and_then(|p| p.bound(&due, &cut, &mut obs_seq)) {
-                            obs_seq.clean_up_tp(bound);
-                        }
-                    }
+                    due.clean(&all, &mut keys, &mut obs_seq);
                     for (tup, vals) in resolved.drain(..) {
                         results.push_ranges(tup, vals);
                     }
@@ -356,11 +352,10 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
             KeyedStore::new(false);
         // Clean-up agenda: every key of `alphas`, filed under its due window
         // (in time points; a key whose state keeps living waits twice as long).
-        let mut due = DueClean::new(interval);
-        let mut all = TimedView::new();
         // After each pass the history below what is still read is dropped
         // ([0,*) reads no past timestamp; [a,*) keeps its history).
-        let mut prune = HistoryCut::new(interval);
+        let mut due = DueWindows::new(DueClean::new(interval), HistoryCut::new(interval));
+        let mut all = TimedView::new();
         let mut obs_seq = ObservationSequence::new(options.lookup());
         // tp = ts: the per-time-message sweep is skipped (see `skipped_sweep`);
         // test builds still run it and check that it would not have changed a
@@ -440,7 +435,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                         .for_each(|(tup, vals)| {
                                             results.push_ranges(tup, vals);
                                         });
-                                    file_or_lower_alpha(&mut due, &tuple, pseq.as_ref(), entry == Entry::New, first_alpha, arrived, &mut obs_seq);
+                                    file_or_lower_alpha(due.agenda(), &tuple, pseq.as_ref(), entry == Entry::New, first_alpha, arrived, &mut obs_seq);
                                 });
                             }
                         }
@@ -454,7 +449,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                 let key_assignments = rhs_key.gather(&tuple);
                                 let vals = alphas.upsert(&key_assignments, || flushing_until_key(interval), |pseq, entry| {
                                     let vals = pseq.insert_betas(&tuple, &sats, &mut obs_seq);
-                                    file_or_lower_beta(&mut due, &key_assignments, &tuple, pseq.as_ref(), entry == Entry::New, &mut obs_seq);
+                                    file_or_lower_beta(due.agenda(), &key_assignments, &tuple, pseq.as_ref(), entry == Entry::New, &mut obs_seq);
                                     vals
                                 });
                                 results.push_ranges(tuple, vals);
@@ -470,11 +465,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     let ports = [lhs_frontier.frontier(), rhs_frontier.frontier()];
                     all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::DATA);
                     let mut keys = TakingResolved { keys: &mut alphas, resolved: &mut resolved };
-                    if let Some(cut) = due.clean(&all, &mut keys, &mut obs_seq) {
-                        if let Some(bound) = prune.as_mut().and_then(|p| p.bound(&due, &cut, &mut obs_seq)) {
-                            obs_seq.clean_up_tp(bound);
-                        }
-                    }
+                    due.clean(&all, &mut keys, &mut obs_seq);
                     for (tup, vals) in resolved.drain(..) {
                         results.push_ranges(tup, vals);
                     }
@@ -607,11 +598,10 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         // (the mirror of since_agg's).
         let mut alphas: KeyedStore<Vec<Constant>, Box<dyn OverlapFreePartialSequencesFuture>> =
             KeyedStore::new(agenda_on);
-        // Clean-up agenda: every key of `alphas`, filed under its due window.
-        let mut due = DueClean::new(interval);
+        // Clean-up agenda: every key of `alphas`, filed under its due window;
+        // after each pass the history below what is still read is dropped.
+        let mut due = DueWindows::new(DueClean::new(interval), HistoryCut::new(interval));
         let mut all = TimedView::new();
-        // After each pass the history below what is still read is dropped.
-        let mut prune = HistoryCut::new(interval);
         // PO-3: many keys fold into ONE GroupAggregationSeqs, so the hot arm's
         // index order is admissible only for commuting aggregators; Sum/Avg take
         // the order-preserving filtered-full arm.
@@ -756,7 +746,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                                     .insert(cst, vals);
                                             }
                                         });
-                                    file_or_lower_alpha(&mut due, &tuple, pseq.as_ref(), entry == Entry::New, first_alpha, arrived, &mut obs_seq);
+                                    file_or_lower_alpha(due.agenda(), &tuple, pseq.as_ref(), entry == Entry::New, first_alpha, arrived, &mut obs_seq);
                                 });
                             }
                         }
@@ -782,7 +772,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                             .or_insert(GroupAggregationSeqs::init(agg_f))
                                             .insert(cst, vals);
                                     }
-                                    file_or_lower_beta(&mut due, &key_assignments, &tuple, pseq.as_ref(), entry == Entry::New, &mut obs_seq);
+                                    file_or_lower_beta(due.agenda(), &key_assignments, &tuple, pseq.as_ref(), entry == Entry::New, &mut obs_seq);
                                 });
                             }
                         }
@@ -924,11 +914,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     // Clean-up visits only the keys whose due window the settled
                     // set covers (and the store refiles each in the agenda);
                     // `all` was read before the erosion.
-                    if let Some(cut) = due.clean(&all, &mut alphas, &mut obs_seq) {
-                        if let Some(bound) = prune.as_mut().and_then(|p| p.bound(&due, &cut, &mut obs_seq)) {
-                            obs_seq.clean_up_tp(bound);
-                        }
-                    }
+                    due.clean(&all, &mut alphas, &mut obs_seq);
 
                     // Drain pending notifications. With a finite window the
                     // owed set published at the end of the activation is the
@@ -1206,12 +1192,10 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                 // past verdicts still to come. The owed set published below
                 // derives the floor from the frontiers instead.
                 // Clean-up at due windows (see `eventually_due`).
-                let mut due = DueClean::new(interval);
+                // [a,b]: the history keeps the dates the parked betas at
+                // undated time points read (see `eventually_due`).
+                let mut due = DueWindows::new(DueClean::new(interval), OpenHistory::new(HistoryCut::new(interval)));
                 let mut all = TimedView::new();
-                let mut history = HistoryCut::new(interval);
-                // [a,b]: the dates the parked betas at undated time points
-                // read (see `eventually_due`).
-                let mut parked = ParkedReads::default();
                 let mut caps =
                     timely::dataflow::operators::CapabilitySet::from_elem(capability);
                 // The time points the time messages named.
@@ -1252,10 +1236,10 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                     // An update can place a parked beta ahead of the
                                     // key's first run: the key moves to its window.
                                     if window_marks(beta_sats.as_ref()) != marks {
-                                        file_or_lower(&mut due, tup, false, beta_sats.as_ref(), &mut obs_seq);
+                                        file_or_lower(due.agenda(), tup, false, beta_sats.as_ref(), &mut obs_seq);
                                     }
                                     if parks {
-                                        parked.note(tup, beta_sats.as_ref(), &mut obs_seq);
+                                        due.history_mut().parked.note(tup, beta_sats.as_ref(), &mut obs_seq);
                                     }
                                     if !vals.is_empty() {
                                         results.push_ranges(tup.clone(), vals);
@@ -1283,10 +1267,10 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                     // older beta can arrive after the key was filed and
                                     // lowers it.
                                     if entry == Entry::New || window_marks(beta_sats.as_ref()) != marks {
-                                        file_or_lower(&mut due, &tuple, entry == Entry::New, beta_sats.as_ref(), &mut obs_seq);
+                                        file_or_lower(due.agenda(), &tuple, entry == Entry::New, beta_sats.as_ref(), &mut obs_seq);
                                     }
                                     if parks {
-                                        parked.note(&tuple, beta_sats.as_ref(), &mut obs_seq);
+                                        due.history_mut().parked.note(&tuple, beta_sats.as_ref(), &mut obs_seq);
                                     }
                                     vals
                                 });
@@ -1314,13 +1298,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     // the truncation of obs_seq by time point cannot orphan it.
                     let ports = [data_frontier.frontier()];
                     all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::ALPHA);
-                    if let Some(cut) = due.clean(&all, &mut betas, &mut obs_seq) {
-                        if let Some(bound) =
-                            history.as_mut().and_then(|h| h.bound_open(parked.lowest(), &cut, &mut obs_seq))
-                        {
-                            obs_seq.clean_up_tp(bound);
-                        }
-                    }
+                    due.clean(&all, &mut betas, &mut obs_seq);
                     debug_assert_eq!(due.len(), betas.len(), "due windows: key count desync");
 
                     // (notification-driven advance removed; see the downgrade below)
@@ -1522,12 +1500,10 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                 let mut notifier = NotificatorWithMemory::init();
                 // Clean-up at due windows, for finite windows only (see
                 // `eventually_due`).
-                let mut due = DueClean::new(interval);
+                // [a,b]: the history keeps the dates the parked betas at
+                // undated time points read (see `eventually_due`).
+                let mut due = DueWindows::new(DueClean::new(interval), OpenHistory::new(HistoryCut::new(interval)));
                 let mut all = TimedView::new();
-                let mut history = HistoryCut::new(interval);
-                // [a,b]: the dates the parked betas at undated time points
-                // read (see `eventually_due`).
-                let mut parked = ParkedReads::default();
                 // Same gate as neg_until: an infinite window has no bounded
                 // downward reach (`safe_cut_off` is None for every tp), so it
                 // keeps the min-stamped capability. This operator serves both
@@ -1592,10 +1568,10 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                             // An update can place a parked beta ahead of the
                                             // key's first run: the key moves to its window.
                                             if window_marks(beta_sats.as_ref()) != marks {
-                                                file_or_lower(&mut due, tup, false, beta_sats.as_ref(), &mut obs_seq);
+                                                file_or_lower(due.agenda(), tup, false, beta_sats.as_ref(), &mut obs_seq);
                                             }
                                             if parks {
-                                                parked.note(tup, beta_sats.as_ref(), &mut obs_seq);
+                                                due.history_mut().parked.note(tup, beta_sats.as_ref(), &mut obs_seq);
                                             }
                                         }
                                         if !vals.is_empty() {
@@ -1640,10 +1616,10 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                     if agenda_on
                                         && (entry == Entry::New || window_marks(beta_sats.as_ref()) != marks)
                                     {
-                                        file_or_lower(&mut due, &tuple, entry == Entry::New, beta_sats.as_ref(), &mut obs_seq);
+                                        file_or_lower(due.agenda(), &tuple, entry == Entry::New, beta_sats.as_ref(), &mut obs_seq);
                                     }
                                     if parks {
-                                        parked.note(&tuple, beta_sats.as_ref(), &mut obs_seq);
+                                        due.history_mut().parked.note(&tuple, beta_sats.as_ref(), &mut obs_seq);
                                     }
                                     vals
                                 });
@@ -1752,14 +1728,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         // covers (`all`, read before the erosion); the agenda
                         // index (kept for finite windows, as here) follows each
                         // visited key's slot.
-                        if let Some(cut) = due.clean(&all, &mut betas, &mut obs_seq) {
-                            if let Some(bound) = history
-                                .as_mut()
-                                .and_then(|h| h.bound_open(parked.lowest(), &cut, &mut obs_seq))
-                            {
-                                obs_seq.clean_up_tp(bound);
-                            }
-                        }
+                        due.clean(&all, &mut betas, &mut obs_seq);
                         debug_assert_eq!(due.len(), betas.len(), "due windows: key count desync");
                     }
 
@@ -1890,13 +1859,12 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         // The operator resolves its pending betas by walking its keys at every
         // activation, so dead state costs time here: bounded windows pace by
         // one timestamp, and an arriving alpha moves a key's window to it.
-        let mut due = DueClean::new(interval).swept();
+        // Bounded windows and [0,*) drop the history below what is still read
+        // after each pass.
+        let mut due = DueWindows::new(DueClean::new(interval).swept(), HistoryCut::new(interval));
         let mut all = TimedView::new();
         // The lhs frontier alone, for the per-record sweep.
         let mut alpha = SettledView::new();
-        // Bounded windows and [0,*) drop the history below what is still read
-        // after each pass.
-        let mut prune = HistoryCut::new(interval);
         // tp = ts: the identity answers every timestamp; this operator has no
         // per-time-message sweep (it resolves its pending betas at every
         // activation). A verdict lies at or before its beta, so below the
@@ -2103,9 +2071,6 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     let ports = [lhs_frontier.frontier(), rhs_frontier.frontier()];
                     all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::DATA);
                     if let Some(cut) = due.clean(&all, &mut alphas, &mut obs_seq) {
-                        if let Some(bound) = prune.as_mut().and_then(|p| p.bound(&due, &cut, &mut obs_seq)) {
-                            obs_seq.clean_up_tp(bound);
-                        }
                         // Each recorded interval is dropped once its own window
                         // (`dedup_window`) is settled: no beta still to come
                         // derives a position of it again. Below the pruned
@@ -2117,7 +2082,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         // alpha and keeps its records, as on development.)
                         if !interval.is_infinite() && dedup_added >= dedup_drop_at {
                             let b = interval.get_raw_end();
-                            let pruned_below = prune.as_ref().map_or(0, |p| p.pruned_below);
+                            let pruned_below = due.history().as_ref().map_or(0, |p| p.pruned_below);
                             emitted_ranges.retain(|_, emitted| {
                                 emitted.retain_ranges(|first, last| {
                                     last >= pruned_below
