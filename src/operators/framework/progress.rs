@@ -131,14 +131,25 @@ pub(crate) struct RuleFloorProgress {
     caps: CapabilitySet<TDataTime>,
     floor: RuleFloor,
     interval: TimeInterval,
+    eos: Eos,
+}
+
+/// Which clock's end is the end of the stream.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Eos {
+    /// The time points the time input named.
+    Time,
+    /// The time points the data records hold.
+    Data,
 }
 
 impl RuleFloorProgress {
-    pub(crate) fn new(capability: Capability<TDataTime>, interval: TimeInterval) -> Self {
+    pub(crate) fn new(capability: Capability<TDataTime>, interval: TimeInterval, eos: Eos) -> Self {
         RuleFloorProgress {
             caps: CapabilitySet::from_elem(capability),
             floor: RuleFloor::default(),
             interval,
+            eos,
         }
     }
 }
@@ -150,7 +161,7 @@ impl Progress for RuleFloorProgress {
     }
 
     /// The gap-plus-tail complement of the accumulated safe cut-off over the
-    /// settled stretches, real eos from the time input. With every input
+    /// settled stretches, real eos from the clock `eos` names. With every input
     /// drained it is empty, and the capabilities go with it. For an operator
     /// that emits what it computes in the same activation, the entitlement
     /// never releases a position with anything left to emit.
@@ -163,7 +174,10 @@ impl Progress for RuleFloorProgress {
         obs: &mut ObservationSequence,
     ) {
         let b = self.interval.get_raw_end();
-        self.floor.absorb(view.cut(clocks.time.eos()).settled_stretches(), |hi| release_cut_off(hi, b, obs));
+        self.floor.absorb(view.cut(match self.eos {
+            Eos::Time => clocks.time.eos(),
+            Eos::Data => clocks.data.eos(),
+        }).settled_stretches(), |hi| release_cut_off(hi, b, obs));
         self.floor.owed(view.drained()).downgrade(&mut self.caps);
     }
 

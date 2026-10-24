@@ -8,7 +8,7 @@ use std::ops::Range;
 
 use timely::progress::frontier::AntichainRef;
 
-use crate::core::high_water::{AllInputs, HighWater, TimeInput};
+use crate::core::high_water::{AllInputs, DataInputs, HighWater, TimeInput};
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::skipped_sweep::SweepState;
 use crate::operators::start_rule::StartRule;
@@ -23,12 +23,14 @@ use crate::types::{TDataTime, TransmissionRange, Valuation};
 /// Verdicts: per tuple, the time points it holds at.
 pub(crate) type Emitted = Vec<(Valuation, Vec<Range<usize>>)>;
 
-/// The time points the inputs named so far: the time input's, and every
-/// input's (a data message names the first time point of its stamp).
+/// The time points the inputs named so far: the time input's; every
+/// input's (a data message names the first time point of its stamp); and the
+/// data records' (every time point a record holds).
 #[derive(Default)]
 pub(crate) struct Clocks {
     pub time: HighWater<TimeInput>,
     pub all: HighWater<AllInputs>,
+    pub data: HighWater<DataInputs>,
 }
 
 /// What a hook reaches besides its key's state: the operator's shared state,

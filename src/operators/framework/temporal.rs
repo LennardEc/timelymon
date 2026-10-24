@@ -8,6 +8,7 @@ use super::{
     WalkRule,
 };
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
+use crate::operators::future_temporal::future_operators::name_record;
 use crate::operators::past_temporal::past_operators::cut_above;
 use crate::operators::skipped_sweep::check_skipped_sweep;
 use crate::progress::frontiers::{time_domain_ceiling, Frontiers, Port};
@@ -135,9 +136,10 @@ impl<F: Family, K: Sink, P: Progress> TemporalOp<F, K, P> {
         self.clocks.all.name(lo);
         self.progress.on_message(port, message);
         let TemporalOp { family, obs, store, due, clocks, ports, sink, stage, .. } = self;
-        let mut cx = Cx::new(obs, due, clocks, ports, sink, stage);
         let moves_slot = family.moves_slot(port);
         for (tuple, ranges) in facts {
+            name_record(&mut clocks.data, &ranges);
+            let mut cx = Cx::new(obs, due, clocks, ports, sink, stage);
             let key = family.store_key(port, &tuple);
             // The store files a new key at its slot, and refiles an existing
             // one whose slot the insert moved.

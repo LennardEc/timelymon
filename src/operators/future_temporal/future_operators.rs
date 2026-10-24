@@ -30,11 +30,12 @@ use crate::core::projection::{OutOfRange, Projection};
 use crate::core::run::Run;
 use crate::progress::frontiers::{Frontiers, InputSet, Port};
 use crate::operators::framework::{
-    DatedOrder, EndPath, EosGate, FromStart, RuleFloorProgress, SweepMode, TemporalOp, TimePath, Verdicts, VisitOrder,
+    DatedOrder, EndPath, Eos, EosGate, FromStart, RuleFloorProgress, SweepMode, TemporalOp, TimePath, Verdicts, VisitOrder,
     WalkRule,
 };
 use crate::operators::future_temporal::until_family::Until;
 use crate::operators::future_temporal::eventually_family::Eventually;
+use crate::operators::future_temporal::not_until_family::NotUntil;
 use crate::progress::output::OutputStage;
 use crate::progress::owed::{OwedSet, RuleFloor};
 use crate::progress::settled::{SettledView, TimedView, TopRule};
@@ -144,6 +145,16 @@ pub trait FutureOperators<'scope, T: Timestamp> {
         interval: TimeInterval,
         options: OperatorOptions,
     ) -> MonitorReturn<'scope, T>;
+
+    fn neg_until_closure(
+        self,
+        rhs_stream: MonitorStream<'scope, T>,
+        time_stream: TimeStream<'scope, T>,
+        lhs_attrs: &Vec<String>,
+        rhs_attrs: &Vec<String>,
+        interval: TimeInterval,
+        options: OperatorOptions,
+    ) -> MonitorReturn<'scope, T>;
 }
 
 impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTime> {
@@ -180,7 +191,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
             move |capability, _| {
                 let family = Until::new(interval, rhs_key);
                 let due = family.due();
-                let progress = RuleFloorProgress::new(capability, interval);
+                let progress = RuleFloorProgress::new(capability, interval, Eos::Time);
                 let mut op = TemporalOp::new("until_finite", family, due, path, end, obs, Verdicts, progress);
                 move |(time_input, time_frontier), (lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
                     time_input.for_each_time(|time, data| {
@@ -1232,7 +1243,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                 let due = family.due();
                 // tp = ts: a verdict lies at or before its beta; below the
                 // trace's lowest known time point it waits (`FromStart`).
-                let progress = RuleFloorProgress::new(capability, interval);
+                let progress = RuleFloorProgress::new(capability, interval, Eos::Time);
                 let mut op = TemporalOp::new("eventually_finite", family, due, path, end, obs, FromStart::new(), progress);
                 move |(time_input, time_frontier), (data_input, data_frontier), output| {
                     time_input.for_each_time(|time, data| {
@@ -1917,6 +1928,73 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         interval: TimeInterval,
         options: OperatorOptions,
     ) -> MonitorReturn<'scope, TDataTime> {
+        // An unbounded window holds a min-stamped capability, not an owed set
+        // (see `neg_until_closure`).
+        if interval.is_infinite() {
+            return self.neg_until_closure(rhs_stream, time_stream, lhs_attrs, rhs_attrs, interval, options);
+        }
+        let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
+        let rhs_key = Projection::new(rhs_index_location, rhs_attrs.len(), OutOfRange::Skip);
+        // No sweep: the pending betas are resolved after every activation's
+        // input, through the agenda (`NotUntil::resolve`). tp = ts: the
+        // identity answers every timestamp, and a verdict lies at or before its
+        // beta, so below the trace's lowest known time point it waits
+        // (`FromStart`).
+        let path = TimePath { dated: DatedOrder::BeforeWalk, sweep: SweepMode::Sweep, walk: WalkRule::FullAtZero, agenda: true };
+        let end = EndPath { cut_at_ceiling: false, visit: VisitOrder::AfterFlush, eos: EosGate::Never };
+        let obs = ObservationSequence::new(options.lookup());
+
+        let output_stream = self.future_ternary_frontier(
+            rhs_stream,
+            time_stream,
+            Pipeline,
+            Pipeline,
+            Pipeline,
+            "Negative Until",
+            move |capability, _| {
+                let family = NotUntil::new(interval, rhs_key);
+                let due = family.due();
+                // The rule floor over the three-plane cut, eos fed by the data
+                // records. The resolve admits a record when its position is
+                // settled on the alpha plane, and a position inside a stretch
+                // settled on all three planes is so a fortiori, so everything
+                // the entitlement releases was emitted in this activation or
+                // earlier.
+                let progress = RuleFloorProgress::new(capability, interval, Eos::Data);
+                let mut op = TemporalOp::new("neg_until", family, due, path, end, obs, FromStart::new(), progress);
+                move |(time_input, time_frontier), (lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
+                    time_input.for_each_time(|time, data| {
+                        op.on_time(time.time(), TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))));
+                    });
+                    lhs_input.for_each_time(|time, data| {
+                        op.on_data(Port::Alpha, &time, data.flat_map(|d| d.drain(..)));
+                    });
+                    rhs_input.for_each_time(|time, data| {
+                        op.on_data(Port::Beta, &time, data.flat_map(|d| d.drain(..)));
+                    });
+                    op.end_activation(
+                        time_frontier.frontier(),
+                        &[lhs_frontier.frontier(), rhs_frontier.frontier()],
+                        |cap, part| output.session(cap).give_container(part),
+                    );
+                }
+            },
+        );
+
+        (rhs_attrs.clone(), output_stream)
+    }
+
+    /// NOT UNTIL as one closure for both windows: the operator of an unbounded
+    /// window, and the twin (`operators::twin`) of the bounded one.
+    fn neg_until_closure(
+        self,
+        rhs_stream: MonitorStream<'scope, TDataTime>,
+        time_stream: TimeStream<'scope, TDataTime>,
+        lhs_attrs: &Vec<String>,
+        rhs_attrs: &Vec<String>,
+        interval: TimeInterval,
+        options: OperatorOptions,
+    ) -> MonitorReturn<'scope, TDataTime> {
         // get the common subset and the location of the key variables in the rhs
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
         // The key of a right tuple: its columns at those positions, in their
@@ -2307,7 +2385,7 @@ fn next_owed(all: &SettledView, floor_hwm: &mut usize, owed: &mut OwedSet) {
 /// every stored beta. The first time point of the record's stamp is not
 /// enough: an operand that another operator derives delivers records under
 /// range stamps, whose time points reach the top of the range.
-fn name_record(named: &mut HighWater<DataInputs>, ranges: &[TransmissionRange]) {
+pub(crate) fn name_record(named: &mut HighWater<DataInputs>, ranges: &[TransmissionRange]) {
     for r in ranges.iter().filter_map(TransmissionRange::time_points) {
         named.name_range(r.lo, r.hi);
     }
@@ -2316,7 +2394,7 @@ fn name_record(named: &mut HighWater<DataInputs>, ranges: &[TransmissionRange]) 
 /// Verdict dedup for an operator that can RE-DERIVE ranges it already emitted
 /// (see Finding 15 and `ElapsedSet::take_new`): keeps only the positions of
 /// `vals` not yet emitted for `tuple`, recording them as emitted.
-fn dedup_new_ranges(
+pub(crate) fn dedup_new_ranges(
     emitted: &mut DedupStore<AmortisedWalk>,
     tuple: &Valuation,
     vals: Vec<Range<usize>>,
