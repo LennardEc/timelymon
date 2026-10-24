@@ -2138,8 +2138,8 @@ fn insert_into_beta_stash(
 }
 
 /// Insert alpha ranges for `key`: the part the beta side has settled is
-/// decided and returned, the rest is parked. With a park index, files the key
-/// as `file_inserted` says.
+/// decided and returned, the rest is parked. With the operator's parked alphas,
+/// files the key there (`ParkedAlphas::file_inserted`).
 fn insert_into_alpha_stash(
     key: Vec<Constant>,
     input_ranges: Vec<TransmissionRange>,
@@ -3194,7 +3194,8 @@ mod park_index_release {
             );
             // the same parked intervals, each filed at its start or kept for
             // a revisit that files it; after an advance none is settled (an
-            // insert can park a settled time point, see `file_inserted`, and
+            // insert on the prefix path can park a settled time point, see
+            // `ParkedAlphas::file_inserted`, and
             // a later insert's unpark can cut it before the advance)
             assert_eq!(walked.len(), indexed.len(), "{ctx}");
             for (key, alpha) in indexed.iter() {
