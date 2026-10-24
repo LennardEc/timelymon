@@ -584,10 +584,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     lhs_input.for_each_time(|time, data| {
                         for (key, sats) in data.flat_map(|d| d.drain(..)) {
                             //println!("\n\nLHS key {key:?}");
-                            let tmp_res = lhs_stash
-                                .entry(key.clone())
-                                .or_insert_with(|| init_satisfaction_sequence())
-                                .insert(sats);
+                            let tmp_res = insert_into_shallow_stash(key.clone(), sats, &mut lhs_stash, &mut lhs_state_cleaner);
                             let mut join_res =
                                 join_with_stash_equal_key(key, tmp_res, &mut rhs_stash);
                             if !join_res.is_empty() {
@@ -608,10 +605,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     rhs_input.for_each_time(|time, data| {
                         for (key, sats) in data.flat_map(|d| d.drain(..)) {
                             //println!("\n\nRHS key {key:?}");
-                            let tmp_res = rhs_stash
-                                .entry(key.clone())
-                                .or_insert_with(|| init_satisfaction_sequence())
-                                .insert(sats);
+                            let tmp_res = insert_into_shallow_stash(key.clone(), sats, &mut rhs_stash, &mut rhs_state_cleaner);
                             let mut join_res =
                                 join_with_stash_equal_key(key, tmp_res, &mut lhs_stash);
                             if !join_res.is_empty() {
@@ -954,19 +948,14 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
 
                     let lhs_opt = lhs_state_cleaner.highest_tp_to_clean_up(data.prefix(TopRule::Block));
                     let rhs_opt = rhs_state_cleaner.highest_tp_to_clean_up(data.prefix(TopRule::Block));
-                    match (lhs_opt, rhs_opt) {
-                        (Some(lhs_tp), Some(rhs_tp)) => {
-                            let tp = min(lhs_tp, rhs_tp);
-                            alpha_stash.retain(|_, inner| {
-                                CleanUp::Keep == inner.clean_up_to(tp, &mut lhs_state_cleaner)
-                            });
-                            beta_stash.retain(|_, inner| {
-                                CleanUp::Keep == inner.clean_up_to(tp, &mut rhs_state_cleaner)
-                            });
-                            lhs_state_cleaner.dynamic_adapting();
-                            rhs_state_cleaner.dynamic_adapting();
-                        }
-                        _ => {}
+                    // Each side at its own cut: a trigger that fires has reset its statistics.
+                    if let Some(tp) = lhs_opt {
+                        alpha_stash.retain(|_, inner| CleanUp::Keep == inner.clean_up_to(tp, &mut lhs_state_cleaner));
+                        lhs_state_cleaner.dynamic_adapting();
+                    }
+                    if let Some(tp) = rhs_opt {
+                        beta_stash.retain(|_, inner| CleanUp::Keep == inner.clean_up_to(tp, &mut rhs_state_cleaner));
+                        rhs_state_cleaner.dynamic_adapting();
                     }
 
                     notifier.for_each(&data, |lo| {
@@ -1095,6 +1084,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     };
                     lhs_input.for_each_time(|time, data| {
                         for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
+                            let new_key = !stash.contains_key(&tuple);
                             let (alpha, beta) = stash.entry(tuple.clone()).or_insert_with(|| {
                                 (
                                     init_anti_satisfaction_sequence_alpha(),
@@ -1105,8 +1095,11 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                             let span = span_of(&sats);
                             let tmp_res = alpha.insert_alpha(sats, tmp_beta_frontier);
                             let (new_min, new_max, new_n) = alpha.min_max_len();
-                            lhs_state_cleaner
-                                .update_range(old_min, old_max, new_min, new_max, old_n, new_n);
+                            if new_key {
+                                lhs_state_cleaner.insert_range(new_min, new_max, new_n);
+                                } else {
+                                    lhs_state_cleaner.update_range(old_min, old_max, new_min, new_max, old_n, new_n);
+                                }
                             if let Some((lo, hi)) = span {
                                 file_inserted(&mut parked, &tuple, &**alpha, lo, hi, tmp_beta_frontier);
                             }
@@ -1128,6 +1121,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
 
                     rhs_input.for_each_time(|time, data| {
                         for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
+                            let new_key = !stash.contains_key(&tuple);
                             let (_, beta) = stash.entry(tuple.clone()).or_insert_with(|| {
                                 (
                                     init_anti_satisfaction_sequence_alpha(),
@@ -1137,8 +1131,11 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                             let (old_min, old_max, old_n) = beta.min_max_len();
                             let _ = beta.insert_beta(sats);
                             let (new_min, new_max, new_n) = beta.min_max_len();
-                            rhs_state_cleaner
-                                .update_range(old_min, old_max, new_min, new_max, old_n, new_n);
+                            if new_key {
+                                rhs_state_cleaner.insert_range(new_min, new_max, new_n);
+                                } else {
+                                    rhs_state_cleaner.update_range(old_min, old_max, new_min, new_max, old_n, new_n);
+                                }
                         }
 
                         rhs_state_cleaner.register_time(time.time().clone());
@@ -1192,18 +1189,20 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     // block, so the stash holds only positions above the rhs frontier.
                     let lhs_opt = lhs_state_cleaner.highest_tp_to_clean_up(data.prefix(TopRule::Block));
                     let rhs_opt = rhs_state_cleaner.highest_tp_to_clean_up(data.prefix(TopRule::Block));
-                    match (lhs_opt, rhs_opt) {
-                        (Some(lhs_tp), Some(rhs_tp)) => {
-                            let tp = min(lhs_tp, rhs_tp);
-                            stash.retain(|_, (alpha, beta)| {
-                                let alpha_keep = alpha.clean_up_to(tp, &mut lhs_state_cleaner);
-                                let beta_keep = beta.clean_up_to(tp, &mut rhs_state_cleaner);
-                                !(alpha_keep == CleanUp::CleanUp && beta_keep == CleanUp::CleanUp)
-                            });
+                    // Each side at its own cut: a trigger that fires has reset its statistics.
+                    // An entry goes once both sides are cleaned out in one pass.
+                    if lhs_opt.is_some() || rhs_opt.is_some() {
+                        stash.retain(|_, (alpha, beta)| {
+                            let alpha_out = lhs_opt.is_some_and(|tp| alpha.clean_up_to(tp, &mut lhs_state_cleaner) == CleanUp::CleanUp);
+                            let beta_out = rhs_opt.is_some_and(|tp| beta.clean_up_to(tp, &mut rhs_state_cleaner) == CleanUp::CleanUp);
+                            !(alpha_out && beta_out)
+                        });
+                        if lhs_opt.is_some() {
                             lhs_state_cleaner.dynamic_adapting();
+                        }
+                        if rhs_opt.is_some() {
                             rhs_state_cleaner.dynamic_adapting();
                         }
-                        _ => {}
                     }
 
                     notificator.for_each(&data, |lo| {
@@ -1728,19 +1727,14 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
 
                     let lhs_opt = lhs_state_cleaner.highest_tp_to_clean_up(data.prefix(TopRule::Block));
                     let rhs_opt = rhs_state_cleaner.highest_tp_to_clean_up(data.prefix(TopRule::Block));
-                    match (lhs_opt, rhs_opt) {
-                        (Some(lhs_tp), Some(rhs_tp)) => {
-                            let tp = min(lhs_tp, rhs_tp);
-                            alpha_stash.retain(|_, inner| {
-                                CleanUp::Keep == inner.clean_up_to(tp, &mut lhs_state_cleaner)
-                            });
-                            beta_stash.retain(|_, inner| {
-                                CleanUp::Keep == inner.clean_up_to(tp, &mut rhs_state_cleaner)
-                            });
-                            lhs_state_cleaner.dynamic_adapting();
-                            rhs_state_cleaner.dynamic_adapting();
-                        }
-                        _ => {}
+                    // Each side at its own cut: a trigger that fires has reset its statistics.
+                    if let Some(tp) = lhs_opt {
+                        alpha_stash.retain(|_, inner| CleanUp::Keep == inner.clean_up_to(tp, &mut lhs_state_cleaner));
+                        lhs_state_cleaner.dynamic_adapting();
+                    }
+                    if let Some(tp) = rhs_opt {
+                        beta_stash.retain(|_, inner| CleanUp::Keep == inner.clean_up_to(tp, &mut rhs_state_cleaner));
+                        rhs_state_cleaner.dynamic_adapting();
                     }
 
                     notifier.for_each(&[&lhs_frontier, &rhs_frontier], |time, _| {
@@ -1946,6 +1940,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     };
                     lhs_input.for_each_time(|time, data| {
                         for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
+                            let new_key = !stash.contains_key(&tuple);
                             let (alpha, beta) = stash.entry(tuple.clone()).or_insert_with(|| {
                                 (
                                     init_anti_satisfaction_sequence_alpha(),
@@ -1955,8 +1950,11 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                             let (old_min, old_max, old_n) = alpha.min_max_len();
                             let tmp_res = alpha.insert_alpha(sats, tmp_beta_frontier);
                             let (new_min, new_max, new_n) = alpha.min_max_len();
-                            lhs_state_cleaner
-                                .update_range(old_min, old_max, new_min, new_max, old_n, new_n);
+                            if new_key {
+                                lhs_state_cleaner.insert_range(new_min, new_max, new_n);
+                                } else {
+                                    lhs_state_cleaner.update_range(old_min, old_max, new_min, new_max, old_n, new_n);
+                                }
                             if tmp_res.is_empty() {
                                 continue;
                             }
@@ -1975,6 +1973,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
 
                     rhs_input.for_each_time(|time, data| {
                         for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
+                            let new_key = !stash.contains_key(&tuple);
                             let (_, beta) = stash.entry(tuple.clone()).or_insert_with(|| {
                                 (
                                     init_anti_satisfaction_sequence_alpha(),
@@ -1984,8 +1983,11 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                             let (old_min, old_max, old_n) = beta.min_max_len();
                             let _ = beta.insert_beta(sats);
                             let (new_min, new_max, new_n) = beta.min_max_len();
-                            rhs_state_cleaner
-                                .update_range(old_min, old_max, new_min, new_max, old_n, new_n);
+                            if new_key {
+                                rhs_state_cleaner.insert_range(new_min, new_max, new_n);
+                                } else {
+                                    rhs_state_cleaner.update_range(old_min, old_max, new_min, new_max, old_n, new_n);
+                                }
                         }
 
                         rhs_state_cleaner.register_time(time.time().clone());
@@ -2031,18 +2033,20 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     // block, so the stash holds only positions above the rhs frontier.
                     let lhs_opt = lhs_state_cleaner.highest_tp_to_clean_up(data.prefix(TopRule::Block));
                     let rhs_opt = rhs_state_cleaner.highest_tp_to_clean_up(data.prefix(TopRule::Block));
-                    match (lhs_opt, rhs_opt) {
-                        (Some(lhs_tp), Some(rhs_tp)) => {
-                            let tp = min(lhs_tp, rhs_tp);
-                            stash.retain(|_, (alpha, beta)| {
-                                let alpha_keep = alpha.clean_up_to(tp, &mut lhs_state_cleaner);
-                                let beta_keep = beta.clean_up_to(tp, &mut rhs_state_cleaner);
-                                !(alpha_keep == CleanUp::CleanUp && beta_keep == CleanUp::CleanUp)
-                            });
+                    // Each side at its own cut: a trigger that fires has reset its statistics.
+                    // An entry goes once both sides are cleaned out in one pass.
+                    if lhs_opt.is_some() || rhs_opt.is_some() {
+                        stash.retain(|_, (alpha, beta)| {
+                            let alpha_out = lhs_opt.is_some_and(|tp| alpha.clean_up_to(tp, &mut lhs_state_cleaner) == CleanUp::CleanUp);
+                            let beta_out = rhs_opt.is_some_and(|tp| beta.clean_up_to(tp, &mut rhs_state_cleaner) == CleanUp::CleanUp);
+                            !(alpha_out && beta_out)
+                        });
+                        if lhs_opt.is_some() {
                             lhs_state_cleaner.dynamic_adapting();
+                        }
+                        if rhs_opt.is_some() {
                             rhs_state_cleaner.dynamic_adapting();
                         }
-                        _ => {}
                     }
 
                     notificator.for_each(&[&lhs_frontier, &rhs_frontier], |time, _| {
