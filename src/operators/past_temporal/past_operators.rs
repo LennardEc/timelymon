@@ -491,6 +491,15 @@ pub trait PastOperators<'scope, T: Timestamp> {
         options: OperatorOptions,
     ) -> MonitorReturn<'scope, T>;
 
+    #[cfg(test)]
+    fn once_infinite_legacy(
+        self,
+        time_stream: TimeStream<'scope, T>,
+        attrs: &Vec<String>,
+        interval: TimeInterval,
+        options: OperatorOptions,
+    ) -> MonitorReturn<'scope, T>;
+
     fn once_agg(
         self,
         time_stream: TimeStream<'scope, T>,
@@ -2110,6 +2119,50 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
     //    [a,*) has no lazy analogue at all (BetaSatisfactionAInf is still
     //    eager on the merged path).
     fn once_infinite(
+        self,
+        time_stream: TimeStream<'scope, TDataTime>,
+        attrs: &Vec<String>,
+        interval: TimeInterval,
+        options: OperatorOptions,
+    ) -> MonitorReturn<'scope, TDataTime> {
+        // Every key emits at every time message (the note above), so every key
+        // is swept and the store keeps no agenda; nothing is ever expirable,
+        // so there are no due windows.
+        let path = TimePath { dated: DatedOrder::BeforeWalk, sweep: SweepMode::Sweep, walk: WalkRule::FullAlways };
+        let end = EndPath { cut_at_ceiling: false };
+        let obs = ObservationSequence::new(options.lookup().in_trace());
+        // The summary of each input and the role of the data port; see
+        // `once_finite_legacy`.
+        let cycle = CycleInputs::new(
+            CycleOperator::Once { starts_at_zero: interval.get_start() == 0 },
+            InputSet::TIME.union(InputSet::ALPHA),
+            options.cycle_ports(),
+        );
+        let summary = cycle.summary(Input::Data(Port::Alpha));
+
+        let output_stream =
+            self.past_binary_frontier(time_stream, Pipeline, Pipeline, "Once infinite", summary, move |capability, _info| {
+                let progress = HullsProgress::new(capability, interval, cycle);
+                let mut op = TemporalOp::new("once_infinite", Once::new(interval), None, path, end, obs, Verdicts, progress);
+                move |(time_input, time_frontier), (data_input, data_frontier), output| {
+                    time_input.for_each_time(|time, data| {
+                        op.on_time(time.time(), TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))));
+                    });
+                    data_input.for_each_time(|time, data| {
+                        op.on_data(Port::Alpha, &time, data.flat_map(|d| d.drain(..)));
+                    });
+                    op.end_activation(time_frontier.frontier(), &[data_frontier.frontier()], |cap, part| {
+                        output.session(cap).give_container(part)
+                    });
+                }
+            });
+
+        (attrs.clone(), output_stream)
+    }
+
+    /// The closure `once_infinite` replaced, kept as its twin (`operators::twin`).
+    #[cfg(test)]
+    fn once_infinite_legacy(
         self,
         time_stream: TimeStream<'scope, TDataTime>,
         attrs: &Vec<String>,

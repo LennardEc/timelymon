@@ -54,6 +54,10 @@ pub(crate) enum TwinOperator {
     OnceFinite(TimeInterval),
     /// The closure `once_finite` replaced.
     OnceFiniteLegacy(TimeInterval),
+    /// `ONCE interval x` with an unbounded interval.
+    OnceInfinite(TimeInterval),
+    /// The closure `once_infinite` replaced.
+    OnceInfiniteLegacy(TimeInterval),
     /// `x SINCE interval x`: the alpha and the beta port.
     SinceFinite(TimeInterval),
 }
@@ -62,7 +66,10 @@ impl TwinOperator {
     /// The data ports a script for this operator feeds.
     pub(crate) fn ports(self) -> &'static [Port] {
         match self {
-            TwinOperator::OnceFinite(_) | TwinOperator::OnceFiniteLegacy(_) => &[Port::Alpha],
+            TwinOperator::OnceFinite(_)
+            | TwinOperator::OnceFiniteLegacy(_)
+            | TwinOperator::OnceInfinite(_)
+            | TwinOperator::OnceInfiniteLegacy(_) => &[Port::Alpha],
             TwinOperator::SinceFinite(_) => &[Port::Alpha, Port::Beta],
         }
     }
@@ -112,6 +119,18 @@ pub(crate) fn run_twin(op: TwinOperator, script: &[(TwinStep, usize)], workers: 
                             alpha_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &vec![], &attrs);
                         drop(beta_stream);
                         alpha.once_finite_legacy(time_stream.broadcast(), &attrs, interval, default_options()).1
+                    }
+                    TwinOperator::OnceInfinite(interval) => {
+                        let alpha =
+                            alpha_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &vec![], &attrs);
+                        drop(beta_stream);
+                        alpha.once_infinite(time_stream.broadcast(), &attrs, interval, default_options()).1
+                    }
+                    TwinOperator::OnceInfiniteLegacy(interval) => {
+                        let alpha =
+                            alpha_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &vec![], &attrs);
+                        drop(beta_stream);
+                        alpha.once_infinite_legacy(time_stream.broadcast(), &attrs, interval, default_options()).1
                     }
                     TwinOperator::SinceFinite(interval) => {
                         let alpha =
@@ -375,6 +394,14 @@ mod tests {
         for (a, b) in [(0, 0), (0, 2), (1, 3), (2, 5)] {
             let interval = TimeInterval::new(a, TS::new(b));
             assert_twins(TwinOperator::OnceFinite(interval), TwinOperator::OnceFiniteLegacy(interval), 40);
+        }
+    }
+
+    #[test]
+    fn once_infinite_matches_its_twin() {
+        for a in [0, 2] {
+            let interval = TimeInterval::new(a, TS::INFINITY);
+            assert_twins(TwinOperator::OnceInfinite(interval), TwinOperator::OnceInfiniteLegacy(interval), 40);
         }
     }
 

@@ -104,6 +104,7 @@ impl<F: Family, K: Sink, P: Progress> TemporalOp<F, K, P> {
         match path.walk {
             WalkRule::FullAtZero if band.start == 0 => store.walk_all(band.start, band.end, visit),
             WalkRule::FullAtZero => store.walk_band(band.start, band.end, Stale::Abort, name, visit),
+            WalkRule::FullAlways => store.for_each_mut(visit),
         }
     }
 

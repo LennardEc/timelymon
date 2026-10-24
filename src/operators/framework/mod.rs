@@ -48,6 +48,8 @@ pub(crate) enum WalkRule {
     /// Every key when the band starts at 0, in the map's order; otherwise the
     /// keys the agenda files in the band.
     FullAtZero,
+    /// Every key, at every time message.
+    FullAlways,
 }
 
 /// The time path's values.
