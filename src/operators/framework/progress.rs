@@ -50,18 +50,25 @@ pub(crate) struct HullsProgress {
     owed: OwedSet,
     cycle: CycleInputs,
     interval: TimeInterval,
+    /// The ports whose arrivals can mint.
+    mints: &'static [Port],
 }
 
 impl HullsProgress {
     /// A window starting at 1 or later never emits at time point 0, so it
     /// holds from `open(1)`.
-    pub(crate) fn new(capability: Capability<TDataTime>, interval: TimeInterval, cycle: CycleInputs) -> Self {
+    pub(crate) fn new(
+        capability: Capability<TDataTime>,
+        interval: TimeInterval,
+        cycle: CycleInputs,
+        mints: &'static [Port],
+    ) -> Self {
         let caps = CapabilitySet::from_elem(if interval.get_start() == 0 {
             capability
         } else {
             capability.delayed(&TDataTime::open(1))
         });
-        HullsProgress { caps, hulls: PastHulls::default(), owed: OwedSet::default(), cycle, interval }
+        HullsProgress { caps, hulls: PastHulls::default(), owed: OwedSet::default(), cycle, interval, mints }
     }
 }
 
@@ -70,6 +77,9 @@ impl Progress for HullsProgress {
     /// for this activation's emissions (see `CycleInputs::mint`); the
     /// downgrade at the end of the activation drops the mint again.
     fn on_message(&mut self, port: Port, message: &InputCapability<TDataTime>) {
+        if !self.mints.contains(&port) {
+            return;
+        }
         if let Some(cap) = self.cycle.mint(port, message) {
             self.caps.insert(cap);
         }

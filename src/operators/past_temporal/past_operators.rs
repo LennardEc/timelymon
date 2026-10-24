@@ -31,6 +31,7 @@ use crate::operators::framework::{
 };
 use crate::operators::past_temporal::once_due::{self, OnceDue};
 use crate::operators::past_temporal::once_family::Once;
+use crate::operators::past_temporal::since_family::Since;
 use crate::operators::due_windows::reach::moved_down;
 use crate::operators::past_temporal::since_due::SinceDue;
 use crate::operators::past_temporal::past_shared_functionalities::{
@@ -421,7 +422,29 @@ pub trait PastOperators<'scope, T: Timestamp> {
         options: OperatorOptions,
     ) -> MonitorReturn<'scope, T>;
 
+    #[cfg(test)]
+    fn since_finite_legacy(
+        self,
+        rhs_stream: MonitorStream<'scope, T>,
+        time_stream: TimeStream<'scope, T>,
+        lhs_attrs: &Vec<String>,
+        rhs_attrs: &Vec<String>,
+        interval: TimeInterval,
+        options: OperatorOptions,
+    ) -> MonitorReturn<'scope, T>;
+
     fn since_infinite(
+        self,
+        rhs_stream: MonitorStream<'scope, T>,
+        time_stream: TimeStream<'scope, T>,
+        lhs_attrs: &Vec<String>,
+        rhs_attrs: &Vec<String>,
+        interval: TimeInterval,
+        options: OperatorOptions,
+    ) -> MonitorReturn<'scope, T>;
+
+    #[cfg(test)]
+    fn since_infinite_legacy(
         self,
         rhs_stream: MonitorStream<'scope, T>,
         time_stream: TimeStream<'scope, T>,
@@ -521,6 +544,73 @@ pub trait PastOperators<'scope, T: Timestamp> {
 
 impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTime> {
     fn since_finite(
+        self,
+        rhs_stream: MonitorStream<'scope, TDataTime>,
+        time_stream: TimeStream<'scope, TDataTime>,
+        lhs_attrs: &Vec<String>,
+        rhs_attrs: &Vec<String>,
+        interval: TimeInterval,
+        options: OperatorOptions,
+    ) -> MonitorReturn<'scope, TDataTime> {
+        let rhs_index_location = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone()).1;
+        let rhs_key = Projection::new(rhs_index_location, rhs_attrs.len(), OutOfRange::Skip);
+        // tp = ts: the per-time-message sweep and the agenda that steers it is skipped (see
+        // `skipped_sweep`); test builds still run it and check that it would
+        // not have changed a key. A timestamp is filed with the due windows
+        // after the sweep.
+        let sweep = if options.tp_eq_ts() { SweepMode::Identity { check: cfg!(test) } } else { SweepMode::Sweep };
+        let path = TimePath { dated: DatedOrder::AfterWalk, sweep, walk: WalkRule::FullAtZero };
+        let end = EndPath { cut_at_ceiling: false, visit: VisitOrder::AfterFlush, eos: EosGate::Never };
+        let obs = ObservationSequence::new(options.lookup());
+        // The summary of each input and the role of each port, from where the
+        // plan puts the LETPAST feedback; see the note on `once_finite`. Either
+        // operand can read the feedback; a right operand that does joins the
+        // owed set through its bounded elements only, and its arrivals mint.
+        let cycle = CycleInputs::new(
+            CycleOperator::Since { starts_at_zero: interval.get_start() == 0 },
+            InputSet::ALL,
+            options.cycle_ports(),
+        );
+        let summaries = cycle.summaries();
+
+        let output_stream = self.past_ternary_frontier(
+            rhs_stream,
+            time_stream,
+            Pipeline,
+            Pipeline,
+            Pipeline,
+            "Since finite",
+            summaries,
+            move |capability, _| {
+                let progress = HullsProgress::new(capability, interval, cycle, &[Port::Beta]);
+                let family = Since::new(interval, rhs_key);
+                let due = SinceDue::new(interval);
+                let mut op = TemporalOp::new("since_finite", family, due, path, end, obs, Verdicts, progress);
+                move |(time_input, time_frontier), (lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
+                    time_input.for_each_time(|time, data| {
+                        op.on_time(time.time(), TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))));
+                    });
+                    lhs_input.for_each_time(|time, data| {
+                        op.on_data(Port::Alpha, &time, data.flat_map(|d| d.drain(..)));
+                    });
+                    rhs_input.for_each_time(|time, data| {
+                        op.on_data(Port::Beta, &time, data.flat_map(|d| d.drain(..)));
+                    });
+                    op.end_activation(
+                        time_frontier.frontier(),
+                        &[lhs_frontier.frontier(), rhs_frontier.frontier()],
+                        |cap, part| output.session(cap).give_container(part),
+                    );
+                }
+            },
+        );
+
+        (rhs_attrs.clone(), output_stream)
+    }
+
+    /// The closure `since_finite` replaced, kept as its twin (`operators::twin`).
+    #[cfg(test)]
+    fn since_finite_legacy(
         self,
         rhs_stream: MonitorStream<'scope, TDataTime>,
         time_stream: TimeStream<'scope, TDataTime>,
@@ -746,6 +836,73 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
     }
 
     fn since_infinite(
+        self,
+        rhs_stream: MonitorStream<'scope, TDataTime>,
+        time_stream: TimeStream<'scope, TDataTime>,
+        lhs_attrs: &Vec<String>,
+        rhs_attrs: &Vec<String>,
+        interval: TimeInterval,
+        options: OperatorOptions,
+    ) -> MonitorReturn<'scope, TDataTime> {
+        let rhs_index_location = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone()).1;
+        let rhs_key = Projection::new(rhs_index_location, rhs_attrs.len(), OutOfRange::Skip);
+        // tp = ts: the per-time-message sweep is skipped (see
+        // `skipped_sweep`); test builds still run it and check that it would
+        // not have changed a key. A timestamp is filed with the due windows
+        // after the sweep.
+        let sweep = if options.tp_eq_ts() { SweepMode::Identity { check: cfg!(test) } } else { SweepMode::Sweep };
+        let path = TimePath { dated: DatedOrder::AfterWalk, sweep, walk: WalkRule::FullAlways };
+        let end = EndPath { cut_at_ceiling: false, visit: VisitOrder::AfterFlush, eos: EosGate::Never };
+        let obs = ObservationSequence::new(options.lookup());
+        // The summary of each input and the role of each port, from where the
+        // plan puts the LETPAST feedback; see the note on `once_finite`. Either
+        // operand can read the feedback; a right operand that does joins the
+        // owed set through its bounded elements only, and its arrivals mint.
+        let cycle = CycleInputs::new(
+            CycleOperator::Since { starts_at_zero: interval.get_start() == 0 },
+            InputSet::ALL,
+            options.cycle_ports(),
+        );
+        let summaries = cycle.summaries();
+
+        let output_stream = self.past_ternary_frontier(
+            rhs_stream,
+            time_stream,
+            Pipeline,
+            Pipeline,
+            Pipeline,
+            "Since infinite",
+            summaries,
+            move |capability, _| {
+                let progress = HullsProgress::new(capability, interval, cycle, &[Port::Beta]);
+                let family = Since::new(interval, rhs_key);
+                let due = SinceDue::new(interval);
+                let mut op = TemporalOp::new("since_infinite", family, due, path, end, obs, Verdicts, progress);
+                move |(time_input, time_frontier), (lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
+                    time_input.for_each_time(|time, data| {
+                        op.on_time(time.time(), TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))));
+                    });
+                    lhs_input.for_each_time(|time, data| {
+                        op.on_data(Port::Alpha, &time, data.flat_map(|d| d.drain(..)));
+                    });
+                    rhs_input.for_each_time(|time, data| {
+                        op.on_data(Port::Beta, &time, data.flat_map(|d| d.drain(..)));
+                    });
+                    op.end_activation(
+                        time_frontier.frontier(),
+                        &[lhs_frontier.frontier(), rhs_frontier.frontier()],
+                        |cap, part| output.session(cap).give_container(part),
+                    );
+                }
+            },
+        );
+
+        (rhs_attrs.clone(), output_stream)
+    }
+
+    /// The closure `since_infinite` replaced, kept as its twin (`operators::twin`).
+    #[cfg(test)]
+    fn since_infinite_legacy(
         self,
         rhs_stream: MonitorStream<'scope, TDataTime>,
         time_stream: TimeStream<'scope, TDataTime>,
@@ -1833,7 +1990,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
         let output_stream =
             self.past_binary_frontier(time_stream, Pipeline, Pipeline, "Once finite", summary, move |capability, _info| {
-                let progress = HullsProgress::new(capability, interval, cycle);
+                let progress = HullsProgress::new(capability, interval, cycle, &[Port::Alpha]);
                 let due = Some(OnceDue::new(interval));
                 let mut op = TemporalOp::new("once_finite", Once::new(interval), due, path, end, obs, Verdicts, progress);
                 move |(time_input, time_frontier), (data_input, data_frontier), output| {
@@ -1922,7 +2079,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
         let output_stream =
             self.past_binary_frontier(time_stream, Pipeline, Pipeline, "Once infinite", summary, move |capability, _info| {
-                let progress = HullsProgress::new(capability, interval, cycle);
+                let progress = HullsProgress::new(capability, interval, cycle, &[Port::Alpha]);
                 let mut op = TemporalOp::new("once_infinite", Once::new(interval), None, path, end, obs, Verdicts, progress);
                 move |(time_input, time_frontier), (data_input, data_frontier), output| {
                     time_input.for_each_time(|time, data| {
