@@ -76,22 +76,12 @@ use crate::operators::data_structures::observation_sequence::{
 };
 use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::OverlapFreeSequencesPast as OnceSeq;
 use crate::operators::data_structures::types::CleanUp;
-use crate::operators::due_clean::{ts_bounds, DueClean, DueSeq, DueStates, PastHistoryCut};
+use crate::operators::due_clean::{dated_at_or_below, ts_bounds, DueClean, DueSeq, DueStates, PastHistoryCut};
 use crate::operators::due_windows::DueWindows;
 use crate::parser::formula_syntax_tree::Constant;
 use crate::progress::settled::{SettledCut, TimedView};
 use crate::timeunits::TimeInterval;
 use crate::types::TDataTime;
-
-/// The last dated time point at or below `tp`.
-fn last_dated(obs_seq: &ObservationSequence, tp: usize) -> Option<usize> {
-    match obs_seq.interval_at(tp) {
-        InfinityIntervals::Literal(t, _) if t == tp => Some(tp),
-        InfinityIntervals::Interval(lo, hi, _, _) if lo <= tp && tp <= hi => lo.checked_sub(1),
-        InfinityIntervals::InfInterval(lo, _) if lo <= tp => lo.checked_sub(1),
-        _ => None,
-    }
-}
 
 /// The first time point that can carry a timestamp of at least `ts`: the one
 /// after the last time point dated below it. The time points below the pruned
@@ -175,7 +165,7 @@ impl DueSeq for dyn OnceSeq {
             }
             _ => high,
         };
-        match last_dated(obs_seq, high) {
+        match dated_at_or_below(obs_seq, high) {
             Some(tp) => self.clean_below(tp, obs_seq),
             None => CleanUp::Keep,
         }
