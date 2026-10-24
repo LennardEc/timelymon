@@ -1350,15 +1350,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     // frontiers have passed `bound`, no message can carry any
                     // tp < bound, so entries strictly below it are dead. Entries at
                     // exactly the frontier stay: data at that time can still arrive.
-                    let frontier_bound = match (
-                        _lhs_frontier.frontier().scalar(),
-                        _rhs_frontier.frontier().scalar(),
-                    ) {
-                        (Some(TimePoint(lhs_tp)), Some(TimePoint(rhs_tp))) => {
-                            Some(min(lhs_tp, rhs_tp))
-                        }
-                        _ => None,
-                    };
+                    let frontier_bound = cross_stash_bound(_lhs_frontier.frontier(), _rhs_frontier.frontier());
                     if let Some(bound) = frontier_bound {
                         if bound > cleaned_up_to {
                             lhs_stash.retain(|stash_tp, _| *stash_tp >= bound);
@@ -1505,15 +1497,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     // frontiers have passed `bound`, no message can carry any
                     // tp < bound, so entries strictly below it are dead. Entries at
                     // exactly the frontier stay: data at that time can still arrive.
-                    let frontier_bound = match (
-                        _lhs_frontier.frontier().scalar(),
-                        _rhs_frontier.frontier().scalar(),
-                    ) {
-                        (Some(TimePoint(lhs_tp)), Some(TimePoint(rhs_tp))) => {
-                            Some(min(lhs_tp, rhs_tp))
-                        }
-                        _ => None,
-                    };
+                    let frontier_bound = cross_stash_bound(_lhs_frontier.frontier(), _rhs_frontier.frontier());
                     if let Some(bound) = frontier_bound {
                         if bound > cleaned_up_to {
                             lhs_stash.retain(|stash_tp, _| *stash_tp >= bound);
@@ -2490,6 +2474,57 @@ fn join_with_stash(
         res
     } else {
         vec![]
+    }
+}
+
+/// The time point below which a cross product's stashes are dead: an entry
+/// at tp is read, or dedup-written, only by a message whose payload holds tp,
+/// and a message's time is the least time point of its payload. The lesser
+/// of the two frontiers' floors (`FrontierScalar::scalar`). A drained input
+/// carries nothing more and bounds nothing, so the other's frontier alone
+/// does, and once both have drained every entry is dead (`usize::MAX`).
+/// `None` while a frontier holds only `Top`.
+fn cross_stash_bound(
+    lhs: timely::progress::frontier::AntichainRef<'_, TDataTime>,
+    rhs: timely::progress::frontier::AntichainRef<'_, TDataTime>,
+) -> Option<usize> {
+    let passed = |f: timely::progress::frontier::AntichainRef<'_, TDataTime>| {
+        if f.is_empty() {
+            return Some(usize::MAX);
+        }
+        match f.scalar() {
+            Some(TimePoint(tp)) => Some(tp.clone()),
+            _ => None,
+        }
+    };
+    Some(min(passed(lhs)?, passed(rhs)?))
+}
+
+#[cfg(test)]
+mod cross_stash_bound_tests {
+    use super::cross_stash_bound;
+    use crate::types::TDataTime::{self, Interval, TimePoint, Top};
+    use timely::progress::Antichain;
+
+    fn bound(lhs: &[TDataTime], rhs: &[TDataTime]) -> Option<usize> {
+        let (lhs, rhs) = (Antichain::from(lhs.to_vec()), Antichain::from(rhs.to_vec()));
+        cross_stash_bound(lhs.borrow(), rhs.borrow())
+    }
+
+    /// Two frontiers bound at the lesser floor (an interval at its first time
+    /// point); a drained input leaves the other to bound alone, and two
+    /// drained inputs bound nothing below the top of the domain. Before, a
+    /// drained input stopped every clean-up of both stashes for good. A
+    /// frontier of `Top` alone bounds nothing, as before.
+    #[test]
+    fn a_drained_input_leaves_the_other_to_bound_the_stashes() {
+        assert_eq!(bound(&[TimePoint(7)], &[TimePoint(4)]), Some(4));
+        assert_eq!(bound(&[], &[TimePoint(4)]), Some(4));
+        assert_eq!(bound(&[TimePoint(7)], &[]), Some(7));
+        assert_eq!(bound(&[], &[]), Some(usize::MAX));
+        assert_eq!(bound(&[Top], &[TimePoint(4)]), None);
+        assert_eq!(bound(&[Interval(3, 5)], &[TimePoint(4)]), Some(3));
+        assert_eq!(bound(&[], &[Top]), None);
     }
 }
 
