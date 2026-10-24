@@ -150,6 +150,18 @@ pub trait FutureOperators<'scope, T: Timestamp> {
         group_by: Vec<String>,
     ) -> MonitorReturn<'scope, T>;
 
+    fn eventually_agg_closure(
+        self,
+        time_stream: TimeStream<'scope, T>,
+        attrs: &Vec<String>,
+        interval: TimeInterval,
+        options: OperatorOptions,
+        agg_f: AggFunc,
+        result_var: String,
+        term: String,
+        group_by: Vec<String>,
+    ) -> MonitorReturn<'scope, T>;
+
     fn neg_until(
         self,
         rhs_stream: MonitorStream<'scope, T>,
@@ -1670,6 +1682,75 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
     }
 
     fn eventually_agg(
+        self,
+        time_stream: TimeStream<'scope, TDataTime>,
+        attrs: &Vec<String>,
+        interval: TimeInterval,
+        options: OperatorOptions,
+        agg_f: AggFunc,
+        result_var: String,
+        term: String,
+        group_by: Vec<String>,
+    ) -> MonitorReturn<'scope, TDataTime> {
+        // An unbounded window has no bounded downward reach (`safe_cut_off` is
+        // None for every time point), so it holds a min-stamped capability,
+        // not an owed set (see `eventually_agg_closure`).
+        if interval.is_infinite() {
+            return self.eventually_agg_closure(time_stream, attrs, interval, options, agg_f, result_var, term, group_by);
+        }
+        // tp = ts: the per-time-message sweep and the agenda that steers it
+        // are skipped (see `skipped_sweep`; test builds still run the sweep and
+        // check that it would not have changed a key), and a verdict below the
+        // trace's lowest known time point waits before it is aggregated (the
+        // aggregate's start rule). A timestamp is filed with the due windows
+        // before the sweep. Many keys fold into one group's aggregate, so SUM
+        // and AVG visit every key in the map's order.
+        let sweep = if options.tp_eq_ts() { SweepMode::Identity { check: cfg!(test) } } else { SweepMode::Sweep };
+        let path = TimePath { dated: DatedOrder::BeforeWalk, sweep, walk: WalkRule::FullAtZero, agenda: !options.tp_eq_ts() };
+        // The due visit runs after the release and before the flush; once
+        // every input is at the top, every aggregate still held goes out.
+        let end = EndPath { cut_at_ceiling: false, visit: VisitOrder::BeforeFlush, eos: EosGate::Always };
+        let obs = ObservationSequence::new(options.lookup());
+
+        let group_by_indices = get_group_by_indices(&attrs, &group_by);
+        let term_index = get_term_index(&attrs, term.clone()).unwrap();
+        let mut new_attrs = split_keys(attrs.clone(), &group_by_indices).0;
+        new_attrs.insert(0, result_var);
+        // The group of a tuple: its group-by columns, in the order of
+        // `group_by`; a position past the tuple panics.
+        let group_key = Projection::new(group_by_indices, attrs.len(), OutOfRange::Panic);
+
+        let output_stream = self.future_binary_frontier(time_stream, Pipeline, Pipeline, "Eventually finite", move |capability, _info| {
+            let family = Eventually::new(interval);
+            let due = family.due();
+            let window = AggregateWindow::Future { b: interval.get_raw_end() };
+            let sink = Aggregate::new(agg_f, group_key, term_index, window, false, Some(StartRule::new()));
+            // The rule floor over the settled stretches, eos from the time
+            // input. It is published after the release, the islands emission
+            // and the drained flush have run, so what stays parked sits below a
+            // live stretch whose own bounded claim covers it.
+            let progress = RuleFloorProgress::new(capability, interval, Eos::Time, Entitlement::CutOff);
+            let mut op = TemporalOp::new("eventually_agg", family, due, path, end, obs, sink, progress);
+            move |(time_input, time_frontier), (data_input, data_frontier), output| {
+                time_input.for_each_time(|time, data| {
+                    op.on_time(time.time(), TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))));
+                });
+                data_input.for_each_time(|time, data| {
+                    op.on_data(Port::Alpha, &time, data.flat_map(|d| d.drain(..)));
+                });
+                op.end_activation(time_frontier.frontier(), &[data_frontier.frontier()], |cap, part| {
+                    output.session(cap).give_container(part)
+                });
+            }
+        });
+
+        (new_attrs, output_stream)
+    }
+
+    /// The EVENTUALLY aggregation as one closure for both windows: the operator
+    /// of an unbounded window, and the twin (`operators::twin`) of the bounded
+    /// one.
+    fn eventually_agg_closure(
         self,
         time_stream: TimeStream<'scope, TDataTime>,
         attrs: &Vec<String>,
