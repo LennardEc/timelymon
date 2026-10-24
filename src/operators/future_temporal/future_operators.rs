@@ -163,7 +163,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         // and check that it would not have changed a key. A timestamp is filed
         // with the due windows after the sweep.
         let sweep = if options.tp_eq_ts() { SweepMode::Identity { check: cfg!(test) } } else { SweepMode::Sweep };
-        let path = TimePath { dated: DatedOrder::AfterWalk, sweep, walk: WalkRule::FullAtZero };
+        let path = TimePath { dated: DatedOrder::AfterWalk, sweep, walk: WalkRule::FullAtZero, agenda: !options.tp_eq_ts() };
         // The due visit's conversions go out with the activation; at the end of
         // the stream the parked betas left are converted before the downgrade,
         // under the previous activation's owed set.
@@ -1222,7 +1222,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         // reads the frontiers, not the sweep). Test builds still run the sweep
         // and check that it would not have changed a key.
         let sweep = if options.tp_eq_ts() { SweepMode::Identity { check: cfg!(test) } } else { SweepMode::Sweep };
-        let path = TimePath { dated: DatedOrder::BeforeWalk, sweep, walk: WalkRule::FullAtZero };
+        let path = TimePath { dated: DatedOrder::BeforeWalk, sweep, walk: WalkRule::FullAtZero, agenda: !options.tp_eq_ts() };
         let end = EndPath { cut_at_ceiling: false, visit: VisitOrder::AfterFlush, eos: EosGate::Never };
         let obs = ObservationSequence::new(options.lookup());
 

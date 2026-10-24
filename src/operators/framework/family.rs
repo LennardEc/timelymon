@@ -1,5 +1,6 @@
 //! The parts of a temporal operator that differ per family: a key's state and
-//! the hooks the time path and the data path call, the due windows, the sink.
+//! the hooks the activation calls, the due windows, the sink; and the context
+//! the hooks reach the operator's shared state through.
 
 use std::borrow::Cow;
 use std::fmt::Debug;
@@ -7,6 +8,7 @@ use std::ops::Range;
 
 use timely::progress::frontier::AntichainRef;
 
+use crate::core::high_water::{AllInputs, HighWater, TimeInput};
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::skipped_sweep::SweepState;
 use crate::operators::start_rule::StartRule;
@@ -18,23 +20,56 @@ use crate::state::agenda::Banded;
 use crate::state::store::{Entry, KeyedStore};
 use crate::types::{TDataTime, TransmissionRange, Valuation};
 
-/// Verdicts: per tuple, the time points it holds at. A hook returns the
-/// non-empty ones only (an empty list stages nothing).
+/// Verdicts: per tuple, the time points it holds at.
 pub(crate) type Emitted = Vec<(Valuation, Vec<Range<usize>>)>;
 
-/// The verdicts of `tuple`, if any.
-pub(crate) fn emitted(tuple: &Valuation, verdicts: Vec<Range<usize>>) -> Emitted {
-    if verdicts.is_empty() {
-        Vec::new()
-    } else {
-        vec![(tuple.clone(), verdicts)]
+/// The time points the inputs named so far: the time input's, and every
+/// input's (a data message names the first time point of its stamp).
+#[derive(Default)]
+pub(crate) struct Clocks {
+    pub time: HighWater<TimeInput>,
+    pub all: HighWater<AllInputs>,
+}
+
+/// What a hook reaches besides its key's state: the operator's shared state,
+/// as plain borrows.
+pub(crate) struct Cx<'a, D, K: Sink> {
+    pub obs: &'a mut ObservationSequence,
+    pub due: &'a mut D,
+    pub clocks: &'a Clocks,
+    sink: &'a mut K,
+    stage: &'a mut OutputStage,
+}
+
+impl<'a, D, K: Sink> Cx<'a, D, K> {
+    pub(crate) fn new(
+        obs: &'a mut ObservationSequence,
+        due: &'a mut D,
+        clocks: &'a Clocks,
+        sink: &'a mut K,
+        stage: &'a mut OutputStage,
+    ) -> Self {
+        Cx { obs, due, clocks, sink, stage }
+    }
+
+    /// The verdicts of `tuple` go to the sink; an empty list stages nothing.
+    pub(crate) fn put(&mut self, tuple: Valuation, verdicts: Vec<Range<usize>>) {
+        if !verdicts.is_empty() {
+            self.sink.put(self.stage, self.obs, tuple, verdicts);
+        }
+    }
+
+    pub(crate) fn put_all(&mut self, emitted: Emitted) {
+        for (tuple, verdicts) in emitted {
+            self.put(tuple, verdicts);
+        }
     }
 }
 
-/// A temporal operator's family: what its keys hold and what a time message
-/// and a fact do to a key. The hooks take the family by reference and the due
-/// windows apart, so a key's state, the family and its due windows can be
-/// borrowed together.
+/// A temporal operator's family: what its keys hold and what the activation
+/// does to them. A family reaches its keys from a time message (a sweep:
+/// `band` and `on_date`), from the frontiers (`resolve`), or both; each
+/// defaults to nothing.
 pub(crate) trait Family {
     /// A key's state.
     type State: Banded + SweepState;
@@ -55,38 +90,38 @@ pub(crate) trait Family {
         Cow::Borrowed(tuple)
     }
 
-    /// A time message arrived, before any key sees it.
-    fn on_time_message(&mut self, _m: &TimeMessage) {}
+    /// The time points whose keys `m` can change, or `None` (no sweep).
+    fn band(&self, _m: &TimeMessage, _obs: &mut ObservationSequence) -> Option<Range<usize>> {
+        None
+    }
 
-    /// The time points whose keys `m` can change, or `None`.
-    fn band(&self, m: &TimeMessage, obs: &mut ObservationSequence) -> Option<Range<usize>>;
-
-    /// The sweep of `m` over one key, over `band`: its verdicts. Files the
-    /// key's moved window with `due`.
-    fn on_date(
+    /// The sweep of `m` over one key, over `band`.
+    fn on_date<K: Sink>(
         &self,
-        key: &Valuation,
-        state: &mut Self::State,
-        m: &TimeMessage,
-        band: Range<usize>,
-        due: &mut Self::Due,
-        obs: &mut ObservationSequence,
-    ) -> Emitted;
+        _key: &Valuation,
+        _state: &mut Self::State,
+        _m: &TimeMessage,
+        _band: Range<usize>,
+        _cx: &mut Cx<'_, Self::Due, K>,
+    ) {
+    }
 
     /// The sweep alone, which the tp = ts check runs and expects to change
     /// nothing.
     fn sweep(
         &self,
-        state: &mut Self::State,
-        m: &TimeMessage,
-        band: Range<usize>,
-        obs: &mut ObservationSequence,
-    ) -> Vec<Self::Swept>;
+        _state: &mut Self::State,
+        _m: &TimeMessage,
+        _band: Range<usize>,
+        _obs: &mut ObservationSequence,
+    ) -> Vec<Self::Swept> {
+        Vec::new()
+    }
 
     /// A fact `tuple` on `port` at `ranges` goes into the state of its key
-    /// `key`: its verdicts. Files a new key, or a moved window, with `due`.
+    /// `key`.
     #[allow(clippy::too_many_arguments)]
-    fn on_fact(
+    fn on_fact<K: Sink>(
         &self,
         port: Port,
         key: &Valuation,
@@ -94,15 +129,15 @@ pub(crate) trait Family {
         state: &mut Self::State,
         entry: Entry,
         ranges: Vec<TransmissionRange>,
-        due: &mut Self::Due,
-        obs: &mut ObservationSequence,
-    ) -> Emitted;
+        cx: &mut Cx<'_, Self::Due, K>,
+    );
+
+    /// After the activation's input: the keys the frontiers reach.
+    fn resolve<K: Sink>(&self, _store: &mut KeyedStore<Valuation, Self::State>, _cx: &mut Cx<'_, Self::Due, K>) {}
 
     /// The end of the stream, while the operator still holds capabilities
     /// (`EosGate::WhileHeld`): what the keys still owe.
-    fn on_eos(&self, _store: &mut KeyedStore<Valuation, Self::State>, _obs: &mut ObservationSequence) -> Emitted {
-        Vec::new()
-    }
+    fn on_eos<K: Sink>(&self, _store: &mut KeyedStore<Valuation, Self::State>, _cx: &mut Cx<'_, Self::Due, K>) {}
 }
 
 /// A family's due windows, as the operator drives them: every message's time,

@@ -15,7 +15,7 @@ use crate::operators::data_structures::overlap_free_sequences::future_eventually
 };
 use crate::operators::due_clean::{DueClean, HistoryCut};
 use crate::operators::due_windows::{DueWindows, OpenHistory};
-use crate::operators::framework::{emitted, DueVisits, Emitted, Family};
+use crate::operators::framework::{Cx, DueVisits, Emitted, Family, Sink};
 use crate::operators::future_temporal::eventually_due::{file_or_lower, window_marks};
 use crate::operators::future_temporal::future_shared_functionalities::eventually_message_selector;
 use crate::progress::frontiers::{InputSet, Port};
@@ -40,12 +40,35 @@ impl Eventually {
     pub(crate) fn due(&self) -> DueWindows<OpenHistory> {
         DueWindows::new(DueClean::new(self.interval), OpenHistory::new(HistoryCut::new(self.interval)))
     }
+
+    /// After an insert or an update of `key`'s state, whose window marks were
+    /// `marks`: a new key is filed under its first run's window, an existing
+    /// one whose marks moved is lowered; [a,b] notes where its parked betas
+    /// read.
+    fn refile(
+        &self,
+        key: &Valuation,
+        state: &EventuallyState,
+        is_new: bool,
+        marks: Option<usize>,
+        due: &mut DueWindows<OpenHistory>,
+        obs: &mut ObservationSequence,
+    ) {
+        if is_new || window_marks(state.as_ref()) != marks {
+            file_or_lower(due.agenda(), key, is_new, state.as_ref(), obs);
+        }
+        if self.parks {
+            due.history_mut().parked.note(key, state.as_ref(), obs);
+        }
+    }
 }
 
+type EventuallyState = Box<dyn OverlapFreeSequencesFuture>;
+
 impl Family for Eventually {
-    type State = Box<dyn OverlapFreeSequencesFuture>;
-    type Swept = Range<usize>;
+    type State = EventuallyState;
     type Due = DueWindows<OpenHistory>;
+    type Swept = Range<usize>;
     /// The settled set of the time input and the data input.
     const INPUTS: InputSet = InputSet::ALPHA;
 
@@ -59,26 +82,20 @@ impl Family for Eventually {
         eventually_message_selector(m, self.interval, obs)
     }
 
-    fn on_date(
+    /// An update can place a parked beta ahead of the key's first run: the key
+    /// moves to its window.
+    fn on_date<K: Sink>(
         &self,
         key: &Valuation,
         state: &mut Self::State,
         _m: &TimeMessage,
         band: Range<usize>,
-        due: &mut Self::Due,
-        obs: &mut ObservationSequence,
-    ) -> Emitted {
+        cx: &mut Cx<'_, Self::Due, K>,
+    ) {
         let marks = window_marks(state.as_ref());
-        let verdicts = state.update(obs, band);
-        // An update can place a parked beta ahead of the key's first run: the
-        // key moves to its window.
-        if window_marks(state.as_ref()) != marks {
-            file_or_lower(due.agenda(), key, false, state.as_ref(), obs);
-        }
-        if self.parks {
-            due.history_mut().parked.note(key, state.as_ref(), obs);
-        }
-        emitted(key, verdicts)
+        let verdicts = state.update(cx.obs, band);
+        self.refile(key, state, false, marks, cx.due, cx.obs);
+        cx.put(key.clone(), verdicts);
     }
 
     fn sweep(
@@ -91,7 +108,8 @@ impl Family for Eventually {
         state.update(obs, band)
     }
 
-    fn on_fact(
+    /// An older beta can arrive after the key was filed and lowers it.
+    fn on_fact<K: Sink>(
         &self,
         _port: Port,
         key: &Valuation,
@@ -99,35 +117,22 @@ impl Family for Eventually {
         state: &mut Self::State,
         entry: Entry,
         ranges: Vec<TransmissionRange>,
-        due: &mut Self::Due,
-        obs: &mut ObservationSequence,
-    ) -> Emitted {
+        cx: &mut Cx<'_, Self::Due, K>,
+    ) {
         let marks = window_marks(state.as_ref());
-        let verdicts = state.insert_betas(&ranges, obs);
-        // A new key is filed under its first run's window; an older beta can
-        // arrive after the key was filed and lowers it.
-        if entry == Entry::New || window_marks(state.as_ref()) != marks {
-            file_or_lower(due.agenda(), key, entry == Entry::New, state.as_ref(), obs);
-        }
-        if self.parks {
-            due.history_mut().parked.note(key, state.as_ref(), obs);
-        }
-        emitted(key, verdicts)
+        let verdicts = state.insert_betas(&ranges, cx.obs);
+        self.refile(key, state, entry == Entry::New, marks, cx.due, cx.obs);
+        cx.put(key.clone(), verdicts);
     }
 }
 
-impl DueVisits<Box<dyn OverlapFreeSequencesFuture>> for DueWindows<OpenHistory> {
+impl DueVisits<EventuallyState> for DueWindows<OpenHistory> {
     fn register_time(&mut self, time: &TDataTime) {
         DueWindows::register_time(self, time);
     }
 
     /// A window end waiting for this timestamp can be known now.
-    fn dated(
-        &mut self,
-        ts: usize,
-        store: &mut KeyedStore<Valuation, Box<dyn OverlapFreeSequencesFuture>>,
-        obs: &mut ObservationSequence,
-    ) {
+    fn dated(&mut self, ts: usize, store: &mut KeyedStore<Valuation, EventuallyState>, obs: &mut ObservationSequence) {
         DueWindows::dated(self, ts, store, obs);
     }
 
@@ -136,7 +141,7 @@ impl DueVisits<Box<dyn OverlapFreeSequencesFuture>> for DueWindows<OpenHistory> 
     fn clean(
         &mut self,
         view: &TimedView,
-        store: &mut KeyedStore<Valuation, Box<dyn OverlapFreeSequencesFuture>>,
+        store: &mut KeyedStore<Valuation, EventuallyState>,
         obs: &mut ObservationSequence,
     ) -> Emitted {
         DueWindows::clean(self, view, store, obs);

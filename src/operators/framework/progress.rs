@@ -5,7 +5,7 @@
 use timely::dataflow::operators::{Capability, CapabilitySet, InputCapability};
 use timely::progress::frontier::AntichainRef;
 
-use crate::core::high_water::{HighWater, TimeInput};
+use super::family::Clocks;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::future_temporal::future_shared_functionalities::release_cut_off;
 use crate::operators::past_temporal::past_operators::PastHulls;
@@ -14,13 +14,10 @@ use crate::progress::frontiers::Port;
 use crate::progress::output::OutputStage;
 use crate::progress::owed::{OwedSet, RuleFloor};
 use crate::progress::settled::TimedView;
-use crate::progress::time_message::TimeMessage;
 use crate::timeunits::TimeInterval;
 use crate::types::{TDataTime, TransmissionType};
 
 pub(crate) trait Progress {
-    /// A time message arrived.
-    fn on_time_message(&mut self, _m: &TimeMessage) {}
     /// A data message arrived on `port`.
     fn on_message(&mut self, _port: Port, _message: &InputCapability<TDataTime>) {}
     /// The staged verdicts go out under the held capabilities.
@@ -32,6 +29,7 @@ pub(crate) trait Progress {
         time: AntichainRef<'f, TDataTime>,
         data: &[AntichainRef<'f, TDataTime>],
         view: &TimedView,
+        clocks: &Clocks,
         obs: &mut ObservationSequence,
     );
     /// The times of the capabilities held.
@@ -56,19 +54,21 @@ pub(crate) struct HullsProgress {
 
 impl HullsProgress {
     /// A window starting at 1 or later never emits at time point 0, so it
-    /// holds from `open(1)`.
+    /// holds from `open(1)`. `hulls` computes the owed set (`PastHulls`, or
+    /// its form that also owes the time points without a timestamp).
     pub(crate) fn new(
         capability: Capability<TDataTime>,
         interval: TimeInterval,
         cycle: CycleInputs,
         mints: &'static [Port],
+        hulls: PastHulls,
     ) -> Self {
         let caps = CapabilitySet::from_elem(if interval.get_start() == 0 {
             capability
         } else {
             capability.delayed(&TDataTime::open(1))
         });
-        HullsProgress { caps, hulls: PastHulls::default(), owed: OwedSet::default(), cycle, interval, mints }
+        HullsProgress { caps, hulls, owed: OwedSet::default(), cycle, interval, mints }
     }
 }
 
@@ -103,6 +103,7 @@ impl Progress for HullsProgress {
         time: AntichainRef<'f, TDataTime>,
         data: &[AntichainRef<'f, TDataTime>],
         _view: &TimedView,
+        _clocks: &Clocks,
         obs: &mut ObservationSequence,
     ) {
         self.hulls.owed(
@@ -129,8 +130,6 @@ impl Progress for HullsProgress {
 pub(crate) struct RuleFloorProgress {
     caps: CapabilitySet<TDataTime>,
     floor: RuleFloor,
-    /// The time points the time messages named; their end is the eos.
-    named: HighWater<TimeInput>,
     interval: TimeInterval,
 }
 
@@ -139,17 +138,12 @@ impl RuleFloorProgress {
         RuleFloorProgress {
             caps: CapabilitySet::from_elem(capability),
             floor: RuleFloor::default(),
-            named: HighWater::default(),
             interval,
         }
     }
 }
 
 impl Progress for RuleFloorProgress {
-    fn on_time_message(&mut self, m: &TimeMessage) {
-        self.named.name_range(m.lo, m.hi);
-    }
-
     /// Partitioned emission from the owed set.
     fn flush(&self, stage: &mut OutputStage, give: impl FnMut(&Capability<TDataTime>, &mut Vec<TransmissionType>)) {
         stage.flush_partitioned(&self.caps, give);
@@ -165,10 +159,11 @@ impl Progress for RuleFloorProgress {
         _time: AntichainRef<'f, TDataTime>,
         _data: &[AntichainRef<'f, TDataTime>],
         view: &TimedView,
+        clocks: &Clocks,
         obs: &mut ObservationSequence,
     ) {
         let b = self.interval.get_raw_end();
-        self.floor.absorb(view.cut(self.named.eos()).settled_stretches(), |hi| release_cut_off(hi, b, obs));
+        self.floor.absorb(view.cut(clocks.time.eos()).settled_stretches(), |hi| release_cut_off(hi, b, obs));
         self.floor.owed(view.drained()).downgrade(&mut self.caps);
     }
 

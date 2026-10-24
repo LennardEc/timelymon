@@ -18,7 +18,7 @@ use crate::operators::data_structures::overlap_free_partial_sequences::past_sinc
     init_overlap_free_partial_since, OverlapFreePartialSequencesPast,
 };
 use crate::operators::due_windows::reach::moved_down;
-use crate::operators::framework::{emitted, DueVisits, Emitted, Family};
+use crate::operators::framework::{Cx, DueVisits, Emitted, Family, Sink};
 use crate::operators::past_temporal::past_shared_functionalities::since_message_selector;
 use crate::operators::past_temporal::since_due::SinceDue;
 use crate::progress::frontiers::{InputSet, Port};
@@ -81,20 +81,19 @@ impl Family for Since {
         since_message_selector(m, self.interval, obs)
     }
 
-    fn on_date(
+    fn on_date<K: Sink>(
         &self,
         key: &Valuation,
         state: &mut Self::State,
         m: &TimeMessage,
         band: Range<usize>,
-        due: &mut Self::Due,
-        obs: &mut ObservationSequence,
-    ) -> Emitted {
-        let out = state.insert_time_message(obs, band, m);
+        cx: &mut Cx<'_, Self::Due, K>,
+    ) {
+        let emitted = state.insert_time_message(cx.obs, band, m);
         if self.lowers {
-            self.lower_by(key, state, &out, due, obs);
+            self.lower_by(key, state, &emitted, cx.due, cx.obs);
         }
-        out
+        cx.put_all(emitted);
     }
 
     fn sweep(
@@ -107,7 +106,7 @@ impl Family for Since {
         state.insert_time_message(obs, band, m)
     }
 
-    fn on_fact(
+    fn on_fact<K: Sink>(
         &self,
         port: Port,
         key: &Valuation,
@@ -115,37 +114,36 @@ impl Family for Since {
         state: &mut Self::State,
         entry: Entry,
         ranges: Vec<TransmissionRange>,
-        due: &mut Self::Due,
-        obs: &mut ObservationSequence,
-    ) -> Emitted {
+        cx: &mut Cx<'_, Self::Due, K>,
+    ) {
         match port {
             // insert_alpha can raise subscriber seqs and the ceiling. A new key
             // is filed; an alpha below an existing key's first one moves its
             // window down.
             Port::Alpha => {
                 let first_alpha = state.first_alpha();
-                let out = state.insert_alpha(ranges, obs);
+                let emitted = state.insert_alpha(ranges, cx.obs);
                 if self.lowers && entry == Entry::Existing {
-                    self.lower_by(key, state, &out, due, obs);
+                    self.lower_by(key, state, &emitted, cx.due, cx.obs);
                 }
                 if entry == Entry::New {
-                    due.file(key.clone(), &state.due_state(None), obs);
+                    cx.due.file(key.clone(), &state.due_state(None), cx.obs);
                 } else if moved_down(first_alpha, state.first_alpha()) {
-                    due.lower(key, &state.due_state(None), obs);
+                    cx.due.lower(key, &state.due_state(None), cx.obs);
                 }
-                out
+                cx.put_all(emitted);
             }
             // insert_betas folds the ceiling (a new seq, parked entries). A new
             // key is filed; a beta moves an existing key's window down by its
             // own subscriber's items alone, which no other subscriber's insert
             // moves.
             Port::Beta => {
-                let verdicts = state.insert_betas(tuple, &ranges, obs);
+                let verdicts = state.insert_betas(tuple, &ranges, cx.obs);
                 match entry {
-                    Entry::New => due.file(key.clone(), &state.due_state(None), obs),
-                    Entry::Existing => due.lower(key, &state.due_state(Some(tuple)), obs),
+                    Entry::New => cx.due.file(key.clone(), &state.due_state(None), cx.obs),
+                    Entry::Existing => cx.due.lower(key, &state.due_state(Some(tuple)), cx.obs),
                 }
-                emitted(tuple, verdicts)
+                cx.put(tuple.clone(), verdicts);
             }
         }
     }

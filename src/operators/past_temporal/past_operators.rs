@@ -559,7 +559,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         // not have changed a key. A timestamp is filed with the due windows
         // after the sweep.
         let sweep = if options.tp_eq_ts() { SweepMode::Identity { check: cfg!(test) } } else { SweepMode::Sweep };
-        let path = TimePath { dated: DatedOrder::AfterWalk, sweep, walk: WalkRule::FullAtZero };
+        let path = TimePath { dated: DatedOrder::AfterWalk, sweep, walk: WalkRule::FullAtZero, agenda: !options.tp_eq_ts() };
         let end = EndPath { cut_at_ceiling: false, visit: VisitOrder::AfterFlush, eos: EosGate::Never };
         let obs = ObservationSequence::new(options.lookup());
         // The summary of each input and the role of each port, from where the
@@ -582,7 +582,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
             "Since finite",
             summaries,
             move |capability, _| {
-                let progress = HullsProgress::new(capability, interval, cycle, &[Port::Beta]);
+                let progress = HullsProgress::new(capability, interval, cycle, &[Port::Beta], PastHulls::default());
                 let family = Since::new(interval, rhs_key);
                 let due = SinceDue::new(interval);
                 let mut op = TemporalOp::new("since_finite", family, due, path, end, obs, Verdicts, progress);
@@ -851,7 +851,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         // not have changed a key. A timestamp is filed with the due windows
         // after the sweep.
         let sweep = if options.tp_eq_ts() { SweepMode::Identity { check: cfg!(test) } } else { SweepMode::Sweep };
-        let path = TimePath { dated: DatedOrder::AfterWalk, sweep, walk: WalkRule::FullAlways };
+        let path = TimePath { dated: DatedOrder::AfterWalk, sweep, walk: WalkRule::FullAlways, agenda: false };
         let end = EndPath { cut_at_ceiling: false, visit: VisitOrder::AfterFlush, eos: EosGate::Never };
         let obs = ObservationSequence::new(options.lookup());
         // The summary of each input and the role of each port, from where the
@@ -874,7 +874,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
             "Since infinite",
             summaries,
             move |capability, _| {
-                let progress = HullsProgress::new(capability, interval, cycle, &[Port::Beta]);
+                let progress = HullsProgress::new(capability, interval, cycle, &[Port::Beta], PastHulls::default());
                 let family = Since::new(interval, rhs_key);
                 let due = SinceDue::new(interval);
                 let mut op = TemporalOp::new("since_infinite", family, due, path, end, obs, Verdicts, progress);
@@ -1954,7 +1954,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         // from 0 visits every key, one from above 0 the keys the agenda files
         // in it (keyed at `AgendaSlot::slot`, a time point, never a timestamp:
         // a later time message can carry a lower timestamp).
-        let path = TimePath { dated: DatedOrder::BeforeWalk, sweep, walk: WalkRule::FullAtZero };
+        let path = TimePath { dated: DatedOrder::BeforeWalk, sweep, walk: WalkRule::FullAtZero, agenda: !options.tp_eq_ts() };
         // A bounded ONCE that answers by arithmetic (tp = ts under a domain
         // cut) answers for the time points after the trace too; its consumer
         // discards those, and the owed set, cut at the ceiling, holds no
@@ -1990,7 +1990,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
         let output_stream =
             self.past_binary_frontier(time_stream, Pipeline, Pipeline, "Once finite", summary, move |capability, _info| {
-                let progress = HullsProgress::new(capability, interval, cycle, &[Port::Alpha]);
+                let progress = HullsProgress::new(capability, interval, cycle, &[Port::Alpha], PastHulls::default());
                 let due = Some(OnceDue::new(interval));
                 let mut op = TemporalOp::new("once_finite", Once::new(interval), due, path, end, obs, Verdicts, progress);
                 move |(time_input, time_frontier), (data_input, data_frontier), output| {
@@ -2065,7 +2065,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         // Every key emits at every time message (the note above), so every key
         // is swept and the store keeps no agenda; nothing is ever expirable,
         // so there are no due windows.
-        let path = TimePath { dated: DatedOrder::BeforeWalk, sweep: SweepMode::Sweep, walk: WalkRule::FullAlways };
+        let path = TimePath { dated: DatedOrder::BeforeWalk, sweep: SweepMode::Sweep, walk: WalkRule::FullAlways, agenda: false };
         let end = EndPath { cut_at_ceiling: false, visit: VisitOrder::AfterFlush, eos: EosGate::Never };
         let obs = ObservationSequence::new(options.lookup().in_trace());
         // The summary of each input and the role of the data port; see
@@ -2079,7 +2079,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
         let output_stream =
             self.past_binary_frontier(time_stream, Pipeline, Pipeline, "Once infinite", summary, move |capability, _info| {
-                let progress = HullsProgress::new(capability, interval, cycle, &[Port::Alpha]);
+                let progress = HullsProgress::new(capability, interval, cycle, &[Port::Alpha], PastHulls::default());
                 let mut op = TemporalOp::new("once_infinite", Once::new(interval), None, path, end, obs, Verdicts, progress);
                 move |(time_input, time_frontier), (data_input, data_frontier), output| {
                     time_input.for_each_time(|time, data| {

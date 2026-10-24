@@ -8,8 +8,10 @@
 //! downgrade of the held capabilities, last. [`TemporalOp`] runs that
 //! sequence once; what differs per operator is a value ([`TimePath`],
 //! [`EndPath`]) or a part:
-//! - the [`Family`]: a key's state and what a time message and a fact do to
-//!   it;
+//! - the [`Family`]: a key's state and what a time message, a fact and the
+//!   frontiers do to it, through the context [`Cx`] (the observation
+//!   sequence, the due windows, the inputs' clocks and settled sets, the
+//!   sink);
 //! - the family's due windows ([`DueVisits`]), or none;
 //! - the [`Sink`], where a key's verdicts go;
 //! - the [`Progress`], which holds the capabilities and publishes what is
@@ -19,7 +21,7 @@ pub(crate) mod family;
 pub(crate) mod progress;
 pub(crate) mod temporal;
 
-pub(crate) use family::{emitted, DueVisits, Emitted, Family, FromStart, Sink, Verdicts};
+pub(crate) use family::{Clocks, Cx, DueVisits, Emitted, Family, FromStart, Sink, Verdicts};
 pub(crate) use progress::{HullsProgress, Progress, RuleFloorProgress};
 pub(crate) use temporal::TemporalOp;
 
@@ -58,14 +60,9 @@ pub(crate) struct TimePath {
     pub dated: DatedOrder,
     pub sweep: SweepMode,
     pub walk: WalkRule,
-}
-
-impl TimePath {
-    /// Whether the store keeps an agenda: only a sweep that visits the keys
-    /// of a band reads one.
-    pub(crate) fn keeps_agenda(&self) -> bool {
-        self.sweep == SweepMode::Sweep && self.walk == WalkRule::FullAtZero
-    }
+    /// Whether the store keeps an agenda, which files each key at its slot: a
+    /// sweep over the keys of a band reads it, and so can `resolve`.
+    pub agenda: bool,
 }
 
 /// Where in the end of an activation the due visit runs.

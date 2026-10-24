@@ -4,18 +4,17 @@
 //! band its selector names (`once_message_selector`), and its keys are filed
 //! under due windows (`OnceDue`). An unbounded one reaches up to the
 //! message's last time point at every key, and each key's clock is bumped to
-//! the highest time point named so far before its first beta goes in (see the
-//! note above `once_infinite`); it has no due windows.
+//! the highest time point the time messages named before its first beta goes
+//! in (see the note above `once_infinite`); it has no due windows.
 
 use std::cmp::max;
 use std::ops::Range;
 
-use crate::core::high_water::{HighWater, TimeInput};
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::{
     init_overlap_free_past_once, OverlapFreeSequencesPast,
 };
-use crate::operators::framework::{emitted, DueVisits, Emitted, Family};
+use crate::operators::framework::{Cx, DueVisits, Emitted, Family, Sink};
 use crate::operators::past_temporal::once_due::{self, OnceDue};
 use crate::operators::past_temporal::past_operators::insert_once_record;
 use crate::operators::past_temporal::past_shared_functionalities::once_message_selector;
@@ -28,31 +27,25 @@ use crate::types::{get_last_elem, TDataTime, TransmissionRange, Valuation};
 
 pub(crate) struct Once {
     interval: TimeInterval,
-    /// An unbounded window's clock: the time points the time messages named.
-    clock: Option<HighWater<TimeInput>>,
 }
 
 impl Once {
     pub(crate) fn new(interval: TimeInterval) -> Self {
-        Once { interval, clock: interval.is_infinite().then(HighWater::default) }
+        Once { interval }
     }
 }
 
+type OnceState = Box<dyn OverlapFreeSequencesPast>;
+
 impl Family for Once {
-    type State = Box<dyn OverlapFreeSequencesPast>;
-    type Swept = Range<usize>;
+    type State = OnceState;
     type Due = Option<OnceDue>;
+    type Swept = Range<usize>;
     /// The settled set of the time input and the data input.
     const INPUTS: InputSet = InputSet::ALPHA;
 
     fn new_state(&self) -> Self::State {
         init_overlap_free_past_once(self.interval)
-    }
-
-    fn on_time_message(&mut self, m: &TimeMessage) {
-        if let Some(clock) = &mut self.clock {
-            clock.name_range(m.lo, m.hi);
-        }
     }
 
     /// A bounded window: the time points the message's timestamps bound. An
@@ -65,23 +58,24 @@ impl Family for Once {
         }
     }
 
-    fn on_date(
+    fn on_date<K: Sink>(
         &self,
         key: &Valuation,
         state: &mut Self::State,
         _m: &TimeMessage,
         band: Range<usize>,
-        due: &mut Self::Due,
-        obs: &mut ObservationSequence,
-    ) -> Emitted {
-        let Some(due) = due else {
-            return emitted(key, state.update(obs, band));
+        cx: &mut Cx<'_, Self::Due, K>,
+    ) {
+        let Some(due) = cx.due.as_mut() else {
+            let verdicts = state.update(cx.obs, band);
+            cx.put(key.clone(), verdicts);
+            return;
         };
         let before = once_due::mark(state.as_ref());
-        let verdicts = state.update(obs, band);
+        let verdicts = state.update(cx.obs, band);
         // Placing a parked beta can start a run ahead of the key's first.
-        due.touched(key, before, state.as_ref(), obs);
-        emitted(key, verdicts)
+        due.touched(key, before, state.as_ref(), cx.obs);
+        cx.put(key.clone(), verdicts);
     }
 
     fn sweep(
@@ -94,7 +88,7 @@ impl Family for Once {
         state.update(obs, band)
     }
 
-    fn on_fact(
+    fn on_fact<K: Sink>(
         &self,
         _port: Port,
         key: &Valuation,
@@ -102,51 +96,43 @@ impl Family for Once {
         state: &mut Self::State,
         entry: Entry,
         ranges: Vec<TransmissionRange>,
-        due: &mut Self::Due,
-        obs: &mut ObservationSequence,
-    ) -> Emitted {
-        if let Some(clock) = &self.clock {
-            state.set_max_tp(max(clock.highest().unwrap_or(0), get_last_elem(&ranges)));
+        cx: &mut Cx<'_, Self::Due, K>,
+    ) {
+        if self.interval.is_infinite() {
+            state.set_max_tp(max(cx.clocks.time.highest().unwrap_or(0), get_last_elem(&ranges)));
         }
-        let Some(due) = due else {
-            return emitted(key, insert_once_record(state.as_mut(), self.interval, &ranges, obs));
+        let Some(due) = cx.due.as_mut() else {
+            let verdicts = insert_once_record(state.as_mut(), self.interval, &ranges, cx.obs);
+            cx.put(key.clone(), verdicts);
+            return;
         };
         let before = once_due::mark(state.as_ref());
-        let verdicts = state.insert_betas(&ranges, obs);
+        let verdicts = state.insert_betas(&ranges, cx.obs);
         match entry {
-            Entry::New => due.file(key.clone(), state.as_ref(), obs),
+            Entry::New => due.file(key.clone(), state.as_ref(), cx.obs),
             // An older beta can arrive after the key was filed.
-            Entry::Existing => due.touched(key, before, state.as_ref(), obs),
+            Entry::Existing => due.touched(key, before, state.as_ref(), cx.obs),
         }
-        emitted(key, verdicts)
+        cx.put(key.clone(), verdicts);
     }
 }
 
 /// A bounded ONCE's due windows; an unbounded one has none.
-impl DueVisits<Box<dyn OverlapFreeSequencesPast>> for Option<OnceDue> {
+impl DueVisits<OnceState> for Option<OnceDue> {
     fn register_time(&mut self, time: &TDataTime) {
         if let Some(due) = self {
             due.register_time(time);
         }
     }
 
-    fn dated(
-        &mut self,
-        ts: usize,
-        store: &mut KeyedStore<Valuation, Box<dyn OverlapFreeSequencesPast>>,
-        obs: &mut ObservationSequence,
-    ) {
+    fn dated(&mut self, ts: usize, store: &mut KeyedStore<Valuation, OnceState>, obs: &mut ObservationSequence) {
         if let Some(due) = self {
             due.dated(ts, store, obs);
         }
     }
 
-    fn clean(
-        &mut self,
-        view: &TimedView,
-        store: &mut KeyedStore<Valuation, Box<dyn OverlapFreeSequencesPast>>,
-        obs: &mut ObservationSequence,
-    ) -> Emitted {
+    fn clean(&mut self, view: &TimedView, store: &mut KeyedStore<Valuation, OnceState>, obs: &mut ObservationSequence)
+        -> Emitted {
         if let Some(due) = self {
             due.clean(view, store, obs);
         }

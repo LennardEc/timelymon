@@ -17,7 +17,7 @@ use crate::operators::data_structures::observation_sequence::ObservationSequence
 use crate::operators::data_structures::overlap_free_partial_sequences::future_until::overlap_free_partial_sequence::OverlapFreePartialSequencesFuture;
 use crate::operators::due_clean::{DueClean, HistoryCut};
 use crate::operators::due_windows::DueWindows;
-use crate::operators::framework::{emitted, DueVisits, Emitted, Family};
+use crate::operators::framework::{Cx, DueVisits, Emitted, Family, Sink};
 use crate::operators::future_temporal::future_operators::{flushing_until_key, TakingResolved};
 use crate::operators::future_temporal::future_shared_functionalities::until_message_selector;
 use crate::operators::future_temporal::until_due::{file_or_lower_alpha, file_or_lower_beta};
@@ -79,16 +79,16 @@ impl Family for Until {
         until_message_selector(m, self.interval, obs)
     }
 
-    fn on_date(
+    fn on_date<K: Sink>(
         &self,
         _key: &Valuation,
         state: &mut Self::State,
         m: &TimeMessage,
         band: Range<usize>,
-        _due: &mut Self::Due,
-        obs: &mut ObservationSequence,
-    ) -> Emitted {
-        state.insert_time_message(obs, band, m)
+        cx: &mut Cx<'_, Self::Due, K>,
+    ) {
+        let emitted = state.insert_time_message(cx.obs, band, m);
+        cx.put_all(emitted);
     }
 
     fn sweep(
@@ -101,7 +101,7 @@ impl Family for Until {
         state.insert_time_message(obs, band, m)
     }
 
-    fn on_fact(
+    fn on_fact<K: Sink>(
         &self,
         port: Port,
         key: &Valuation,
@@ -109,25 +109,25 @@ impl Family for Until {
         state: &mut Self::State,
         entry: Entry,
         ranges: Vec<TransmissionRange>,
-        due: &mut Self::Due,
-        obs: &mut ObservationSequence,
-    ) -> Emitted {
+        cx: &mut Cx<'_, Self::Due, K>,
+    ) {
+        let agenda = cx.due.windows.agenda();
         match port {
             // An alpha can flip emptiness disjuncts and unpark; the key is
             // refiled at the window its alphas move it to.
             Port::Alpha => {
                 let first_alpha = state.first_alpha();
                 let arrived = ranges.iter().map(|r| r.start()).min();
-                let verdicts = state.insert_alpha(ranges, obs);
+                let emitted = state.insert_alpha(ranges, cx.obs);
                 let new = entry == Entry::New;
-                file_or_lower_alpha(due.windows.agenda(), key, state.as_ref(), new, first_alpha, arrived, obs);
-                verdicts
+                file_or_lower_alpha(agenda, key, state.as_ref(), new, first_alpha, arrived, cx.obs);
+                cx.put_all(emitted);
             }
             // A beta folds the time-point ceiling.
             Port::Beta => {
-                let verdicts = state.insert_betas(tuple, &ranges, obs);
-                file_or_lower_beta(due.windows.agenda(), key, tuple, state.as_ref(), entry == Entry::New, obs);
-                emitted(tuple, verdicts)
+                let verdicts = state.insert_betas(tuple, &ranges, cx.obs);
+                file_or_lower_beta(agenda, key, tuple, state.as_ref(), entry == Entry::New, cx.obs);
+                cx.put(tuple.clone(), verdicts);
             }
         }
     }
@@ -135,10 +135,11 @@ impl Family for Until {
     /// Converts the still-parked betas against the final observation sequence,
     /// in the map's order, mirroring until_agg's release_all flush. The store
     /// refiles each key whose slot the flush moved.
-    fn on_eos(&self, store: &mut KeyedStore<Valuation, Self::State>, obs: &mut ObservationSequence) -> Emitted {
-        let mut out = Vec::new();
-        store.for_each_mut(|_, state| out.extend(state.flush_parked(obs)));
-        out
+    fn on_eos<K: Sink>(&self, store: &mut KeyedStore<Valuation, Self::State>, cx: &mut Cx<'_, Self::Due, K>) {
+        store.for_each_mut(|_, state| {
+            let emitted = state.flush_parked(cx.obs);
+            cx.put_all(emitted);
+        });
     }
 }
 
