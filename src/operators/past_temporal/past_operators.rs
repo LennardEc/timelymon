@@ -1181,7 +1181,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         } else {
             crate::types::TpOffset::By(1)
         };
-        let off_set = if interval.get_start() == 0 { 0usize } else { 1usize };
 
         let mut new_attrs = split_keys(rhs_attrs.clone(), &group_by_indices).0;
         new_attrs.insert(0, result_var);
@@ -1198,8 +1197,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
             "Since Aggregation",
             [summary; 3],
             move |capability, _| {
-                let mut notificator: FrontierNotificator<TDataTime> =
-                    FrontierNotificator::default();
                 let mut notifier = NotificatorWithMemory::init();
                 // Clean-up of the SINCE state: every key filed under its due
                 // window (since_due). The aggregates are released apart.
@@ -1220,9 +1217,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     time_input.for_each_time(|time, data| {
                         due.register_time(time.time());
                         if let Some(m) = TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))) {
-                            // One notification for the message: the work it
-                            // wakes is monotone and clamped to the settled floor.
-                            notificator.notify_at(time.delayed(&TimePoint(m.hi + off_set), 0));
                             // The end-of-stream flush releases up to the highest
                             // REGISTERED tp (NotificatorWithMemory falls back to 0
                             // otherwise): without this, reverse/OOO tails were lost
@@ -1279,8 +1273,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                     lhs_input.for_each_time(|time, data| {
                         due.register_time(time.time());
-                        if let Some((tp, _)) = time.time().bounds() {
-                            notificator.notify_at(time.delayed(&TimePoint(tp + off_set), 0));
+                        if time.time().bounds().is_some() {
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 // The store files a new key, and refiles one whose
                                 // slot the insert moved (insert_alpha can raise the
@@ -1319,8 +1312,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                     rhs_input.for_each_time(|time, data| {
                         due.register_time(time.time());
-                        if let Some((tp, _)) = time.time().bounds() {
-                            notificator.notify_at(time.delayed(&TimePoint(tp + off_set), 0));
+                        if time.time().bounds().is_some() {
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let key_assignments = rhs_key.gather(&tuple);
                                 // The store files a new key, and refiles one whose
@@ -1386,10 +1378,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // covers (`all`, read before the erosion). A visit keeps the
                     // visited key's agenda entry at its slot.
                     due.clean(&all, &mut alphas, &mut obs_seq);
-
-                    // Drained for the pointstamps it holds; what the operator may
-                    // still emit is the owed set published below.
-                    notificator.for_each(&[&time_frontier, &lhs_frontier, &rhs_frontier], |_, _| {});
 
                     // Publish the owed HULLS. ALL THREE inputs join the open tail:
                     // this operator parks no arrival mints, and the old comment
