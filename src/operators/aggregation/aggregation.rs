@@ -89,7 +89,6 @@ impl AggregationState for Ungrouped {
     }
 }
 
-/// The time points a held capability stands for.
 /// Without `--tp-eq-ts` an aggregation releases each time point at a
 /// notification there, which the time message of a time point with a
 /// timestamp gives. A time point without one gets no time message, so the
@@ -108,6 +107,7 @@ fn notify_at_time_points(time: &InputCapability<TDataTime>, tps: &mut Vec<usize>
     }
 }
 
+/// The time points a held capability stands for.
 fn piece_of(cap: &Capability<TDataTime>) -> Run {
     let (lo, hi) = cap.time().bounds().expect("a held time message names time points");
     Run { lo, hi }
