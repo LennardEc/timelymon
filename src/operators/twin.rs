@@ -63,6 +63,10 @@ pub(crate) enum TwinOperator {
     SinceInfinite(TimeInterval),
     /// The closure `since_infinite` replaced.
     SinceInfiniteLegacy(TimeInterval),
+    /// `(NOT x) SINCE interval x`: the alpha and the beta port.
+    NotSince(TimeInterval),
+    /// The closure `neg_since` replaced.
+    NotSinceLegacy(TimeInterval),
     /// `EVENTUALLY interval x`, bounded: one data port (alpha).
     EventuallyFinite(TimeInterval),
     /// The closure `eventually_finite` replaced.
@@ -82,6 +86,8 @@ impl TwinOperator {
             | TwinOperator::SinceFiniteLegacy(_)
             | TwinOperator::SinceInfinite(_)
             | TwinOperator::SinceInfiniteLegacy(_)
+            | TwinOperator::NotSince(_)
+            | TwinOperator::NotSinceLegacy(_)
             | TwinOperator::UntilFinite(_)
             | TwinOperator::UntilFiniteLegacy(_) => {
                 &[Port::Alpha, Port::Beta]
@@ -163,6 +169,20 @@ pub(crate) fn run_twin(op: TwinOperator, script: &[(TwinStep, usize)], workers: 
                         let beta =
                             beta_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &attrs, &attrs);
                         alpha.since_infinite_legacy(beta, time_stream.broadcast(), &attrs, &attrs, interval, default_options()).1
+                    }
+                    TwinOperator::NotSince(interval) => {
+                        let alpha =
+                            alpha_stream.distribute(LHS, Temporal, DistributeOperatorType::Other, &attrs, &attrs);
+                        let beta =
+                            beta_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &attrs, &attrs);
+                        alpha.neg_since(beta, time_stream.broadcast(), &attrs, &attrs, interval, default_options()).1
+                    }
+                    TwinOperator::NotSinceLegacy(interval) => {
+                        let alpha =
+                            alpha_stream.distribute(LHS, Temporal, DistributeOperatorType::Other, &attrs, &attrs);
+                        let beta =
+                            beta_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &attrs, &attrs);
+                        alpha.neg_since_legacy(beta, time_stream.broadcast(), &attrs, &attrs, interval, default_options()).1
                     }
                     TwinOperator::UntilFinite(interval) => {
                         let alpha =
@@ -471,6 +491,18 @@ mod tests {
         for a in [0, 2] {
             let interval = TimeInterval::new(a, TS::INFINITY);
             assert_twins(TwinOperator::SinceInfinite(interval), TwinOperator::SinceInfiniteLegacy(interval), 40);
+        }
+    }
+
+    #[test]
+    fn neg_since_matches_its_twin() {
+        for (a, b) in [(0, 0), (0, 2), (1, 3), (2, 5)] {
+            let interval = TimeInterval::new(a, TS::new(b));
+            assert_twins(TwinOperator::NotSince(interval), TwinOperator::NotSinceLegacy(interval), 40);
+        }
+        for a in [0, 2] {
+            let interval = TimeInterval::new(a, TS::INFINITY);
+            assert_twins(TwinOperator::NotSince(interval), TwinOperator::NotSinceLegacy(interval), 40);
         }
     }
 

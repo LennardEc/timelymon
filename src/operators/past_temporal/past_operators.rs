@@ -7,19 +7,21 @@ use crate::dataflow_constructor::dataflow_constructor::{MonitorReturn, MonitorSt
 use crate::parser::formula_syntax_tree::{AggFunc, Constant};
 use crate::timeunits::TimeInterval;
 use crate::types::TDataTime::TimePoint;
-use crate::types::{
-    get_first_and_last, get_last_elem, OperatorOptions, TDataTime, TransmissionRange, Valuation,
-};
+use crate::types::{get_first_and_last, get_last_elem, OperatorOptions, TDataTime, TransmissionRange};
+#[cfg(test)]
+use crate::types::Valuation;
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{FrontierNotificator, Operator};
 use timely::progress::frontier::AntichainRef;
 use timely::progress::Timestamp;
 
+#[cfg(test)]
 use crate::operators;
 use crate::operators::aggregation::aggregation::{get_group_by_indices, get_term_index};
 use crate::operators::aggregation::table::{AggregationTable, Erosion};
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::{init_overlap_free_partial_since, OverlapFreePartialSequencesPast};
+#[cfg(test)]
 use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::init_overlap_free_partial_neg_since;
 use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::{init_overlap_free_past_once, init_overlap_free_past_prev, OverlapFreeSequencesPast};
 use crate::operators::data_structures::types::CleanUp;
@@ -31,6 +33,7 @@ use crate::operators::framework::{
 };
 use crate::operators::past_temporal::once_due::{self, OnceDue};
 use crate::operators::past_temporal::once_family::Once;
+use crate::operators::past_temporal::not_since_family::NotSince;
 use crate::operators::past_temporal::since_family::Since;
 use crate::operators::due_windows::reach::moved_down;
 use crate::operators::past_temporal::since_due::SinceDue;
@@ -39,7 +42,9 @@ use crate::operators::past_temporal::past_shared_functionalities::{
 };
 use crate::operators::skipped_sweep::check_skipped_sweep;
 use crate::operators::temporal_shared_functions::step_selector;
-use crate::core::high_water::{AllInputs, HighWater, TimeInput};
+use crate::core::high_water::{HighWater, TimeInput};
+#[cfg(test)]
+use crate::core::high_water::AllInputs;
 use crate::core::projection::{OutOfRange, Projection};
 use crate::core::run::Run;
 use crate::progress::cycle::{published_floor, CycleInputs, CycleOperator};
@@ -196,7 +201,7 @@ pub(crate) struct PastHulls {
 impl PastHulls {
     /// The hulls of a negated SINCE, which owe the time points without a
     /// timestamp below the time input's live elements.
-    fn holding_undated() -> Self {
+    pub(crate) fn holding_undated() -> Self {
         PastHulls { hold_undated: true, ..PastHulls::default() }
     }
 
@@ -532,6 +537,17 @@ pub trait PastOperators<'scope, T: Timestamp> {
     ) -> MonitorReturn<'scope, T>;
 
     fn neg_since(
+        self,
+        rhs_stream: MonitorStream<'scope, T>,
+        time_stream: TimeStream<'scope, T>,
+        lhs_attrs: &Vec<String>,
+        rhs_attrs: &Vec<String>,
+        interval: TimeInterval,
+        options: OperatorOptions,
+    ) -> MonitorReturn<'scope, T>;
+
+    #[cfg(test)]
+    fn neg_since_legacy(
         self,
         rhs_stream: MonitorStream<'scope, T>,
         time_stream: TimeStream<'scope, T>,
@@ -2634,6 +2650,91 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
     }
 
     fn neg_since(
+        self,
+        rhs_stream: MonitorStream<'scope, TDataTime>,
+        time_stream: TimeStream<'scope, TDataTime>,
+        lhs_attrs: &Vec<String>,
+        rhs_attrs: &Vec<String>,
+        interval: TimeInterval,
+        options: OperatorOptions,
+    ) -> MonitorReturn<'scope, TDataTime> {
+        let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
+        let rhs_key = Projection::new(rhs_index_location, rhs_attrs.len(), OutOfRange::Skip);
+        // No sweep: the pending betas are resolved after every activation's
+        // input, through the agenda (`NotSince::resolve`). A timestamp is filed
+        // with the due windows as it is named. tp = ts: the identity answers
+        // every timestamp, and the verdicts end at the highest time point any
+        // input named, within the trace.
+        let path = TimePath { dated: DatedOrder::BeforeWalk, sweep: SweepMode::Sweep, walk: WalkRule::FullAtZero, agenda: true };
+        let end = EndPath { cut_at_ceiling: false, visit: VisitOrder::AfterFlush, eos: EosGate::Never };
+        let obs = ObservationSequence::new(options.lookup());
+        // The summary of each input and the role of each port, from where the
+        // plan puts the LETPAST feedback; see the note on `once_finite`. Off
+        // the cycle every input joins the owed open tail, which covers each
+        // arrival and makes the `Never` summary of a window starting at 1 or
+        // later safe. On it, a right operand that reads the feedback is kept
+        // out of the tail, since a tail waiting on the loop's own output is a
+        // deadlock (the owed floor becomes the minimum of the time input, the
+        // left operand and this operator's own output raised by `By(1)`, and
+        // can never advance); its arrivals mint instead. A left operand on the
+        // cycle is read negated and stays in the tail: its settledness decides
+        // which verdicts can be given.
+        let cycle = CycleInputs::new(
+            CycleOperator::NegSince { starts_at_zero: interval.get_start() == 0 },
+            InputSet::ALL,
+            options.cycle_ports(),
+        );
+        let summaries = cycle.summaries();
+
+        let output_stream = self.past_ternary_frontier(
+            rhs_stream,
+            time_stream,
+            Pipeline,
+            Pipeline,
+            Pipeline,
+            "Negative Since",
+            summaries,
+            move |capability, _| {
+                // The owed hulls over all three inputs. A bounded window's
+                // verdict at a time point without a timestamp waits for the next
+                // timestamp, which can come after the time input has passed it
+                // (`PastHulls::holding_undated`). Sound only because the resolve
+                // defers per record: an emission held back by stretch [p,q] comes
+                // from an entry whose anchor is at or below q, so its timestamp is
+                // at most ts(q) and the dilation of [p,q] bounds it.
+                let progress =
+                    HullsProgress::new(capability, interval, cycle, &[Port::Beta], PastHulls::holding_undated());
+                // Clean-up: every key filed under its due window, paced by one
+                // timestamp, since the resolve walks every pending beta at every
+                // activation.
+                let due = SinceDue::swept(interval);
+                let family = NotSince::new(interval, rhs_key);
+                let mut op = TemporalOp::new("neg_since", family, due, path, end, obs, Verdicts, progress);
+                move |(time_input, time_frontier), (lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
+                    time_input.for_each_time(|time, data| {
+                        op.on_time(time.time(), TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))));
+                    });
+                    lhs_input.for_each_time(|time, data| {
+                        op.on_data(Port::Alpha, &time, data.flat_map(|d| d.drain(..)));
+                    });
+                    rhs_input.for_each_time(|time, data| {
+                        op.on_data(Port::Beta, &time, data.flat_map(|d| d.drain(..)));
+                    });
+                    op.end_activation(
+                        time_frontier.frontier(),
+                        &[lhs_frontier.frontier(), rhs_frontier.frontier()],
+                        |cap, part| output.session(cap).give_container(part),
+                    );
+                }
+            },
+        );
+
+        (rhs_attrs.clone(), output_stream)
+    }
+
+    /// The closure `neg_since` replaced, kept as its twin (`operators::twin`).
+    #[cfg(test)]
+    fn neg_since_legacy(
         self,
         rhs_stream: MonitorStream<'scope, TDataTime>,
         time_stream: TimeStream<'scope, TDataTime>,

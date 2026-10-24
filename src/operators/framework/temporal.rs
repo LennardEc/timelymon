@@ -12,7 +12,7 @@ use crate::operators::past_temporal::past_operators::cut_above;
 use crate::operators::skipped_sweep::check_skipped_sweep;
 use crate::progress::frontiers::{time_domain_ceiling, Frontiers, Port};
 use crate::progress::output::OutputStage;
-use crate::progress::settled::TimedView;
+use crate::progress::settled::{SettledView, TimedView};
 use crate::progress::time_message::TimeMessage;
 use crate::state::agenda::Stale;
 use crate::state::store::KeyedStore;
@@ -33,6 +33,9 @@ pub(crate) struct TemporalOp<F: Family, K: Sink, P: Progress> {
     store: KeyedStore<Valuation, F::State>,
     due: F::Due,
     clocks: Clocks,
+    /// Each data input's settled set, reread at the end of every activation
+    /// before `resolve`.
+    ports: Vec<SettledView>,
     /// The inputs' settled set (the time input's and the family's data
     /// inputs'), reread at the due visit for it and the progress.
     view: TimedView,
@@ -61,6 +64,7 @@ impl<F: Family, K: Sink, P: Progress> TemporalOp<F, K, P> {
             store: KeyedStore::new(path.agenda),
             due,
             clocks: Clocks::default(),
+            ports: Vec::new(),
             view: TimedView::new(),
             sink,
             stage: OutputStage::with_capacity(8),
@@ -69,8 +73,8 @@ impl<F: Family, K: Sink, P: Progress> TemporalOp<F, K, P> {
     }
 
     /// The time path: a time message at `time` (`None` when it names no time
-    /// point) names its time points and their timestamps, then reaches the
-    /// keys it can change.
+    /// point) names its time points and, if the family reads them, their
+    /// timestamps, then reaches the keys it can change.
     pub(crate) fn on_time(&mut self, time: &TDataTime, message: Option<TimeMessage>) {
         self.due.register_time(time);
         let Some(m) = message else {
@@ -78,6 +82,9 @@ impl<F: Family, K: Sink, P: Progress> TemporalOp<F, K, P> {
         };
         self.clocks.time.name_range(m.lo, m.hi);
         self.clocks.all.name_range(m.lo, m.hi);
+        if !self.family.reads_timestamps() {
+            return;
+        }
         self.obs.name(&m);
         // A timestamp can make window ends known.
         if self.path.dated == DatedOrder::BeforeWalk {
@@ -97,12 +104,12 @@ impl<F: Family, K: Sink, P: Progress> TemporalOp<F, K, P> {
         let Some(band) = self.family.band(m, &mut self.obs) else {
             return;
         };
-        let TemporalOp { name, family, path, obs, store, due, clocks, sink, stage, .. } = self;
+        let TemporalOp { name, family, path, obs, store, due, clocks, ports, sink, stage, .. } = self;
         if path.sweep == (SweepMode::Identity { check: true }) {
             check_skipped_sweep(name, m, store.iter_mut(), |state| family.sweep(state, m, band.clone(), obs));
             return;
         }
-        let mut cx = Cx::new(obs, due, clocks, sink, stage);
+        let mut cx = Cx::new(obs, due, clocks, ports, sink, stage);
         let visit = |key: &Valuation, state: &mut F::State| family.on_date(key, state, m, band.clone(), &mut cx);
         // A band from 0 visits every key in the map's order, one from above
         // 0 the keys the agenda files at its start or above; both pass over
@@ -127,15 +134,19 @@ impl<F: Family, K: Sink, P: Progress> TemporalOp<F, K, P> {
         };
         self.clocks.all.name(lo);
         self.progress.on_message(port, message);
-        let TemporalOp { family, obs, store, due, clocks, sink, stage, .. } = self;
-        let mut cx = Cx::new(obs, due, clocks, sink, stage);
+        let TemporalOp { family, obs, store, due, clocks, ports, sink, stage, .. } = self;
+        let mut cx = Cx::new(obs, due, clocks, ports, sink, stage);
+        let moves_slot = family.moves_slot(port);
         for (tuple, ranges) in facts {
             let key = family.store_key(port, &tuple);
             // The store files a new key at its slot, and refiles an existing
             // one whose slot the insert moved.
-            store.upsert(&key, || family.new_state(), |state, entry| {
-                family.on_fact(port, &key, &tuple, state, entry, ranges, &mut cx)
-            });
+            let insert = |state: &mut F::State, entry| family.on_fact(port, &key, &tuple, state, entry, ranges, &mut cx);
+            if moves_slot {
+                store.upsert(&key, || family.new_state(), insert);
+            } else {
+                store.upsert_keeping_slot(&key, || family.new_state(), insert);
+            }
         }
     }
 
@@ -149,9 +160,13 @@ impl<F: Family, K: Sink, P: Progress> TemporalOp<F, K, P> {
         data: &[AntichainRef<'f, TDataTime>],
         mut give: impl FnMut(&Capability<TDataTime>, &mut Vec<TransmissionType>),
     ) {
+        self.ports.resize_with(data.len(), SettledView::new);
+        for (view, frontier) in self.ports.iter_mut().zip(data) {
+            view.reread([frontier.clone()]);
+        }
         {
-            let TemporalOp { family, obs, store, due, clocks, sink, stage, .. } = self;
-            family.resolve(store, &mut Cx::new(obs, due, clocks, sink, stage));
+            let TemporalOp { family, obs, store, due, clocks, ports, sink, stage, .. } = self;
+            family.resolve(store, &mut Cx::new(obs, due, clocks, ports, sink, stage));
         }
         self.sink.release(&mut self.stage, &self.obs, time);
         if self.end.visit == VisitOrder::BeforeFlush {
@@ -172,8 +187,8 @@ impl<F: Family, K: Sink, P: Progress> TemporalOp<F, K, P> {
         // capabilities the previous activation's owed set left, before the
         // downgrade.
         if self.end.eos == EosGate::WhileHeld && self.view.at_top() && self.progress.holds() {
-            let TemporalOp { family, obs, store, due, clocks, sink, stage, .. } = self;
-            family.on_eos(store, &mut Cx::new(obs, due, clocks, sink, stage));
+            let TemporalOp { family, obs, store, due, clocks, ports, sink, stage, .. } = self;
+            family.on_eos(store, &mut Cx::new(obs, due, clocks, ports, sink, stage));
             self.progress.flush(&mut self.stage, &mut give);
         }
         self.progress.publish(time, data, &self.view, &self.clocks, &mut self.obs);
@@ -189,7 +204,7 @@ impl<F: Family, K: Sink, P: Progress> TemporalOp<F, K, P> {
     fn visit(&mut self, fr: Frontiers<'_>) {
         self.view.reread(fr, F::INPUTS);
         let converted = self.due.clean(&self.view, &mut self.store, &mut self.obs);
-        let TemporalOp { obs, due, clocks, sink, stage, .. } = self;
-        Cx::new(obs, due, clocks, sink, stage).put_all(converted);
+        let TemporalOp { obs, due, clocks, ports, sink, stage, .. } = self;
+        Cx::new(obs, due, clocks, ports, sink, stage).put_all(converted);
     }
 }

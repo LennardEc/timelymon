@@ -14,7 +14,7 @@ use crate::operators::skipped_sweep::SweepState;
 use crate::operators::start_rule::StartRule;
 use crate::progress::frontiers::{InputSet, Port};
 use crate::progress::output::OutputStage;
-use crate::progress::settled::TimedView;
+use crate::progress::settled::{SettledView, TimedView};
 use crate::progress::time_message::TimeMessage;
 use crate::state::agenda::Banded;
 use crate::state::store::{Entry, KeyedStore};
@@ -37,6 +37,9 @@ pub(crate) struct Cx<'a, D, K: Sink> {
     pub obs: &'a mut ObservationSequence,
     pub due: &'a mut D,
     pub clocks: &'a Clocks,
+    /// Each data input's settled set, reread at the end of the activation
+    /// before `resolve`.
+    pub ports: &'a [SettledView],
     sink: &'a mut K,
     stage: &'a mut OutputStage,
 }
@@ -46,10 +49,11 @@ impl<'a, D, K: Sink> Cx<'a, D, K> {
         obs: &'a mut ObservationSequence,
         due: &'a mut D,
         clocks: &'a Clocks,
+        ports: &'a [SettledView],
         sink: &'a mut K,
         stage: &'a mut OutputStage,
     ) -> Self {
-        Cx { obs, due, clocks, sink, stage }
+        Cx { obs, due, clocks, ports, sink, stage }
     }
 
     /// The verdicts of `tuple` go to the sink; an empty list stages nothing.
@@ -83,6 +87,20 @@ pub(crate) trait Family {
 
     /// The state of a key's first fact.
     fn new_state(&self) -> Self::State;
+
+    /// Whether the family reads timestamps. One that does not leaves them
+    /// unnamed: its time path names the time points alone, and neither dates
+    /// its due windows nor sweeps.
+    fn reads_timestamps(&self) -> bool {
+        true
+    }
+
+    /// Whether a fact on `port` can move its key's slot. One that cannot
+    /// leaves a key the store holds at its slot and a new key without one, so
+    /// the store reads no slot (`upsert_keeping_slot`).
+    fn moves_slot(&self, _port: Port) -> bool {
+        true
+    }
 
     /// The key a fact on `port` is stored under: the fact itself unless the
     /// family keys a port by some of its columns.
