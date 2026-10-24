@@ -1,5 +1,4 @@
 use std::cmp::max;
-use crate::building_blocks::fast_hash::FastMap as HashMap;
 use std::ops::Range;
 
 use crate::building_blocks::progress_data_structures::frontiered_notificator_with_state::NotificatorWithMemory;
@@ -18,7 +17,7 @@ use timely::progress::Timestamp;
 
 use crate::operators;
 use crate::operators::aggregation::aggregation::{get_group_by_indices, get_term_index};
-use crate::operators::data_structures::aggregations::aggregation_sequences::group_aggregations_sequence::GroupAggregationSeqs;
+use crate::operators::aggregation::table::{AggregationTable, Erosion};
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::{init_overlap_free_partial_since, OverlapFreePartialSequencesPast};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::init_overlap_free_partial_neg_since;
@@ -980,7 +979,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
         let group_by_indices = get_group_by_indices(&rhs_attrs, &group_by);
         let term_index = get_term_index(&rhs_attrs, term.clone()).unwrap();
-        let mut aggreg: HashMap<Valuation, GroupAggregationSeqs> = HashMap::default();
+        let mut aggreg = AggregationTable::new(agg_f);
 
         // The offset depends on the INTERVAL only, matching `once_agg`. It used
         // to carry a `&& group_by.is_empty()` conjunct, which forced `By(1)` on
@@ -1079,10 +1078,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                                 }
                                                 let val_key = group_key.gather(&tup);
                                                 let cst = tup[term_index].clone();
-                                                aggreg
-                                                    .entry(val_key)
-                                                    .or_insert(GroupAggregationSeqs::init(agg_f))
-                                                    .insert(cst, vals);
+                                                aggreg.insert(val_key, cst, vals);
                                             }
                                         }
                                     };
@@ -1129,10 +1125,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                             // LHS tuple was shorter. Byte-identical when the attribute
                                             // lists coincide, which is every pre-existing fixture.
                                             let cst = tup[term_index].clone();
-                                            aggreg
-                                                .entry(val_key)
-                                                .or_insert(GroupAggregationSeqs::init(agg_f))
-                                                .insert(cst, vals);
+                                            aggreg.insert(val_key, cst, vals);
                                         }
                                     }
                                     // A new key is filed; an alpha below an existing
@@ -1164,10 +1157,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                     if !vals.is_empty() {
                                         let val_key = group_key.gather(&tuple);
                                         let cst = tuple[term_index].clone();
-                                        aggreg
-                                            .entry(val_key)
-                                            .or_insert(GroupAggregationSeqs::init(agg_f))
-                                            .insert(cst, vals);
+                                        aggreg.insert(val_key, cst, vals);
                                     }
                                     // A new key is filed; a beta moves an existing
                                     // key's window down by its own subscriber's items
@@ -1196,37 +1186,17 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     let ports = [lhs_frontier.frontier(), rhs_frontier.frontier()];
                     all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::DATA);
                     if !interval.is_infinite() {
-                        for Run { lo: stretch_lo, hi: stretch_hi } in all.cut(EOS_UNBOUNDED).settled_stretches() {
-                            let Some(ts_lo) = erosion_anchor_ts(&mut obs_seq, stretch_lo) else {
-                                continue;
-                            };
-                            let bound = ts_lo
-                                .saturating_add(interval.get_raw_end())
-                                .saturating_add(1);
-                            let InfinityIntervalsReturn::Literal(first) =
-                                obs_seq.associated_lower_bound_ts(bound)
-                            else {
-                                continue;
-                            };
-                            let first = first.max(stretch_lo);
-                            if first <= stretch_hi {
-                                aggreg.retain(|tup, agg| {
-                                    CleanUp::Keep
-                                        == agg.release_range(
-                                            first,
-                                            stretch_hi,
-                                            tup.clone(),
-                                            &mut results,
-                                        )
-                                });
-                            }
-                        }
+                        aggreg.release_eroded(
+                            all.cut(EOS_UNBOUNDED).settled_stretches(),
+                            Erosion::Past { b: interval.get_raw_end(), anchor: erosion_anchor_ts },
+                            &mut obs_seq,
+                            &mut results,
+                            |_| {},
+                        );
                     }
 
                     if let Some(tp) = notifier.highest_tp(all.prefix(TopRule::Block)) {
-                        aggreg.retain(|tup, agg| {
-                            CleanUp::Keep == agg.release(tp, tup.clone(), &mut results)
-                        });
+                        aggreg.release(tp, &mut results);
                     }
 
                     // One partitioned emission for BOTH passes: a batch spanning
@@ -1266,14 +1236,14 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // its open tail (a late fact leaves a live stretch whose
                     // dilation is a bounded claim, and parked aggregates above it
                     // lose their capability -- dropped silently at emission).
-                    owed.ensure_covers(aggreg.values().filter_map(|a| a.lowest_pending_tp()).min());
+                    owed.ensure_covers(aggreg.lowest_pending());
                     owed.downgrade(&mut caps);
                     // Test and checks builds: every parked aggregate lies
                     // under a capability of the operator.
                     #[cfg(any(test, debug_assertions, feature = "checks"))]
                     crate::types::check_parked_covered(
                         &caps,
-                        aggreg.iter().flat_map(|(group, agg)| agg.pending_spans().map(move |span| (group, span))),
+                        aggreg.pending_spans(),
                     );
                     // Activation-end check: the agenda files each key at its
                     // slot (none without `agenda_on`).
@@ -1321,7 +1291,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
         let group_by_indices = get_group_by_indices(&rhs_attrs, &group_by);
         let term_index = get_term_index(&rhs_attrs, term.clone()).unwrap();
-        let mut aggreg: HashMap<Valuation, GroupAggregationSeqs> = HashMap::default();
+        let mut aggreg = AggregationTable::new(agg_f);
 
 
         let mut new_attrs = split_keys(rhs_attrs.clone(), &group_by_indices).0;
@@ -1399,10 +1369,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                                 due.lower(tuple, &alpha.due_state(Some(&tup)), &mut obs_seq);
                                             }
                                             let cst = tup[term_index].clone();
-                                            aggreg
-                                                .entry(group_key.gather(&tup))
-                                                .or_insert(GroupAggregationSeqs::init(agg_f))
-                                                .insert(cst, vals);
+                                            aggreg.insert(group_key.gather(&tup), cst, vals);
                                         }
                                     }
                                 };
@@ -1447,10 +1414,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                             // LHS tuple was shorter. Byte-identical when the attribute
                                             // lists coincide, which is every pre-existing fixture.
                                             let cst = tup[term_index].clone();
-                                            aggreg
-                                                .entry(group_key.gather(&tup))
-                                                .or_insert(GroupAggregationSeqs::init(agg_f))
-                                                .insert(cst, vals);
+                                            aggreg.insert(group_key.gather(&tup), cst, vals);
                                         }
                                     }
                                     // A new key is filed; an alpha below an existing
@@ -1488,10 +1452,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                     let vals = pseq.insert_betas(&tuple, &sats, &mut obs_seq);
                                     if !vals.is_empty() {
                                         let cst = tuple[term_index].clone();
-                                        aggreg
-                                            .entry(group_key.gather(&tuple))
-                                            .or_insert(GroupAggregationSeqs::init(agg_f))
-                                            .insert(cst, vals);
+                                        aggreg.insert(group_key.gather(&tuple), cst, vals);
                                     }
                                     // A new key is filed; a beta moves an existing
                                     // key's window down by its own subscriber's items
@@ -1533,40 +1494,19 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     cycle.reread(fr, published);
                     let safe_floor = cycle.safe().floor().filter(|v| ceiling.map_or(true, |c| *v <= c));
                     let quiescent = safe_floor.is_none() && !cycle.loop_busy();
-                    let parked_before = aggreg
-                        .values()
-                        .filter_map(|a| a.lowest_pending_tp())
-                        .min();
+                    let parked_before = aggreg.lowest_pending();
 
                     // `all`, read once for this erosion and the due pass below;
                     // the erosion's cut has no end of stream.
                     all.reread(fr, InputSet::DATA);
                     if !interval.is_infinite() && cycle.feedback_inputs().is_empty() {
-                        for Run { lo: stretch_lo, hi: stretch_hi } in all.cut(EOS_UNBOUNDED).settled_stretches() {
-                            let Some(ts_lo) = resolved_ts(&mut obs_seq, stretch_lo) else {
-                                continue;
-                            };
-                            let bound = ts_lo
-                                .saturating_add(interval.get_raw_end())
-                                .saturating_add(1);
-                            let InfinityIntervalsReturn::Literal(first) =
-                                obs_seq.associated_lower_bound_ts(bound)
-                            else {
-                                continue;
-                            };
-                            let first = first.max(stretch_lo);
-                            if first <= stretch_hi {
-                                aggreg.retain(|tup, agg| {
-                                    CleanUp::Keep
-                                        == agg.release_range(
-                                            first,
-                                            stretch_hi,
-                                            tup.clone(),
-                                            &mut results,
-                                        )
-                                });
-                            }
-                        }
+                        aggreg.release_eroded(
+                            all.cut(EOS_UNBOUNDED).settled_stretches(),
+                            Erosion::Past { b: interval.get_raw_end(), anchor: resolved_ts },
+                            &mut obs_seq,
+                            &mut results,
+                            |_| {},
+                        );
                     }
 
                     // RELEASE ON THE CYCLE, the rule of once_agg_let_past
@@ -1579,9 +1519,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         cycle.release_gate(safe_floor.is_none(), parked_before)
                     };
                     if let Some(tp) = notifier.highest_tp(gate) {
-                        aggreg.retain(|tup, agg| {
-                            CleanUp::Keep == agg.release(tp, tup.clone(), &mut results)
-                        });
+                        aggreg.release(tp, &mut results);
 
                         // Emission from the owed set: the open capability a
                         // feedback arrival mints (`CycleInputs::mint`) covers
@@ -1609,10 +1547,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // deadlocks the loop). Freeze-not-empty once time+lhs
                     // drain; empty at the all-three EOS, which the traced
                     // teardown shows is reachable with the capability held.
-                    let parked_after = aggreg
-                        .values()
-                        .filter_map(|a| a.lowest_pending_tp())
-                        .min();
+                    let parked_after = aggreg.lowest_pending();
                     crate::types::downgrade_owed_letpast(
                         &mut caps,
                         // MINIMUM, not `or`. `or` consulted the parked
@@ -2246,7 +2181,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
         let group_by_indices = get_group_by_indices(&attrs, &group_by);
         let term_index = get_term_index(&attrs, term.clone()).unwrap();
-        let mut aggreg: HashMap<Valuation, GroupAggregationSeqs> = HashMap::default();
+        let mut aggreg = AggregationTable::new(agg_f);
 
         let mut results = OutputStage::with_capacity(8);
         // Every key's state, in a store without an agenda.
@@ -2264,7 +2199,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         // that call DO benefit and keep their agendas (since_agg 6.9x,
         // eventually_agg 1.17x measured).
         // Groups that a time walk inserted into without merging (see insert_unmerged).
-        let mut unmerged_groups: Vec<Valuation> = Vec::new();
 
         let mut new_attrs = split_keys(attrs.clone(), &group_by_indices).0;
         new_attrs.insert(0, result_var);
@@ -2315,20 +2249,12 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                         due.touched(tuple, before, beta.as_ref(), &mut obs_seq);
                                     }
                                     if !vals.is_empty() {
-                                        let group = group_key.gather(tuple);
-                                        let seqs = aggreg
-                                            .entry(group.clone())
-                                            .or_insert(GroupAggregationSeqs::init(agg_f));
-                                        if seqs.insert_unmerged(tuple[term_index].clone(), vals) {
-                                            unmerged_groups.push(group);
-                                        }
+                                        aggreg.insert_batched(group_key.gather(tuple), tuple[term_index].clone(), vals);
                                     }
                                 });
                                 // Every key of a group adds its term in this walk: merge each
                                 // touched group once, not after every key.
-                                for group in unmerged_groups.drain(..) {
-                                    aggreg.get_mut(&group).unwrap().merge_pending();
-                                }
+                                aggreg.finish_batch();
                             }
                             // A timestamp can make window ends known.
                             if let Some(due) = due.as_mut() {
@@ -2358,10 +2284,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 });
 
                                 if !vals.is_empty() {
-                                    aggreg
-                                        .entry(group_key.gather(&tuple))
-                                        .or_insert(GroupAggregationSeqs::init(agg_f))
-                                        .insert(tuple[term_index].clone(), vals);
+                                    aggreg.insert(group_key.gather(&tuple), tuple[term_index].clone(), vals);
                                 }
                             }
                         }
@@ -2409,37 +2332,17 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     let ports = [data_frontier.frontier()];
                     all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::ALPHA);
                     if !interval.is_infinite() {
-                        for Run { lo: stretch_lo, hi: stretch_hi } in all.cut(EOS_UNBOUNDED).settled_stretches() {
-                            let Some(ts_lo) = erosion_anchor_ts(&mut obs_seq, stretch_lo) else {
-                                continue;
-                            };
-                            let bound = ts_lo
-                                .saturating_add(interval.get_raw_end())
-                                .saturating_add(1);
-                            let InfinityIntervalsReturn::Literal(first) =
-                                obs_seq.associated_lower_bound_ts(bound)
-                            else {
-                                continue;
-                            };
-                            let first = first.max(stretch_lo);
-                            if first <= stretch_hi {
-                                aggreg.retain(|tup, agg| {
-                                    CleanUp::Keep
-                                        == agg.release_range(
-                                            first,
-                                            stretch_hi,
-                                            tup.clone(),
-                                            &mut results,
-                                        )
-                                });
-                            }
-                        }
+                        aggreg.release_eroded(
+                            all.cut(EOS_UNBOUNDED).settled_stretches(),
+                            Erosion::Past { b: interval.get_raw_end(), anchor: erosion_anchor_ts },
+                            &mut obs_seq,
+                            &mut results,
+                            |_| {},
+                        );
                     }
 
                     if let Some(tp) = notifier.highest_tp(all.prefix(TopRule::Block)) {
-                        aggreg.retain(|tup, agg| {
-                            CleanUp::Keep == agg.release(tp, tup.clone(), &mut results)
-                        });
+                        aggreg.release(tp, &mut results);
 
                     }
 
@@ -2501,14 +2404,14 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // downstream progress but only in that case, and never drops
                     // a verdict. The check after the downgrade asserts that every
                     // parked aggregate is covered.
-                    owed.ensure_covers(aggreg.values().filter_map(|a| a.lowest_pending_tp()).min());
+                    owed.ensure_covers(aggreg.lowest_pending());
                     owed.downgrade(&mut caps);
                     // Test and checks builds: every parked aggregate lies
                     // under a capability of the operator.
                     #[cfg(any(test, debug_assertions, feature = "checks"))]
                     crate::types::check_parked_covered(
                         &caps,
-                        aggreg.iter().flat_map(|(group, agg)| agg.pending_spans().map(move |span| (group, span))),
+                        aggreg.pending_spans(),
                     );
                 }
             },
@@ -2532,7 +2435,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
         let group_by_indices = get_group_by_indices(&attrs, &group_by);
         let term_index = get_term_index(&attrs, term.clone()).unwrap();
-        let mut aggreg: HashMap<Valuation, GroupAggregationSeqs> = HashMap::default();
+        let mut aggreg = AggregationTable::new(agg_f);
 
         let mut results = OutputStage::with_capacity(8);
         // Every key's state, in a store without an agenda.
@@ -2618,10 +2521,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                         old_min, old_max, new_min, new_max, old_n, new_n,
                                     );
                                     if !vals.is_empty() {
-                                        aggreg
-                                            .entry(group_key.gather(tuple))
-                                            .or_insert(GroupAggregationSeqs::init(agg_f))
-                                            .insert(tuple[term_index].clone(), vals);
+                                        aggreg.insert(group_key.gather(tuple), tuple[term_index].clone(), vals);
                                     }
                                 });
                             }
@@ -2653,10 +2553,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 });
 
                                 if !vals.is_empty() {
-                                    aggreg
-                                        .entry(group_key.gather(&tuple))
-                                        .or_insert(GroupAggregationSeqs::init(agg_f))
-                                        .insert(tuple[term_index].clone(), vals);
+                                    aggreg.insert(group_key.gather(&tuple), tuple[term_index].clone(), vals);
                                 }
                             }
                         }
@@ -2696,39 +2593,18 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     cycle.reread(fr, published);
                     let safe_floor = cycle.safe().floor().filter(|v| ceiling.map_or(true, |c| *v <= c));
                     let quiescent = safe_floor.is_none() && !cycle.loop_busy();
-                    let parked_before = aggreg
-                        .values()
-                        .filter_map(|a| a.lowest_pending_tp())
-                        .min();
+                    let parked_before = aggreg.lowest_pending();
 
                     // the erosion's cut has no end of stream
                     all.reread(fr, InputSet::ALPHA);
                     if !interval.is_infinite() && !on_cycle {
-                        for Run { lo: stretch_lo, hi: stretch_hi } in all.cut(EOS_UNBOUNDED).settled_stretches() {
-                            let Some(ts_lo) = resolved_ts(&mut obs_seq, stretch_lo) else {
-                                continue;
-                            };
-                            let bound = ts_lo
-                                .saturating_add(interval.get_raw_end())
-                                .saturating_add(1);
-                            let InfinityIntervalsReturn::Literal(first) =
-                                obs_seq.associated_lower_bound_ts(bound)
-                            else {
-                                continue;
-                            };
-                            let first = first.max(stretch_lo);
-                            if first <= stretch_hi {
-                                aggreg.retain(|tup, agg| {
-                                    CleanUp::Keep
-                                        == agg.release_range(
-                                            first,
-                                            stretch_hi,
-                                            tup.clone(),
-                                            &mut results,
-                                        )
-                                });
-                            }
-                        }
+                        aggreg.release_eroded(
+                            all.cut(EOS_UNBOUNDED).settled_stretches(),
+                            Erosion::Past { b: interval.get_raw_end(), anchor: resolved_ts },
+                            &mut obs_seq,
+                            &mut results,
+                            |_| {},
+                        );
                     }
 
                     // RELEASE ON THE CYCLE. An aggregate is final once
@@ -2748,9 +2624,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         all.prefix(TopRule::Block)
                     };
                     if let Some(tp) = notifier.highest_tp(gate) {
-                        aggreg.retain(|tup, agg| {
-                            CleanUp::Keep == agg.release(tp, tup.clone(), &mut results)
-                        });
+                        aggreg.release(tp, &mut results);
 
                         // Emission from the owed set: the open capability a
                         // feedback arrival mints (`CycleInputs::mint`) covers
@@ -2790,10 +2664,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // empty at the both-inputs EOS. See since_agg_let_past.
                     // Sampled AFTER the release: sampling before leaves a
                     // stale value on the very activation that drained the set.
-                    let parked_after = aggreg
-                        .values()
-                        .filter_map(|a| a.lowest_pending_tp())
-                        .min();
+                    let parked_after = aggreg.lowest_pending();
                     crate::types::downgrade_owed_letpast(
                         &mut caps,
                         // The honest lowest unreleased position replaces the

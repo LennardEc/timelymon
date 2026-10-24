@@ -9,7 +9,7 @@ use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleane
 use crate::operators::future_temporal::until_due::{dedup_window, file_or_lower_alpha, file_or_lower_beta};
 use crate::dataflow_constructor::dataflow_constructor::{MonitorReturn, MonitorStream, TimeStream};
 use crate::operators::aggregation::aggregation::{get_group_by_indices, get_term_index};
-use crate::operators::data_structures::aggregations::aggregation_sequences::group_aggregations_sequence::GroupAggregationSeqs;
+use crate::operators::aggregation::table::{AggregationTable, Erosion};
 use crate::types::{OperatorOptions, Valuation, TDataTime, TransmissionRange, get_last_elem};
 use crate::types::TDataTime::TimePoint;
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
@@ -611,7 +611,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
 
         let group_by_indices = get_group_by_indices(&rhs_attrs, &group_by);
         let term_index = get_term_index(&rhs_attrs, term.clone()).unwrap();
-        let mut aggreg: HashMap<Valuation, GroupAggregationSeqs> = HashMap::default();
+        let mut aggreg = AggregationTable::new(agg_f);
 
         let mut new_attrs = split_keys(rhs_attrs.clone(), &group_by_indices).0;
         new_attrs.insert(0, result_var);
@@ -704,10 +704,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                                 if !vals.is_empty() {
                                                     let val_key = group_key.gather(&tup);
                                                     let cst = tup[term_index].clone();
-                                                    aggreg
-                                                        .entry(val_key)
-                                                        .or_insert(GroupAggregationSeqs::init(agg_f))
-                                                        .insert(cst, vals);
+                                                    aggreg.insert(val_key, cst, vals);
                                                 }
                                             });
                                     };
@@ -740,10 +737,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                             if !vals.is_empty() {
                                                 let val_key = group_key.gather(&tup);
                                                 let cst = tup[term_index].clone();
-                                                aggreg
-                                                    .entry(val_key)
-                                                    .or_insert(GroupAggregationSeqs::init(agg_f))
-                                                    .insert(cst, vals);
+                                                aggreg.insert(val_key, cst, vals);
                                             }
                                         });
                                     file_or_lower_alpha(due.agenda(), &tuple, pseq.as_ref(), entry == Entry::New, first_alpha, arrived, &mut obs_seq);
@@ -767,10 +761,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                     if !vals.is_empty() {
                                         let val_key = group_key.gather(&tuple);
                                         let cst = tuple[term_index].clone();
-                                        aggreg
-                                            .entry(val_key)
-                                            .or_insert(GroupAggregationSeqs::init(agg_f))
-                                            .insert(cst, vals);
+                                        aggreg.insert(val_key, cst, vals);
                                     }
                                     file_or_lower_beta(due.agenda(), &key_assignments, &tuple, pseq.as_ref(), entry == Entry::New, &mut obs_seq);
                                 });
@@ -808,25 +799,13 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     let ports = [lhs_frontier.frontier(), rhs_frontier.frontier()];
                     all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::DATA);
                     if !interval.is_infinite() {
-                        for Run { lo: stretch_lo, hi: stretch_hi } in all.cut(named.eos()).settled_stretches() {
-                            let Some(a) =
-                                release_cut_off(stretch_hi, interval.get_raw_end(), &mut obs_seq)
-                            else {
-                                continue;
-                            };
-                            if a > stretch_lo {
-                                aggreg.retain(|tup, agg| {
-                                    CleanUp::Keep
-                                        == agg.release_range(
-                                            stretch_lo,
-                                            a - 1,
-                                            tup.clone(),
-                                            &mut results,
-                                        )
-                                });
-                                rule_floor.release(Run::new(stretch_lo, a - 1));
-                            }
-                        }
+                        aggreg.release_eroded(
+                            all.cut(named.eos()).settled_stretches(),
+                            Erosion::Future { b: interval.get_raw_end() },
+                            &mut obs_seq,
+                            &mut results,
+                            |run| rule_floor.release(run),
+                        );
                     }
 
                     if let Some(tp) = notifier.highest_tp(all.prefix(TopRule::Block)) {
@@ -860,10 +839,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                 };
                                 if advance {
                                     agg_released_until = Some(bound);
-                                    aggreg.retain(|tup, agg| {
-                                        CleanUp::Keep
-                                            == agg.release(bound, tup.clone(), &mut results)
-                                    });
+                                    aggreg.release(bound, &mut results);
 
                                     // An unbounded window is not gapped: the
                                     // release advances the held capability.
@@ -887,10 +863,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             // only strictly below it.
                             if a > 0 {
                                 let bound = a - 1;
-                                aggreg.retain(|tup, agg| {
-                                    CleanUp::Keep
-                                        == agg.release(bound, tup.clone(), &mut results)
-                                });
+                                aggreg.release(bound, &mut results);
 
                                 // A finite window is gapped: the release emits
                                 // through the owed set.
@@ -938,9 +911,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         );
                     }
                     if all.at_top() {
-                        for (tup, agg) in aggreg.iter_mut() {
-                            agg.release_all(tup.clone(), &mut results);
-                        }
+                        aggreg.release_all(&mut results);
 
                         if gapped {
                             results.flush_partitioned(&caps, |emit_cap, part| output.session(emit_cap).give_container(part));
@@ -970,7 +941,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         #[cfg(any(test, debug_assertions, feature = "checks"))]
                         crate::types::check_parked_covered(
                             &caps,
-                            aggreg.iter().flat_map(|(group, agg)| agg.pending_spans().map(move |span| (group, span))),
+                            aggreg.pending_spans(),
                         );
                     }
                     // Activation-end tripwire: the agenda files every key at its
@@ -1466,7 +1437,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         let mut start = StartRule::new();
         let group_by_indices = get_group_by_indices(&attrs, &group_by);
         let term_index = get_term_index(&attrs, term.clone()).unwrap();
-        let mut aggreg: HashMap<Valuation, GroupAggregationSeqs> = HashMap::default();
+        let mut aggreg = AggregationTable::new(agg_f);
 
         let mut results = OutputStage::with_capacity(8);
         let agenda_on = !interval.is_infinite();
@@ -1577,10 +1548,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                         if !vals.is_empty() {
                                             let val_key = group_key.gather(tup);
                                             let cst = tup[term_index].clone();
-                                            aggreg
-                                                .entry(val_key)
-                                                .or_insert(GroupAggregationSeqs::init(agg_f))
-                                                .insert(cst, vals);
+                                            aggreg.insert(val_key, cst, vals);
                                         }
                                     };
                                     if !agenda_on || !reorder_safe || lo == 0 {
@@ -1628,10 +1596,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                 if !vals.is_empty() {
                                     let val_key = group_key.gather(&tuple);
                                     let cst = tuple[term_index].clone();
-                                    aggreg
-                                        .entry(val_key)
-                                        .or_insert(GroupAggregationSeqs::init(agg_f))
-                                        .insert(cst, vals);
+                                    aggreg.insert(val_key, cst, vals);
                                 }
                             }
                         }
@@ -1642,7 +1607,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     start.resolve(obs_seq.trace_domain(), time_frontier.frontier(), |tuple, vals| {
                         let val_key = group_key.gather(&tuple);
                         let cst = tuple[term_index].clone();
-                        aggreg.entry(val_key).or_insert(GroupAggregationSeqs::init(agg_f)).insert(cst, vals);
+                        aggreg.insert(val_key, cst, vals);
                     });
 
                     // DUAL EROSION (future aggregation release). Today's gate
@@ -1668,26 +1633,13 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     let ports = [data_frontier.frontier()];
                     all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::ALPHA);
                     if !interval.is_infinite() {
-                        for Run { lo: stretch_lo, hi: stretch_hi } in
-                            all.cut(named.eos()).settled_stretches()
-                        {
-                            let Some(a) =
-                                release_cut_off(stretch_hi, interval.get_raw_end(), &mut obs_seq)
-                            else {
-                                continue;
-                            };
-                            if a > stretch_lo {
-                                aggreg.retain(|tup, agg| {
-                                    CleanUp::Keep
-                                        == agg.release_range(
-                                            stretch_lo,
-                                            a - 1,
-                                            tup.clone(),
-                                            &mut results,
-                                        )
-                                });
-                            }
-                        }
+                        aggreg.release_eroded(
+                            all.cut(named.eos()).settled_stretches(),
+                            Erosion::Future { b: interval.get_raw_end() },
+                            &mut obs_seq,
+                            &mut results,
+                            |_| {},
+                        );
                     }
 
                     if let Some(tp) = notifier.highest_tp(all.prefix(TopRule::Block)) {
@@ -1702,10 +1654,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                 // release only strictly below it.
                                 if a > 0 {
                                     let bound = a - 1;
-                                    aggreg.retain(|tup, agg| {
-                                        CleanUp::Keep
-                                            == agg.release(bound, tup.clone(), &mut results)
-                                    });
+                                    aggreg.release(bound, &mut results);
 
                                     // A finite window is gapped: no
                                     // `advance_held_tp`, the owed set published
@@ -1746,9 +1695,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         );
                     }
                     if all.at_top() {
-                        for (tup, agg) in aggreg.iter_mut() {
-                            agg.release_all(tup.clone(), &mut results);
-                        }
+                        aggreg.release_all(&mut results);
 
                         if gapped {
                             results.flush_partitioned(&caps, |emit_cap, part| output.session(emit_cap).give_container(part));
@@ -1793,10 +1740,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         // Invariant probe on the published floor: nothing may
                         // remain parked below it.
                         if crate::core::diag::diag().park_probe {
-                            let parked = aggreg
-                                .values()
-                                .filter_map(|agg| agg.lowest_pending_tp())
-                                .min();
+                            let parked = aggreg.lowest_pending();
                             let floor = owed
                                 .guaranteed()
                                 .iter()
@@ -1818,7 +1762,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         #[cfg(any(test, debug_assertions, feature = "checks"))]
                         crate::types::check_parked_covered(
                             &caps,
-                            aggreg.iter().flat_map(|(group, agg)| agg.pending_spans().map(move |span| (group, span))),
+                            aggreg.pending_spans(),
                         );
                     }
                     // Activation-end tripwire: the agenda files every key at its
