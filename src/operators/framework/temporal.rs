@@ -1,0 +1,159 @@
+//! `TemporalOp`: an activation of a temporal operator, in its fixed order.
+
+use timely::dataflow::operators::{Capability, InputCapability};
+use timely::progress::frontier::AntichainRef;
+
+use super::{DatedOrder, DueVisits, EndPath, Family, Progress, Sink, SweepMode, TimePath, WalkRule};
+use crate::operators::data_structures::observation_sequence::ObservationSequence;
+use crate::operators::past_temporal::past_operators::cut_above;
+use crate::operators::skipped_sweep::check_skipped_sweep;
+use crate::progress::frontiers::{time_domain_ceiling, Frontiers, Port};
+use crate::progress::output::OutputStage;
+use crate::progress::settled::TimedView;
+use crate::progress::time_message::TimeMessage;
+use crate::state::agenda::Stale;
+use crate::state::store::KeyedStore;
+use crate::types::{TDataTime, TransmissionType, Valuation};
+
+/// A temporal operator: its family's keys, its due windows, its staged
+/// verdicts and its progress, driven in the order of the module doc.
+pub(crate) struct TemporalOp<F: Family, K: Sink, P: Progress> {
+    /// The operator's name, for the debug checks.
+    name: &'static str,
+    family: F,
+    path: TimePath,
+    end: EndPath,
+    obs: ObservationSequence,
+    /// Every key's state, and the agenda of the time path if it reads one.
+    store: KeyedStore<Valuation, F::State>,
+    due: F::Due,
+    /// The inputs' settled set, as the due visit reads it.
+    view: TimedView,
+    sink: K,
+    stage: OutputStage,
+    progress: P,
+}
+
+impl<F: Family, K: Sink, P: Progress> TemporalOp<F, K, P> {
+    pub(crate) fn new(
+        name: &'static str,
+        family: F,
+        due: F::Due,
+        path: TimePath,
+        end: EndPath,
+        obs: ObservationSequence,
+        sink: K,
+        progress: P,
+    ) -> Self {
+        TemporalOp {
+            name,
+            family,
+            path,
+            end,
+            obs,
+            store: KeyedStore::new(path.keeps_agenda()),
+            due,
+            view: TimedView::new(),
+            sink,
+            stage: OutputStage::with_capacity(8),
+            progress,
+        }
+    }
+
+    /// The time path: a time message at `time` (`None` when it names no time
+    /// point) names its timestamps, then reaches the keys it can change.
+    pub(crate) fn on_time(&mut self, time: &TDataTime, message: Option<TimeMessage>) {
+        self.due.register_time(time);
+        let Some(m) = message else {
+            return;
+        };
+        self.family.on_time_message(&m);
+        self.obs.name(&m);
+        // A timestamp can make window ends known.
+        if self.path.dated == DatedOrder::BeforeWalk {
+            self.due.dated(m.ts_hi(), &mut self.store, &mut self.obs);
+        }
+        self.sweep(&m);
+        if self.path.dated == DatedOrder::AfterWalk {
+            self.due.dated(m.ts_hi(), &mut self.store, &mut self.obs);
+        }
+    }
+
+    /// The sweep of a time message over the keys of its band.
+    fn sweep(&mut self, m: &TimeMessage) {
+        if self.path.sweep == (SweepMode::Identity { check: false }) {
+            return;
+        }
+        let Some(band) = self.family.band(m, &mut self.obs) else {
+            return;
+        };
+        let TemporalOp { name, family, path, obs, store, due, sink, stage, .. } = self;
+        if path.sweep == (SweepMode::Identity { check: true }) {
+            check_skipped_sweep(name, m, store.iter_mut(), |state| family.sweep(state, band.clone(), obs));
+            return;
+        }
+        let visit = |key: &Valuation, state: &mut F::State| {
+            let verdicts = family.on_date(key, state, band.clone(), due, obs);
+            if !verdicts.is_empty() {
+                sink.put(stage, key.clone(), verdicts);
+            }
+        };
+        // A band from 0 visits every key in the map's order, one from above
+        // 0 the keys the agenda files at its start or above; both pass over
+        // the keys whose state rejects the band, which a sweep leaves as it is.
+        match path.walk {
+            WalkRule::FullAtZero if band.start == 0 => store.walk_all(band.start, band.end, visit),
+            WalkRule::FullAtZero => store.walk_band(band.start, band.end, Stale::Abort, name, visit),
+        }
+    }
+
+    /// The data path: the facts of a message on `port` go into their keys.
+    pub(crate) fn on_data(
+        &mut self,
+        port: Port,
+        message: &InputCapability<TDataTime>,
+        facts: impl Iterator<Item = TransmissionType>,
+    ) {
+        self.due.register_time(message.time());
+        if message.time().bounds().is_none() {
+            return;
+        }
+        self.progress.on_message(port, message);
+        let TemporalOp { family, obs, store, due, sink, stage, .. } = self;
+        for (tuple, ranges) in facts {
+            // The store files a new key at its slot, and refiles an existing
+            // one whose slot the insert moved.
+            let verdicts = store.upsert(&tuple, || family.new_state(), |state, entry| {
+                family.on_fact(&tuple, state, entry, &ranges, due, obs)
+            });
+            if !verdicts.is_empty() {
+                sink.put(stage, tuple, verdicts);
+            }
+        }
+    }
+
+    /// The end of an activation: the ceiling cut, the flush, the due visit,
+    /// and the downgrade last.
+    pub(crate) fn end_activation<'f>(
+        &mut self,
+        time: AntichainRef<'f, TDataTime>,
+        data: &[AntichainRef<'f, TDataTime>],
+        give: impl FnMut(&Capability<TDataTime>, &mut Vec<TransmissionType>),
+    ) {
+        // An operator emits only at time points that exist: once the time
+        // domain is closed, none above its ceiling.
+        if self.end.cut_at_ceiling && !self.stage.is_empty() {
+            if let Some(ceiling) = time_domain_ceiling(time, || self.obs.highest_resolved_tp()) {
+                self.stage.retain(|_, ranges| cut_above(ranges, ceiling));
+            }
+        }
+        self.progress.flush(&mut self.stage, give);
+        // Clean-up at the keys whose due window is settled; the agenda
+        // follows each visited key's slot.
+        self.due.clean(&mut self.view, Frontiers { time, data }, &mut self.store, &mut self.obs);
+        self.progress.publish(time, data, &mut self.obs);
+        // Activation-end check: the agenda files each key at its slot.
+        #[cfg(debug_assertions)]
+        self.store.check_coherent(self.name);
+    }
+}

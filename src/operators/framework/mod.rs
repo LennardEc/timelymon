@@ -1,0 +1,75 @@
+//! Tier 2: a temporal operator as a type.
+//!
+//! What every past and future temporal operator does in an activation is the
+//! same sequence: the time path (each time message names time points and
+//! their timestamps, and reaches the keys whose state it can change), the data
+//! path (each fact goes into its key's state), then the cut at the time
+//! domain's ceiling, the flush of the staged verdicts, the due visit, and the
+//! downgrade of the held capabilities, last. [`TemporalOp`] runs that
+//! sequence once; what differs per operator is a value ([`TimePath`],
+//! [`EndPath`]) or a part:
+//! - the [`Family`]: a key's state and what a time message and a fact do to
+//!   it;
+//! - the family's due windows ([`DueVisits`]), or none;
+//! - the [`Sink`], where a key's verdicts go;
+//! - the [`Progress`], which holds the capabilities and publishes what is
+//!   still owed.
+
+pub(crate) mod family;
+pub(crate) mod progress;
+pub(crate) mod temporal;
+
+pub(crate) use family::{DueVisits, Family, Sink, Verdicts};
+pub(crate) use progress::{HullsProgress, Progress};
+pub(crate) use temporal::TemporalOp;
+
+/// When the due windows learn a time message's timestamp: before the walk
+/// over the keys the message reaches, or after it (per operator).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DatedOrder {
+    BeforeWalk,
+    AfterWalk,
+}
+
+/// Whether a time message is swept over the keys.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SweepMode {
+    /// The keys the message reaches are swept.
+    Sweep,
+    /// tp = ts: every timestamp is known before the data, so a sweep cannot
+    /// change a key and is skipped; with `check` (test builds) it runs anyway
+    /// and checks that it changes nothing (`check_skipped_sweep`).
+    Identity { check: bool },
+}
+
+/// Which keys a sweep visits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WalkRule {
+    /// Every key when the band starts at 0, in the map's order; otherwise the
+    /// keys the agenda files in the band.
+    FullAtZero,
+}
+
+/// The time path's values.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TimePath {
+    pub dated: DatedOrder,
+    pub sweep: SweepMode,
+    pub walk: WalkRule,
+}
+
+impl TimePath {
+    /// Whether the store keeps an agenda: only a sweep that visits the keys
+    /// of a band reads one.
+    pub(crate) fn keeps_agenda(&self) -> bool {
+        self.sweep == SweepMode::Sweep && self.walk == WalkRule::FullAtZero
+    }
+}
+
+/// The end of an activation's values.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct EndPath {
+    /// Verdicts above the time domain's ceiling go before the flush (a
+    /// bounded window that answers by arithmetic answers past the trace).
+    pub cut_at_ceiling: bool,
+}

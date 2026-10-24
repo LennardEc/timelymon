@@ -2,6 +2,7 @@ pub mod data_structures;
 pub(crate) mod due_clean;
 pub(crate) mod due_windows;
 pub mod filter;
+pub(crate) mod framework;
 pub mod future_temporal;
 pub mod let_stream;
 pub mod non_temporal_shared_functions;

@@ -26,7 +26,9 @@ use crate::operators::data_structures::types::CleanUp;
 use crate::operators::data_structures::types::CleanUp::Keep;
 use crate::operators::non_temporal_shared_functions::{get_common_variables, split_keys};
 use crate::operators::operator_templates::past_operators_template::PastOperatorsTemplate;
+use crate::operators::framework::{DatedOrder, EndPath, HullsProgress, SweepMode, TemporalOp, TimePath, Verdicts, WalkRule};
 use crate::operators::past_temporal::once_due::{self, OnceDue};
+use crate::operators::past_temporal::once_family::Once;
 use crate::operators::due_windows::reach::moved_down;
 use crate::operators::past_temporal::since_due::SinceDue;
 use crate::operators::past_temporal::past_shared_functionalities::{
@@ -82,7 +84,7 @@ fn erosion_anchor_ts(obs_seq: &mut ObservationSequence, stretch_lo: usize) -> Op
 /// window every beta of it, an alike run at a time where the structure has
 /// range rules (`insert_betas`); under an unbounded window its first beta
 /// alone. Returns the positions emitted.
-fn insert_once_record(
+pub(crate) fn insert_once_record(
     beta: &mut dyn OverlapFreeSequencesPast,
     interval: TimeInterval,
     sats: &Vec<TransmissionRange>,
@@ -97,7 +99,7 @@ fn insert_once_record(
 
 /// Cuts `ranges` at `ceiling`: the time points above it go. Returns whether
 /// any time point is left.
-fn cut_above(ranges: &mut Vec<TransmissionRange>, ceiling: usize) -> bool {
+pub(crate) fn cut_above(ranges: &mut Vec<TransmissionRange>, ceiling: usize) -> bool {
     ranges.retain_mut(|range| {
         if range.start() > ceiling {
             return false;
@@ -176,7 +178,7 @@ fn cut_above(ranges: &mut Vec<TransmissionRange>, ceiling: usize) -> bool {
 /// timestamp delivered further up bounds it less tightly, and the verdict can
 /// wait for the nearer one. Unbounded windows never read that bound.
 #[derive(Debug, Default)]
-struct PastHulls {
+pub(crate) struct PastHulls {
     /// The time input and the tail ports, as last read.
     tail: SettledView,
     /// One live stretch per bounded frontier element, tagged guaranteed.
@@ -199,7 +201,7 @@ impl PastHulls {
     /// the time input, of `tail_frontiers` (guaranteed) and of
     /// `feedback_frontiers` (best effort, the feedback ports), and the open
     /// floor of the time input and `tail_frontiers`.
-    fn owed<'a, 'f: 'a>(
+    pub(crate) fn owed<'a, 'f: 'a>(
         &mut self,
         time_frontier: AntichainRef<'f, TDataTime>,
         tail_frontiers: impl Iterator<Item = &'a AntichainRef<'f, TDataTime>>,
@@ -465,6 +467,15 @@ pub trait PastOperators<'scope, T: Timestamp> {
 
 
     fn once_finite(
+        self,
+        time_stream: TimeStream<'scope, T>,
+        attrs: &Vec<String>,
+        interval: TimeInterval,
+        options: OperatorOptions,
+    ) -> MonitorReturn<'scope, T>;
+
+    #[cfg(test)]
+    fn once_finite_legacy(
         self,
         time_stream: TimeStream<'scope, T>,
         attrs: &Vec<String>,
@@ -1775,6 +1786,64 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
     }
 
     fn once_finite(
+        self,
+        time_stream: TimeStream<'scope, TDataTime>,
+        attrs: &Vec<String>,
+        interval: TimeInterval,
+        options: OperatorOptions,
+    ) -> MonitorReturn<'scope, TDataTime> {
+        // tp = ts: a beta's whole window is known when it arrives and is emitted
+        // then, so a time event cannot add to any key (no window is incomplete,
+        // no beta waits for its timestamp). The per-time-event sweep and the
+        // agenda that steers it are skipped; the time path keeps the
+        // clock, the clean-up registration and the owed-hull bookkeeping (the
+        // downgrade reads the frontiers, not the sweep). Test builds still run
+        // the sweep and check that it would not have changed a key.
+        let sweep = if options.tp_eq_ts() { SweepMode::Identity { check: cfg!(test) } } else { SweepMode::Sweep };
+        // A timestamp is filed with the due windows before the sweep; a band
+        // from 0 visits every key, one from above 0 the keys the agenda files
+        // in it (keyed at `AgendaSlot::slot`, a time point, never a timestamp:
+        // a later time message can carry a lower timestamp).
+        let path = TimePath { dated: DatedOrder::BeforeWalk, sweep, walk: WalkRule::FullAtZero };
+        // A bounded ONCE that answers by arithmetic (tp = ts under a domain
+        // cut) answers for the time points after the trace too; its consumer
+        // discards those, and the owed set, cut at the ceiling, holds no
+        // capability for them.
+        let end = EndPath { cut_at_ceiling: true };
+        let obs = ObservationSequence::new(options.lookup());
+        // The summary of each input and the role of the data port; see
+        // `once_finite_legacy`.
+        let cycle = CycleInputs::new(
+            CycleOperator::Once { starts_at_zero: interval.get_start() == 0 },
+            InputSet::TIME.union(InputSet::ALPHA),
+            options.cycle_ports(),
+        );
+        let summary = cycle.summary(Input::Data(Port::Alpha));
+
+        let output_stream =
+            self.past_binary_frontier(time_stream, Pipeline, Pipeline, "Once finite", summary, move |capability, _info| {
+                let progress = HullsProgress::new(capability, interval, cycle);
+                let due = Some(OnceDue::new(interval));
+                let mut op = TemporalOp::new("once_finite", Once::new(interval), due, path, end, obs, Verdicts, progress);
+                move |(time_input, time_frontier), (data_input, data_frontier), output| {
+                    time_input.for_each_time(|time, data| {
+                        op.on_time(time.time(), TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))));
+                    });
+                    data_input.for_each_time(|time, data| {
+                        op.on_data(Port::Alpha, &time, data.flat_map(|d| d.drain(..)));
+                    });
+                    op.end_activation(time_frontier.frontier(), &[data_frontier.frontier()], |cap, part| {
+                        output.session(cap).give_container(part)
+                    });
+                }
+            });
+
+        (attrs.clone(), output_stream)
+    }
+
+    /// The closure `once_finite` replaced, kept as its twin (`operators::twin`).
+    #[cfg(test)]
+    fn once_finite_legacy(
         self,
         time_stream: TimeStream<'scope, TDataTime>,
         attrs: &Vec<String>,

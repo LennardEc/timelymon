@@ -52,6 +52,8 @@ pub(crate) enum TwinStep {
 pub(crate) enum TwinOperator {
     /// `ONCE interval x`: one data port (alpha).
     OnceFinite(TimeInterval),
+    /// The closure `once_finite` replaced.
+    OnceFiniteLegacy(TimeInterval),
     /// `x SINCE interval x`: the alpha and the beta port.
     SinceFinite(TimeInterval),
 }
@@ -60,7 +62,7 @@ impl TwinOperator {
     /// The data ports a script for this operator feeds.
     pub(crate) fn ports(self) -> &'static [Port] {
         match self {
-            TwinOperator::OnceFinite(_) => &[Port::Alpha],
+            TwinOperator::OnceFinite(_) | TwinOperator::OnceFiniteLegacy(_) => &[Port::Alpha],
             TwinOperator::SinceFinite(_) => &[Port::Alpha, Port::Beta],
         }
     }
@@ -104,6 +106,12 @@ pub(crate) fn run_twin(op: TwinOperator, script: &[(TwinStep, usize)], workers: 
                         // The beta input is not read; it only closes.
                         drop(beta_stream);
                         alpha.once_finite(time_stream.broadcast(), &attrs, interval, default_options()).1
+                    }
+                    TwinOperator::OnceFiniteLegacy(interval) => {
+                        let alpha =
+                            alpha_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &vec![], &attrs);
+                        drop(beta_stream);
+                        alpha.once_finite_legacy(time_stream.broadcast(), &attrs, interval, default_options()).1
                     }
                     TwinOperator::SinceFinite(interval) => {
                         let alpha =
@@ -333,6 +341,40 @@ mod tests {
                 let c = run_twin(op, &script, 2).unwrap();
                 assert_eq!(verdicts(&a), verdicts(&c), "{op:?} at 1 and 2 workers, script {script:?}");
             }
+        }
+    }
+
+    /// `new` against its twin `old` on `scripts` random scripts: equal traces
+    /// at one worker, equal verdicts at two and four. A mismatch at one worker
+    /// is shrunk before it is reported.
+    fn assert_twins(new: TwinOperator, old: TwinOperator, scripts: u64) {
+        let differ = |script: &[(TwinStep, usize)]| {
+            first_difference(&run_twin(new, script, 1).unwrap(), &run_twin(old, script, 1).unwrap())
+        };
+        let mut seen = 0;
+        for seed in 0..scripts {
+            let script = random_script(seed, new.ports(), 8);
+            seen += verdicts(&run_twin(new, &script, 1).unwrap()).len();
+            if let Some(difference) = differ(&script) {
+                let small = shrink(script, |s| differ(s).is_some());
+                panic!("{new:?} against {old:?}: {difference}; shrunk script {small:?}");
+            }
+            for workers in [2, 4] {
+                assert_eq!(
+                    verdicts(&run_twin(new, &script, workers).unwrap()),
+                    verdicts(&run_twin(old, &script, workers).unwrap()),
+                    "{new:?} against {old:?} at {workers} workers, script {script:?}"
+                );
+            }
+        }
+        assert!(seen >= scripts as usize, "{new:?}: the scripts gave {seen} verdicts");
+    }
+
+    #[test]
+    fn once_finite_matches_its_twin() {
+        for (a, b) in [(0, 0), (0, 2), (1, 3), (2, 5)] {
+            let interval = TimeInterval::new(a, TS::new(b));
+            assert_twins(TwinOperator::OnceFinite(interval), TwinOperator::OnceFiniteLegacy(interval), 40);
         }
     }
 
