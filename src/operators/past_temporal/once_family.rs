@@ -1,11 +1,12 @@
 //! ONCE as a `Family` of `TemporalOp`.
 //!
-//! The interval decides the rest. A bounded window's time message sweeps the
-//! band its selector names (`once_message_selector`), and its keys are filed
-//! under due windows (`OnceDue`). An unbounded one reaches up to the
-//! message's last time point at every key, and each key's clock is bumped to
-//! the highest time point the time messages named before its first beta goes
-//! in (see the note above `once_infinite`); it has no due windows.
+//! A time message sweeps the band its selector names (`once_message_selector`:
+//! for an unbounded window, every key up to the message's last time point). A
+//! bounded window's keys are filed under due windows (`OnceDue`); an unbounded
+//! one has none. With `clock_bump` (the unbounded ONCE, and the ONCE
+//! aggregation), each key's clock is raised to the highest time point the time
+//! messages named before a record goes in (see the note above
+//! `once_infinite`).
 
 use std::cmp::max;
 use std::ops::Range;
@@ -27,11 +28,12 @@ use crate::types::{get_last_elem, TDataTime, TransmissionRange, Valuation};
 
 pub(crate) struct Once {
     interval: TimeInterval,
+    clock_bump: bool,
 }
 
 impl Once {
-    pub(crate) fn new(interval: TimeInterval) -> Self {
-        Once { interval }
+    pub(crate) fn new(interval: TimeInterval, clock_bump: bool) -> Self {
+        Once { interval, clock_bump }
     }
 }
 
@@ -48,14 +50,8 @@ impl Family for Once {
         init_overlap_free_past_once(self.interval)
     }
 
-    /// A bounded window: the time points the message's timestamps bound. An
-    /// unbounded one: up to the message's last time point.
     fn band(&self, m: &TimeMessage, obs: &mut ObservationSequence) -> Option<Range<usize>> {
-        if self.interval.is_infinite() {
-            Some(m.hi..m.hi)
-        } else {
-            once_message_selector(m, self.interval, obs)
-        }
+        once_message_selector(m, self.interval, obs)
     }
 
     fn on_date<K: Sink>(
@@ -98,7 +94,7 @@ impl Family for Once {
         ranges: Vec<TransmissionRange>,
         cx: &mut Cx<'_, Self::Due, K>,
     ) {
-        if self.interval.is_infinite() {
+        if self.clock_bump {
             state.set_max_tp(max(cx.clocks.time.highest().unwrap_or(0), get_last_elem(&ranges)));
         }
         let Some(due) = cx.due.as_mut() else {

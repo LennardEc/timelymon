@@ -38,7 +38,8 @@ pub(crate) struct TemporalOp<F: Family, K: Sink, P: Progress> {
     /// before `resolve`.
     ports: Vec<SettledView>,
     /// The inputs' settled set (the time input's and the family's data
-    /// inputs'), reread at the due visit for it and the progress.
+    /// inputs'), reread at the end of every activation before the sink's
+    /// release, for it, the due visit and the progress.
     view: TimedView,
     sink: K,
     stage: OutputStage,
@@ -110,16 +111,21 @@ impl<F: Family, K: Sink, P: Progress> TemporalOp<F, K, P> {
             check_skipped_sweep(name, m, store.iter_mut(), |state| family.sweep(state, m, band.clone(), obs));
             return;
         }
-        let mut cx = Cx::new(obs, due, clocks, ports, sink, stage);
-        let visit = |key: &Valuation, state: &mut F::State| family.on_date(key, state, m, band.clone(), &mut cx);
-        // A band from 0 visits every key in the map's order, one from above
-        // 0 the keys the agenda files at its start or above; both pass over
+        // A band from 0, a store without an agenda, or a sink that takes the
+        // verdicts in order visits every key in the map's order; otherwise the
+        // keys the agenda files at the band's start or above. Both pass over
         // the keys whose state rejects the band, which a sweep leaves as it is.
-        match path.walk {
-            WalkRule::FullAtZero if band.start == 0 => store.walk_all(band.start, band.end, visit),
-            WalkRule::FullAtZero => store.walk_band(band.start, band.end, Stale::Abort, name, visit),
-            WalkRule::FullAlways => store.for_each_mut(visit),
+        let every_key = band.start == 0 || !path.agenda || sink.order_sensitive();
+        {
+            let mut cx = Cx::new(obs, due, clocks, ports, sink, stage).swept();
+            let visit = |key: &Valuation, state: &mut F::State| family.on_date(key, state, m, band.clone(), &mut cx);
+            match path.walk {
+                WalkRule::FullAtZero if every_key => store.walk_all(band.start, band.end, visit),
+                WalkRule::FullAtZero => store.walk_band(band.start, band.end, Stale::Abort, name, visit),
+                WalkRule::FullAlways => store.for_each_mut(visit),
+            }
         }
+        sink.end_walk();
     }
 
     /// The data path: the facts of a message on `port` go into their keys.
@@ -170,9 +176,10 @@ impl<F: Family, K: Sink, P: Progress> TemporalOp<F, K, P> {
             let TemporalOp { family, obs, store, due, clocks, ports, sink, stage, .. } = self;
             family.resolve(store, &mut Cx::new(obs, due, clocks, ports, sink, stage));
         }
-        self.sink.release(&mut self.stage, &self.obs, time);
+        self.view.reread(Frontiers { time, data }, F::INPUTS);
+        self.sink.release(&mut self.stage, &mut self.obs, time, &self.view, &self.clocks);
         if self.end.visit == VisitOrder::BeforeFlush {
-            self.visit(Frontiers { time, data });
+            self.visit();
         }
         // An operator emits only at time points that exist: once the time
         // domain is closed, none above its ceiling.
@@ -183,7 +190,7 @@ impl<F: Family, K: Sink, P: Progress> TemporalOp<F, K, P> {
         }
         self.progress.flush(&mut self.stage, &mut give);
         if self.end.visit == VisitOrder::AfterFlush {
-            self.visit(Frontiers { time, data });
+            self.visit();
         }
         // The end of the stream: what the keys still owe goes out under the
         // capabilities the previous activation's owed set left, before the
@@ -193,7 +200,7 @@ impl<F: Family, K: Sink, P: Progress> TemporalOp<F, K, P> {
             family.on_eos(store, &mut Cx::new(obs, due, clocks, ports, sink, stage));
             self.progress.flush(&mut self.stage, &mut give);
         }
-        self.progress.publish(time, data, &self.view, &self.clocks, &mut self.obs);
+        self.progress.publish(time, data, &self.view, &self.clocks, self.sink.pending_floor(), &mut self.obs);
         // Activation-end check: the agenda files each key at its slot.
         #[cfg(debug_assertions)]
         self.store.check_coherent(self.name);
@@ -203,8 +210,7 @@ impl<F: Family, K: Sink, P: Progress> TemporalOp<F, K, P> {
     /// The due visit: the keys whose due window the settled set covers; the
     /// agenda follows each visited key's slot. The verdicts a visit converts
     /// are staged.
-    fn visit(&mut self, fr: Frontiers<'_>) {
-        self.view.reread(fr, F::INPUTS);
+    fn visit(&mut self) {
         let converted = self.due.clean(&self.view, &mut self.store, &mut self.obs);
         let TemporalOp { obs, due, clocks, ports, sink, stage, .. } = self;
         Cx::new(obs, due, clocks, ports, sink, stage).put_all(converted);

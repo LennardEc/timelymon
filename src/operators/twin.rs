@@ -25,7 +25,7 @@ use timely::dataflow::operators::{Inspect, Probe};
 use crate::operators::future_temporal::future_operators::FutureOperators;
 use crate::operators::past_temporal::past_operators::PastOperators;
 use crate::operators::support::support_operators::SupportOperators;
-use crate::parser::formula_syntax_tree::Constant;
+use crate::parser::formula_syntax_tree::{AggFunc, Constant};
 use crate::parser::formula_syntax_tree::Constant::Int;
 use crate::progress::frontiers::Port;
 use crate::timeunits::TimeInterval;
@@ -75,6 +75,10 @@ pub(crate) enum TwinOperator {
     EventuallyFinite(TimeInterval),
     /// The closure `eventually_finite` replaced.
     EventuallyFiniteLegacy(TimeInterval),
+    /// `AGG x; (x SINCE interval x)`: the alpha and the beta port.
+    SinceAgg(TimeInterval, AggFunc),
+    /// The closure `since_agg` replaced.
+    SinceAggLegacy(TimeInterval, AggFunc),
     /// `x UNTIL interval x`, bounded: the alpha and the beta port.
     UntilFinite(TimeInterval),
     /// The closure `until_finite` replaced.
@@ -94,6 +98,8 @@ impl TwinOperator {
             | TwinOperator::NotSinceLegacy(_)
             | TwinOperator::NotUntil(_)
             | TwinOperator::NotUntilClosure(_)
+            | TwinOperator::SinceAgg(..)
+            | TwinOperator::SinceAggLegacy(..)
             | TwinOperator::UntilFinite(_)
             | TwinOperator::UntilFiniteLegacy(_) => {
                 &[Port::Alpha, Port::Beta]
@@ -203,6 +209,22 @@ pub(crate) fn run_twin(op: TwinOperator, script: &[(TwinStep, usize)], workers: 
                         let beta =
                             beta_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &attrs, &attrs);
                         alpha.neg_until_closure(beta, time_stream.broadcast(), &attrs, &attrs, interval, default_options()).1
+                    }
+                    TwinOperator::SinceAgg(interval, agg) => {
+                        let alpha = alpha_stream.distribute_agg(LHS, &attrs, &attrs, &vec![]);
+                        let beta = beta_stream.distribute_agg(RHS, &attrs, &attrs, &vec![]);
+                        let (r, x) = ("r".to_string(), "x".to_string());
+                        alpha
+                            .since_agg(beta, time_stream.broadcast(), &attrs, &attrs, interval, default_options(), agg, r, x, vec![])
+                            .1
+                    }
+                    TwinOperator::SinceAggLegacy(interval, agg) => {
+                        let alpha = alpha_stream.distribute_agg(LHS, &attrs, &attrs, &vec![]);
+                        let beta = beta_stream.distribute_agg(RHS, &attrs, &attrs, &vec![]);
+                        let (r, x) = ("r".to_string(), "x".to_string());
+                        alpha
+                            .since_agg_legacy(beta, time_stream.broadcast(), &attrs, &attrs, interval, default_options(), agg, r, x, vec![])
+                            .1
                     }
                     TwinOperator::UntilFinite(interval) => {
                         let alpha =
@@ -531,6 +553,26 @@ mod tests {
         for (a, b) in [(0, 0), (0, 2), (1, 3), (2, 5)] {
             let interval = TimeInterval::new(a, TS::new(b));
             assert_twins(TwinOperator::NotUntil(interval), TwinOperator::NotUntilClosure(interval), 40);
+        }
+    }
+
+    /// The aggregations' windows: bounded from 0 and above, and unbounded.
+    fn aggregation_windows() -> [TimeInterval; 5] {
+        [
+            TimeInterval::new(0, TS::new(2)),
+            TimeInterval::new(1, TS::new(3)),
+            TimeInterval::new(2, TS::new(5)),
+            TimeInterval::new(0, TS::INFINITY),
+            TimeInterval::new(2, TS::INFINITY),
+        ]
+    }
+
+    #[test]
+    fn since_agg_matches_its_twin() {
+        for interval in aggregation_windows() {
+            for agg in [AggFunc::Cnt, AggFunc::Sum, AggFunc::Max] {
+                assert_twins(TwinOperator::SinceAgg(interval, agg), TwinOperator::SinceAggLegacy(interval, agg), 24);
+            }
         }
     }
 

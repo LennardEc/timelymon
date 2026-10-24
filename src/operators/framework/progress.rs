@@ -23,20 +23,23 @@ pub(crate) trait Progress {
     /// The staged verdicts go out under the held capabilities.
     fn flush(&self, stage: &mut OutputStage, give: impl FnMut(&Capability<TDataTime>, &mut Vec<TransmissionType>));
     /// Last in an activation: the capabilities go down to what is still owed.
-    /// `view` is the inputs' settled set as the due visit read it.
+    /// `view` is the inputs' settled set as the due visit read it; `pending`
+    /// is the lowest time point the sink still holds a verdict at, which
+    /// stays owed.
     fn publish<'f>(
         &mut self,
         time: AntichainRef<'f, TDataTime>,
         data: &[AntichainRef<'f, TDataTime>],
         view: &TimedView,
         clocks: &Clocks,
+        pending: Option<usize>,
         obs: &mut ObservationSequence,
     );
-    /// The times of the capabilities held.
-    fn held(&self) -> impl Iterator<Item = &TDataTime>;
+    /// The capabilities held.
+    fn held(&self) -> &CapabilitySet<TDataTime>;
     /// Whether any capability is held.
     fn holds(&self) -> bool {
-        self.held().next().is_some()
+        !self.held().is_empty()
     }
 }
 
@@ -52,10 +55,21 @@ pub(crate) struct HullsProgress {
     mints: &'static [Port],
 }
 
+/// The capability a past operator over `interval` starts from: a window
+/// starting at 1 or later never emits at time point 0, so it holds from
+/// `open(1)`.
+pub(crate) fn past_window_capability(capability: Capability<TDataTime>, interval: TimeInterval) -> Capability<TDataTime> {
+    if interval.get_start() == 0 {
+        capability
+    } else {
+        capability.delayed(&TDataTime::open(1))
+    }
+}
+
 impl HullsProgress {
-    /// A window starting at 1 or later never emits at time point 0, so it
-    /// holds from `open(1)`. `hulls` computes the owed set (`PastHulls`, or
-    /// its form that also owes the time points without a timestamp).
+    /// Holds `capability` as the operator places it. `hulls` computes the
+    /// owed set (`PastHulls`, or its form that also owes the time points
+    /// without a timestamp).
     pub(crate) fn new(
         capability: Capability<TDataTime>,
         interval: TimeInterval,
@@ -63,12 +77,7 @@ impl HullsProgress {
         mints: &'static [Port],
         hulls: PastHulls,
     ) -> Self {
-        let caps = CapabilitySet::from_elem(if interval.get_start() == 0 {
-            capability
-        } else {
-            capability.delayed(&TDataTime::open(1))
-        });
-        HullsProgress { caps, hulls, owed: OwedSet::default(), cycle, interval, mints }
+        HullsProgress { caps: CapabilitySet::from_elem(capability), hulls, owed: OwedSet::default(), cycle, interval, mints }
     }
 }
 
@@ -104,6 +113,7 @@ impl Progress for HullsProgress {
         data: &[AntichainRef<'f, TDataTime>],
         _view: &TimedView,
         _clocks: &Clocks,
+        pending: Option<usize>,
         obs: &mut ObservationSequence,
     ) {
         self.hulls.owed(
@@ -114,11 +124,15 @@ impl Progress for HullsProgress {
             &self.interval,
             &mut self.owed,
         );
+        // The hulls describe what pending input can still cause, not what
+        // parked state will still emit: the lowest parked position stays
+        // owed, by an open element where no claim covers it.
+        self.owed.ensure_covers(pending);
         self.owed.downgrade(&mut self.caps);
     }
 
-    fn held(&self) -> impl Iterator<Item = &TDataTime> {
-        self.caps.iter().map(|c| c.time())
+    fn held(&self) -> &CapabilitySet<TDataTime> {
+        &self.caps
     }
 }
 
@@ -171,6 +185,7 @@ impl Progress for RuleFloorProgress {
         _data: &[AntichainRef<'f, TDataTime>],
         view: &TimedView,
         clocks: &Clocks,
+        pending: Option<usize>,
         obs: &mut ObservationSequence,
     ) {
         let b = self.interval.get_raw_end();
@@ -178,10 +193,12 @@ impl Progress for RuleFloorProgress {
             Eos::Time => clocks.time.eos(),
             Eos::Data => clocks.data.eos(),
         }).settled_stretches(), |hi| release_cut_off(hi, b, obs));
-        self.floor.owed(view.drained()).downgrade(&mut self.caps);
+        let owed = self.floor.owed(view.drained());
+        owed.ensure_covers(pending);
+        owed.downgrade(&mut self.caps);
     }
 
-    fn held(&self) -> impl Iterator<Item = &TDataTime> {
-        self.caps.iter().map(|c| c.time())
+    fn held(&self) -> &CapabilitySet<TDataTime> {
+        &self.caps
     }
 }

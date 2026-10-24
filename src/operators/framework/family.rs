@@ -6,6 +6,7 @@ use std::borrow::Cow;
 use std::fmt::Debug;
 use std::ops::Range;
 
+use timely::dataflow::operators::CapabilitySet;
 use timely::progress::frontier::AntichainRef;
 
 use crate::core::high_water::{AllInputs, DataInputs, HighWater, TimeInput};
@@ -44,6 +45,8 @@ pub(crate) struct Cx<'a, D, K: Sink> {
     pub ports: &'a [SettledView],
     sink: &'a mut K,
     stage: &'a mut OutputStage,
+    /// Whether the verdicts come from a sweep (`Sink::put_swept`).
+    swept: bool,
 }
 
 impl<'a, D, K: Sink> Cx<'a, D, K> {
@@ -55,12 +58,23 @@ impl<'a, D, K: Sink> Cx<'a, D, K> {
         sink: &'a mut K,
         stage: &'a mut OutputStage,
     ) -> Self {
-        Cx { obs, due, clocks, ports, sink, stage }
+        Cx { obs, due, clocks, ports, sink, stage, swept: false }
+    }
+
+    /// The context of a sweep, whose verdicts go in as a sweep's.
+    pub(crate) fn swept(mut self) -> Self {
+        self.swept = true;
+        self
     }
 
     /// The verdicts of `tuple` go to the sink; an empty list stages nothing.
     pub(crate) fn put(&mut self, tuple: Valuation, verdicts: Vec<Range<usize>>) {
-        if !verdicts.is_empty() {
+        if verdicts.is_empty() {
+            return;
+        }
+        if self.swept {
+            self.sink.put_swept(self.stage, self.obs, tuple, verdicts);
+        } else {
             self.sink.put(self.stage, self.obs, tuple, verdicts);
         }
     }
@@ -188,11 +202,37 @@ impl<S> DueVisits<S> for () {
 /// Where a key's verdicts go.
 pub(crate) trait Sink {
     fn put(&mut self, stage: &mut OutputStage, obs: &ObservationSequence, tuple: Valuation, verdicts: Vec<Range<usize>>);
-    /// After the activation's input, before the flush: what the sink held
-    /// and can now release.
-    fn release(&mut self, _stage: &mut OutputStage, _obs: &ObservationSequence, _time: AntichainRef<'_, TDataTime>) {}
+    /// A verdict of a sweep, which a sink may take in a batch until the walk
+    /// ends (`end_walk`).
+    fn put_swept(&mut self, stage: &mut OutputStage, obs: &ObservationSequence, tuple: Valuation, verdicts: Vec<Range<usize>>) {
+        self.put(stage, obs, tuple, verdicts);
+    }
+    /// A sweep's walk over the keys ended.
+    fn end_walk(&mut self) {}
+    /// Whether the order the verdicts come in matters (SUM, AVG): a sweep then
+    /// visits every key in the map's order.
+    fn order_sensitive(&self) -> bool {
+        false
+    }
+    /// After the activation's input, before the flush: what the sink held and
+    /// can now release, by the time input's frontier `time`, the inputs'
+    /// settled set `view` and the clocks.
+    fn release(
+        &mut self,
+        _stage: &mut OutputStage,
+        _obs: &mut ObservationSequence,
+        _time: AntichainRef<'_, TDataTime>,
+        _view: &TimedView,
+        _clocks: &Clocks,
+    ) {
+    }
+    /// The lowest time point the sink still holds a verdict at, which the
+    /// progress keeps owed.
+    fn pending_floor(&self) -> Option<usize> {
+        None
+    }
     /// After the downgrade, with the capabilities still held.
-    fn check_held<'a>(&self, _held: impl Iterator<Item = &'a TDataTime>) {}
+    fn check_held(&self, _caps: &CapabilitySet<TDataTime>) {}
 }
 
 /// Verdicts go out as they are: staged for the flush.
@@ -226,12 +266,19 @@ impl Sink for FromStart {
     }
 
     /// The held verdicts whose time points joined the trace.
-    fn release(&mut self, stage: &mut OutputStage, obs: &ObservationSequence, time: AntichainRef<'_, TDataTime>) {
+    fn release(
+        &mut self,
+        stage: &mut OutputStage,
+        obs: &mut ObservationSequence,
+        time: AntichainRef<'_, TDataTime>,
+        _view: &TimedView,
+        _clocks: &Clocks,
+    ) {
         self.start.resolve(obs.trace_domain(), time, |tuple, verdicts| stage.push_ranges(tuple, verdicts));
     }
 
     /// Test builds: the held verdicts can still go out.
-    fn check_held<'a>(&self, held: impl Iterator<Item = &'a TDataTime>) {
-        self.start.check_held_covered(held);
+    fn check_held(&self, caps: &CapabilitySet<TDataTime>) {
+        self.start.check_held_covered(caps.iter().map(|c| c.time()));
     }
 }

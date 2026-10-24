@@ -17,12 +17,14 @@
 //! - the [`Progress`], which holds the capabilities and publishes what is
 //!   still owed.
 
+pub(crate) mod aggregate;
 pub(crate) mod family;
 pub(crate) mod progress;
 pub(crate) mod temporal;
 
 pub(crate) use family::{Clocks, Cx, DueVisits, Emitted, Family, FromStart, Sink, Verdicts};
-pub(crate) use progress::{Eos, HullsProgress, Progress, RuleFloorProgress};
+pub(crate) use aggregate::Aggregate;
+pub(crate) use progress::{past_window_capability, Eos, HullsProgress, Progress, RuleFloorProgress};
 pub(crate) use temporal::TemporalOp;
 
 /// When the due windows learn a time message's timestamp: before the walk
