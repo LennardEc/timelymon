@@ -1,5 +1,4 @@
-use crate::operators::quantifiers::dedup_sequence::DedupSequence;
-use crate::building_blocks::fast_hash::FastMap as HashMap;
+use crate::operators::quantifiers::dedup_store::{AmortisedWalk, DedupStore};
 use std::ops::Range;
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{FrontierNotificator, Operator};
@@ -1820,13 +1819,11 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         // (tp, tuple) verdict was emitted twice (observed as overlapping ranges
         // 32-33 then 32-50). Verdicts are a SET per tp and downstream
         // union/joins do not dedup, so filter per tuple at the emission sites.
-        let mut emitted_ranges: HashMap<Valuation, DedupSequence> = HashMap::default();
         // A bounded window drops the recorded intervals whose readers have all
         // settled once as many have been added as the last drop kept: each
         // drop walks all records, so it is paid for by the intervals added
         // since, and the dead ones kept meanwhile are bounded by the live ones.
-        let mut dedup_added: usize = 0;
-        let mut dedup_drop_at: usize = 1024;
+        let mut emitted_ranges: DedupStore<AmortisedWalk> = DedupStore::with_policy(AmortisedWalk::default());
 
         // Result: save time together with data, in each iteration iterate of each non empty entrance and send data
         let mut results = OutputStage::with_capacity(8);
@@ -1934,7 +1931,6 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                         due.lower(&key_assignments, window);
                                     }
                                     let vals = dedup_new_ranges(&mut emitted_ranges, &tuple, vals);
-                                    dedup_added += vals.len();
                                     start.admit(&tuple, vals, obs_seq.trace_domain())
                                 });
                                 results.push_ranges(tuple, vals);
@@ -1983,7 +1979,6 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         // nothing left to do here.)
                         for (tup, vals) in betas.compute_sats(&cut, &mut obs_seq) {
                             let vals = dedup_new_ranges(&mut emitted_ranges, &tup, vals);
-                            dedup_added += vals.len();
                             let vals = start.admit(&tup, vals, obs_seq.trace_domain());
                             results.push_ranges(tup, vals);
                         }
@@ -2024,21 +2019,12 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         // kept, so it is paid for by the additions. (An unbounded
                         // window re-derives positions back to the key's last
                         // alpha and keeps its records, as on development.)
-                        if !interval.is_infinite() && dedup_added >= dedup_drop_at {
+                        if !interval.is_infinite() && emitted_ranges.walk_due() {
                             let b = interval.get_raw_end();
                             let pruned_below = due.history().as_ref().map_or(0, |p| p.pruned_below);
-                            emitted_ranges.retain(|_, emitted| {
-                                emitted.retain_ranges(|first, last| {
-                                    last >= pruned_below
-                                        && !dedup_window(&mut obs_seq, first, last, b).settled_in(&cut)
-                                })
+                            emitted_ranges.walk(|first, last| {
+                                last >= pruned_below && !dedup_window(&mut obs_seq, first, last, b).settled_in(&cut)
                             });
-                            dedup_drop_at = emitted_ranges
-                                .values()
-                                .map(DedupSequence::len)
-                                .sum::<usize>()
-                                .max(1024);
-                            dedup_added = 0;
                         }
                     }
 
@@ -2216,11 +2202,10 @@ fn name_record(named: &mut HighWater<DataInputs>, ranges: &[TransmissionRange]) 
 /// (see Finding 15 and `ElapsedSet::take_new`): keeps only the positions of
 /// `vals` not yet emitted for `tuple`, recording them as emitted.
 fn dedup_new_ranges(
-    emitted: &mut HashMap<Valuation, DedupSequence>,
+    emitted: &mut DedupStore<AmortisedWalk>,
     tuple: &Valuation,
     vals: Vec<Range<usize>>,
 ) -> Vec<Range<usize>> {
-    let seq = emitted.entry(tuple.clone()).or_insert_with(DedupSequence::new);
     let ranges: Vec<TransmissionRange> = vals
         .iter()
         .filter(|r| r.start < r.end)
@@ -2232,7 +2217,8 @@ fn dedup_new_ranges(
             }
         })
         .collect();
-    seq.dedup(ranges)
+    emitted
+        .dedup(tuple, ranges)
         .into_iter()
         .map(|tr| match tr {
             TransmissionRange::Single(a) => a..a + 1,
