@@ -14,6 +14,7 @@ pub mod gallop;
 pub mod high_water;
 pub mod projection;
 pub mod run;
+pub mod tp_stash;
 
 #[cfg(any(test, debug_assertions, feature = "checks"))]
 pub(crate) mod legacy;

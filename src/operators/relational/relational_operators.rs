@@ -26,10 +26,11 @@ use crate::types::TDataTime::{TimePoint, Top};
 use crate::types::{OperatorOptions, TDataTime, TransmissionRange, Valuation};
 use std::cmp::min;
 use std::collections::hash_map::Entry;
-use crate::building_blocks::fast_hash::{FastMap as HashMap, FastSet as HashSet};
+use crate::building_blocks::fast_hash::FastMap as HashMap;
 use crate::building_blocks::progress_data_structures::tp_notifier::StampNotifier;
 use crate::core::high_water::{EmittedHighs, HighWater, StampLows, TimeInput};
 use crate::core::projection::{KeySplit, OutOfRange, Projection};
+use crate::core::tp_stash::TpStash;
 use crate::core::run::{Run, RunSet};
 use crate::progress::cycle::{published_floor, CycleInputs, CycleOperator};
 use crate::progress::frontiers::{time_domain_ceiling, Frontiers, InputSet, Port};
@@ -1155,8 +1156,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
         let mut new_attrs = lhs_attrs.clone();
         new_attrs.append(&mut rhs_attrs.clone());
 
-        let mut lhs_stash: HashMap<usize, HashSet<Valuation>> = HashMap::default();
-        let mut rhs_stash: HashMap<usize, HashSet<Valuation>> = HashMap::default();
+        let mut lhs_stash: TpStash<Valuation> = TpStash::new(0);
+        let mut rhs_stash: TpStash<Valuation> = TpStash::new(0);
 
         let mut results = OutputStage::with_capacity(8);
 
@@ -1187,12 +1188,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     lhs_input.for_each_time(|_time, data| {
                         for (lhs_key, ranges) in data.flat_map(|d| d.drain(..)) {
                             for tp in ranges.iter().flat_map(TransmissionRange::points) {
-                                if lhs_stash
-                                    .entry(tp)
-                                    .or_insert_with(|| HashSet::default())
-                                    .insert(lhs_key.clone())
-                                {
-                                    if let Some(rhs_vals) = rhs_stash.get(&tp) {
+                                if lhs_stash.insert(tp, lhs_key.clone()) {
+                                    if let Some(rhs_vals) = rhs_stash.get(tp) {
                                         for rhs in rhs_vals {
                                             let mut x = lhs_key.clone();
                                             x.append(&mut rhs.clone());
@@ -1208,12 +1205,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     rhs_input.for_each_time(|_time, data| {
                         for (rhs_key, ranges) in data.flat_map(|d| d.drain(..)) {
                             for tp in ranges.iter().flat_map(TransmissionRange::points) {
-                                if rhs_stash
-                                    .entry(tp)
-                                    .or_insert_with(|| HashSet::default())
-                                    .insert(rhs_key.clone())
-                                {
-                                    if let Some(lhs_vals) = lhs_stash.get(&tp) {
+                                if rhs_stash.insert(tp, rhs_key.clone()) {
+                                    if let Some(lhs_vals) = lhs_stash.get(tp) {
                                         for lhs in lhs_vals {
                                             let mut x = lhs.clone();
                                             x.append(&mut rhs_key.clone());
@@ -1252,8 +1245,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     let frontier_bound = cross_stash_bound(_lhs_frontier.frontier(), _rhs_frontier.frontier());
                     if let Some(bound) = frontier_bound {
                         if bound > cleaned_up_to {
-                            lhs_stash.retain(|stash_tp, _| *stash_tp >= bound);
-                            rhs_stash.retain(|stash_tp, _| *stash_tp >= bound);
+                            lhs_stash.retain_from(bound);
+                            rhs_stash.retain_from(bound);
                             cleaned_up_to = bound;
                         }
                     }
@@ -1287,8 +1280,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
         let mut new_attrs = lhs_attrs.clone();
         new_attrs.append(&mut rhs_attrs.clone());
 
-        let mut lhs_stash: HashMap<usize, HashSet<Valuation>> = HashMap::default();
-        let mut rhs_stash: HashMap<usize, HashSet<Valuation>> = HashMap::default();
+        let mut lhs_stash: TpStash<Valuation> = TpStash::new(0);
+        let mut rhs_stash: TpStash<Valuation> = TpStash::new(0);
 
         let mut results = OutputStage::with_capacity(8);
 
@@ -1335,12 +1328,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     lhs_input.for_each_time(|_time, data| {
                         for (lhs_key, ranges) in data.flat_map(|d| d.drain(..)) {
                             for tp in ranges.iter().flat_map(TransmissionRange::points) {
-                                if lhs_stash
-                                    .entry(tp)
-                                    .or_insert_with(|| HashSet::default())
-                                    .insert(lhs_key.clone())
-                                {
-                                    if let Some(rhs_vals) = rhs_stash.get(&tp) {
+                                if lhs_stash.insert(tp, lhs_key.clone()) {
+                                    if let Some(rhs_vals) = rhs_stash.get(tp) {
                                         for rhs in rhs_vals {
                                             let mut x = lhs_key.clone();
                                             x.append(&mut rhs.clone());
@@ -1356,12 +1345,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     rhs_input.for_each_time(|_time, data| {
                         for (rhs_key, ranges) in data.flat_map(|d| d.drain(..)) {
                             for tp in ranges.iter().flat_map(TransmissionRange::points) {
-                                if rhs_stash
-                                    .entry(tp)
-                                    .or_insert_with(|| HashSet::default())
-                                    .insert(rhs_key.clone())
-                                {
-                                    if let Some(lhs_vals) = lhs_stash.get(&tp) {
+                                if rhs_stash.insert(tp, rhs_key.clone()) {
+                                    if let Some(lhs_vals) = lhs_stash.get(tp) {
                                         for lhs in lhs_vals {
                                             let mut x = lhs.clone();
                                             x.append(&mut rhs_key.clone());
@@ -1399,8 +1384,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     let frontier_bound = cross_stash_bound(_lhs_frontier.frontier(), _rhs_frontier.frontier());
                     if let Some(bound) = frontier_bound {
                         if bound > cleaned_up_to {
-                            lhs_stash.retain(|stash_tp, _| *stash_tp >= bound);
-                            rhs_stash.retain(|stash_tp, _| *stash_tp >= bound);
+                            lhs_stash.retain_from(bound);
+                            rhs_stash.retain_from(bound);
                             cleaned_up_to = bound;
                         }
                     }

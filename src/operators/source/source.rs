@@ -12,6 +12,7 @@ use crate::building_blocks::fast_hash::{fast_hash, FastMap as HashMap, FastSet a
 use std::iter;
 use timely::dataflow::channels::pact::Exchange;
 use crate::building_blocks::progress_data_structures::tp_notifier::TpNotifier;
+use crate::core::tp_stash::TpStash;
 use crate::progress::settled::SettledView;
 use timely::dataflow::Stream;
 use timely::progress::Timestamp;
@@ -145,8 +146,8 @@ impl<'scope> SourceBase<'scope, TDataTime> for Stream<'scope, TDataTime, Vec<For
                 // The input frontier as a settled set, reread while a time
                 // point waits for its stash to be cleared.
                 let mut view = SettledView::new();
-                let mut dedup: Vec<HashMap<usize, HashSet<Formula>>> =
-                    Vec::from_iter(iter::repeat_with(HashMap::default).take(i));
+                let mut dedup: Vec<TpStash<Formula>> =
+                    Vec::from_iter(iter::repeat_with(|| TpStash::new(8)).take(i));
 
                 move |(input, input_frontier), mut outputs| {
                     input.for_each_time(|time, data| {
@@ -168,24 +169,8 @@ impl<'scope> SourceBase<'scope, TDataTime> for Stream<'scope, TDataTime, Vec<For
                                                     }
                                                 }
 
-                                                let stash = &mut dedup[*output_id];
-                                                if stash.contains_key(&tp) {
-                                                    if !stash.entry(tp).or_default().contains(&d) {
-                                                        stash
-                                                            .entry(tp)
-                                                            .or_default()
-                                                            .insert(d.clone());
-                                                        outputs[*output_id]
-                                                            .session(&time)
-                                                            .give((tmp, vec![Single(tp)]));
-                                                    }
-                                                } else {
-                                                    let mut tmp1 = HashSet::with_capacity_and_hasher(8, Default::default());
-                                                    tmp1.insert(d.clone());
-                                                    stash.insert(tp, tmp1);
-                                                    outputs[*output_id]
-                                                        .session(&time)
-                                                        .give((tmp, vec![Single(tp)]));
+                                                if dedup[*output_id].insert_new(tp, &d) {
+                                                    outputs[*output_id].session(&time).give((tmp, vec![Single(tp)]));
                                                 }
                                             }
                                         }
@@ -211,31 +196,8 @@ impl<'scope> SourceBase<'scope, TDataTime> for Stream<'scope, TDataTime, Vec<For
                                                 }
 
                                                 if let Some(tp) = tp_opt {
-                                                    let stash = &mut dedup[*output_id];
-                                                    if stash.contains_key(&tp) {
-                                                        if !stash
-                                                            .entry(tp)
-                                                            .or_default()
-                                                            .contains(&d)
-                                                        {
-                                                            stash
-                                                                .entry(tp)
-                                                                .or_default()
-                                                                .insert(d.clone());
-                                                            outputs[*output_id]
-                                                                .session(&time)
-                                                                .give((
-                                                                    new_vars,
-                                                                    vec![Single(tp)],
-                                                                ));
-                                                        }
-                                                    } else {
-                                                        let mut tmp = HashSet::with_capacity_and_hasher(8, Default::default());
-                                                        tmp.insert(d.clone());
-                                                        stash.insert(tp, tmp);
-                                                        outputs[*output_id]
-                                                            .session(&time)
-                                                            .give((new_vars, vec![Single(tp)]));
+                                                    if dedup[*output_id].insert_new(tp, &d) {
+                                                        outputs[*output_id].session(&time).give((new_vars, vec![Single(tp)]));
                                                     }
                                                 }
                                             }
@@ -252,7 +214,7 @@ impl<'scope> SourceBase<'scope, TDataTime> for Stream<'scope, TDataTime, Vec<For
                         view.reread(iter::once(input_frontier.frontier()));
                         notifier.for_each_settled(&view, |tp| {
                             for inners in dedup.iter_mut() {
-                                inners.remove(&tp);
+                                inners.remove(tp);
                             }
                         });
                     }
