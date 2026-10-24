@@ -1126,16 +1126,20 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     // the dating cut and the capability advance are clamped to what
                     // the frontiers actually settle. Without this, a notification
                     // above a live island would discard the timestamps of
-                    // time-points whose data has not arrived.
+                    // time-points whose data has not arrived. The lowest live
+                    // time point f keeps its predecessor's timestamp as well:
+                    // the verdict at f - 1 reads the timestamps of f - 1 and f,
+                    // so the cut stays at f - 1, and nothing is cut while 0 is
+                    // live.
                     let floor = all.floor();
                     notificator.for_each(&[&data_frontier, &time_frontier], |time, _| {
                         if let Some((tp, _)) = time.time().bounds() {
                             // Next's verdict horizon is one step regardless of the interval.
-                            if tp > 0 {
-                                let cut_off = match floor {
-                                    Some(f) => (tp - 1).min(f),
-                                    None => tp - 1,
-                                };
+                            let cut_off = match floor {
+                                Some(f) => (tp.min(f)).checked_sub(1),
+                                None => tp.checked_sub(1),
+                            };
+                            if let Some(cut_off) = cut_off {
                                 held_advance.notified(cut_off);
                                 obs_seq.clean_up_tp(cut_off);
                             }

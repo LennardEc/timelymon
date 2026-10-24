@@ -16,8 +16,10 @@
 //! on either binary, so that not even the unions of ten runs agree: they are
 //! left out at two workers. PREVIOUS [0,2] A on pf_straggler_mid misses or
 //! adds about 50 verdicts per run (20 runs each: 50.2 before, 52.5 after on
-//! average); NEXT [0,2] A with ELAPSED 320 early adds (1,(0,1)), which one
-//! worker does not give, in 26 of 40 runs before and 24 of 40 after.
+//! average); NEXT [0,2] A with ELAPSED 320 early gave (1,(0,1)) at two
+//! workers in 26 of 40 runs before and 24 of 40 after, a verdict one worker
+//! lost until NEXT kept the timestamp below its lowest live time point (a
+//! baseline from before that gives one worker the three verdicts at 1 less).
 
 use std::collections::BTreeSet;
 use std::io::Write;
