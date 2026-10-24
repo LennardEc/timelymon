@@ -52,12 +52,8 @@ pub(crate) enum TwinStep {
 pub(crate) enum TwinOperator {
     /// `ONCE interval x`: one data port (alpha).
     OnceFinite(TimeInterval),
-    /// The closure `once_finite` replaced.
-    OnceFiniteLegacy(TimeInterval),
     /// `ONCE interval x` with an unbounded interval.
     OnceInfinite(TimeInterval),
-    /// The closure `once_infinite` replaced.
-    OnceInfiniteLegacy(TimeInterval),
     /// `x SINCE interval x`: the alpha and the beta port.
     SinceFinite(TimeInterval),
 }
@@ -66,10 +62,7 @@ impl TwinOperator {
     /// The data ports a script for this operator feeds.
     pub(crate) fn ports(self) -> &'static [Port] {
         match self {
-            TwinOperator::OnceFinite(_)
-            | TwinOperator::OnceFiniteLegacy(_)
-            | TwinOperator::OnceInfinite(_)
-            | TwinOperator::OnceInfiniteLegacy(_) => &[Port::Alpha],
+            TwinOperator::OnceFinite(_) | TwinOperator::OnceInfinite(_) => &[Port::Alpha],
             TwinOperator::SinceFinite(_) => &[Port::Alpha, Port::Beta],
         }
     }
@@ -114,23 +107,11 @@ pub(crate) fn run_twin(op: TwinOperator, script: &[(TwinStep, usize)], workers: 
                         drop(beta_stream);
                         alpha.once_finite(time_stream.broadcast(), &attrs, interval, default_options()).1
                     }
-                    TwinOperator::OnceFiniteLegacy(interval) => {
-                        let alpha =
-                            alpha_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &vec![], &attrs);
-                        drop(beta_stream);
-                        alpha.once_finite_legacy(time_stream.broadcast(), &attrs, interval, default_options()).1
-                    }
                     TwinOperator::OnceInfinite(interval) => {
                         let alpha =
                             alpha_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &vec![], &attrs);
                         drop(beta_stream);
                         alpha.once_infinite(time_stream.broadcast(), &attrs, interval, default_options()).1
-                    }
-                    TwinOperator::OnceInfiniteLegacy(interval) => {
-                        let alpha =
-                            alpha_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &vec![], &attrs);
-                        drop(beta_stream);
-                        alpha.once_infinite_legacy(time_stream.broadcast(), &attrs, interval, default_options()).1
                     }
                     TwinOperator::SinceFinite(interval) => {
                         let alpha =
@@ -338,28 +319,27 @@ mod tests {
     use super::*;
     use crate::timeunits::TS;
 
-    fn operators() -> [TwinOperator; 3] {
+    fn operators() -> [TwinOperator; 4] {
         [
             TwinOperator::OnceFinite(TimeInterval::new(0, TS::new(2))),
             TwinOperator::OnceFinite(TimeInterval::new(1, TS::new(3))),
+            TwinOperator::OnceInfinite(TimeInterval::new(2, TS::INFINITY)),
             TwinOperator::SinceFinite(TimeInterval::new(0, TS::new(3))),
         ]
     }
 
     /// The harness against itself: two runs of the same operator on the same
-    /// script give the same trace at one worker and the same verdicts at two.
+    /// script give the same trace at one worker and the same verdicts at one,
+    /// two and four, and every run ends.
     #[test]
     fn an_operator_is_its_own_twin() {
         for op in operators() {
-            for seed in 0..12 {
-                let script = random_script(seed, op.ports(), 6);
-                let a = run_twin(op, &script, 1).unwrap();
-                let b = run_twin(op, &script, 1).unwrap();
-                assert_eq!(first_difference(&a, &b), None, "{op:?}, script {script:?}");
-                assert!(a[0].last().unwrap().frontier.is_empty(), "the run ends: {op:?}");
-                let c = run_twin(op, &script, 2).unwrap();
-                assert_eq!(verdicts(&a), verdicts(&c), "{op:?} at 1 and 2 workers, script {script:?}");
-            }
+            assert_twins(op, op, 12);
+            let trace = run_twin(op, &random_script(0, op.ports(), 6), 1).unwrap();
+            assert!(trace[0].last().unwrap().frontier.is_empty(), "the run ends: {op:?}");
+            let script = random_script(1, op.ports(), 6);
+            let one = verdicts(&run_twin(op, &script, 1).unwrap());
+            assert_eq!(one, verdicts(&run_twin(op, &script, 2).unwrap()), "{op:?} at 1 and 2 workers");
         }
     }
 
@@ -387,22 +367,6 @@ mod tests {
             }
         }
         assert!(seen >= scripts as usize, "{new:?}: the scripts gave {seen} verdicts");
-    }
-
-    #[test]
-    fn once_finite_matches_its_twin() {
-        for (a, b) in [(0, 0), (0, 2), (1, 3), (2, 5)] {
-            let interval = TimeInterval::new(a, TS::new(b));
-            assert_twins(TwinOperator::OnceFinite(interval), TwinOperator::OnceFiniteLegacy(interval), 40);
-        }
-    }
-
-    #[test]
-    fn once_infinite_matches_its_twin() {
-        for a in [0, 2] {
-            let interval = TimeInterval::new(a, TS::INFINITY);
-            assert_twins(TwinOperator::OnceInfinite(interval), TwinOperator::OnceInfiniteLegacy(interval), 40);
-        }
     }
 
     /// A trace with the verdicts of the tuple (1) dropped from every message.

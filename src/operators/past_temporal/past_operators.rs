@@ -474,25 +474,7 @@ pub trait PastOperators<'scope, T: Timestamp> {
         options: OperatorOptions,
     ) -> MonitorReturn<'scope, T>;
 
-    #[cfg(test)]
-    fn once_finite_legacy(
-        self,
-        time_stream: TimeStream<'scope, T>,
-        attrs: &Vec<String>,
-        interval: TimeInterval,
-        options: OperatorOptions,
-    ) -> MonitorReturn<'scope, T>;
-
     fn once_infinite(
-        self,
-        time_stream: TimeStream<'scope, T>,
-        attrs: &Vec<String>,
-        interval: TimeInterval,
-        options: OperatorOptions,
-    ) -> MonitorReturn<'scope, T>;
-
-    #[cfg(test)]
-    fn once_infinite_legacy(
         self,
         time_stream: TimeStream<'scope, T>,
         attrs: &Vec<String>,
@@ -1820,64 +1802,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         // capability for them.
         let end = EndPath { cut_at_ceiling: true };
         let obs = ObservationSequence::new(options.lookup());
-        // The summary of each input and the role of the data port; see
-        // `once_finite_legacy`.
-        let cycle = CycleInputs::new(
-            CycleOperator::Once { starts_at_zero: interval.get_start() == 0 },
-            InputSet::TIME.union(InputSet::ALPHA),
-            options.cycle_ports(),
-        );
-        let summary = cycle.summary(Input::Data(Port::Alpha));
-
-        let output_stream =
-            self.past_binary_frontier(time_stream, Pipeline, Pipeline, "Once finite", summary, move |capability, _info| {
-                let progress = HullsProgress::new(capability, interval, cycle);
-                let due = Some(OnceDue::new(interval));
-                let mut op = TemporalOp::new("once_finite", Once::new(interval), due, path, end, obs, Verdicts, progress);
-                move |(time_input, time_frontier), (data_input, data_frontier), output| {
-                    time_input.for_each_time(|time, data| {
-                        op.on_time(time.time(), TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))));
-                    });
-                    data_input.for_each_time(|time, data| {
-                        op.on_data(Port::Alpha, &time, data.flat_map(|d| d.drain(..)));
-                    });
-                    op.end_activation(time_frontier.frontier(), &[data_frontier.frontier()], |cap, part| {
-                        output.session(cap).give_container(part)
-                    });
-                }
-            });
-
-        (attrs.clone(), output_stream)
-    }
-
-    /// The closure `once_finite` replaced, kept as its twin (`operators::twin`).
-    #[cfg(test)]
-    fn once_finite_legacy(
-        self,
-        time_stream: TimeStream<'scope, TDataTime>,
-        attrs: &Vec<String>,
-        interval: TimeInterval,
-        options: OperatorOptions,
-    ) -> MonitorReturn<'scope, TDataTime> {
-        let mut obs_seq = ObservationSequence::new(options.lookup());
-        // tp = ts: a beta's whole window is known when it arrives and is emitted
-        // then, so a time event cannot add to any key (no window is incomplete,
-        // no beta waits for its timestamp). The per-time-event sweep and the
-        // agenda that steers it are skipped; the time path keeps the
-        // clock, the clean-up registration and the owed-hull bookkeeping (the
-        // downgrade below reads the frontiers, not the sweep). Test builds
-        // still run the sweep and check that it would not have changed a key.
-        let sweeps = !options.tp_eq_ts();
-        let mut results = OutputStage::with_capacity(8);
-        // Every key's state and, unless tp = ts, the agenda of the time path,
-        // which files each key at its slot (`AgendaSlot::slot`; every ONCE key
-        // has one). Slots are time points, on the axis of the relevant ranges,
-        // never timestamps: a later time message can carry a lower timestamp,
-        // so a queue that pops by timestamp would be unsound, and the walks
-        // read the agenda without taking keys out of it.
-        let mut betas: KeyedStore<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> =
-            KeyedStore::new(sweeps);
-
         // The summary of each input, and how the data port is covered.
         //
         // A window starting at 1 or later: an input at time point t can cause
@@ -1903,171 +1827,25 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
             InputSet::TIME.union(InputSet::ALPHA),
             options.cycle_ports(),
         );
+        let summary = cycle.summary(Input::Data(Port::Alpha));
 
-        let output_stream = self.past_binary_frontier(
-            time_stream,
-            Pipeline,
-            Pipeline,
-            "Once finite",
-            cycle.summary(Input::Data(Port::Alpha)),
-            move |capability, _info| {
-                // Clean-up through due windows (see once_due).
-                let mut due = OnceDue::new(interval);
-                let mut all = TimedView::new();
-                // The owed capability set, hulls form: downgraded after every
-                // emission of an activation to the owed set of `PastHulls`
-                // (bounded per-stretch claims plus the open tail over the time
-                // input and, off the LETPAST cycle, the data port; on it the
-                // port joins through its stretches only), and emptied once
-                // nothing is owed. The old advance tracked the TIME frontier
-                // alone and relied on retained message capabilities for the
-                // data-driven emissions below it -- the retainer/fallback
-                // machinery this deletes.
-                let mut caps = timely::dataflow::operators::CapabilitySet::from_elem(
-                    if interval.get_start() == 0 {
-                        capability
-                    } else {
-                        capability.delayed(&TDataTime::open(1))
-                    },
-                );
-                let mut hulls = PastHulls::default();
-                let mut owed = OwedSet::default();
+        let output_stream =
+            self.past_binary_frontier(time_stream, Pipeline, Pipeline, "Once finite", summary, move |capability, _info| {
+                let progress = HullsProgress::new(capability, interval, cycle);
+                let due = Some(OnceDue::new(interval));
+                let mut op = TemporalOp::new("once_finite", Once::new(interval), due, path, end, obs, Verdicts, progress);
                 move |(time_input, time_frontier), (data_input, data_frontier), output| {
                     time_input.for_each_time(|time, data| {
-                        due.register_time(time.time());
-                        if let Some(m) = TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))) {
-                            obs_seq.name(&m);
-                            // A timestamp can make window ends known (tp = ts
-                            // knows them all from the start).
-                            due.dated(m.ts_hi(), &mut betas, &mut obs_seq);
-                            if !sweeps && !cfg!(test) {
-                                return;
-                            }
-                            // A timestamp also bounds the time points without
-                            // one next to it: their betas can be placed now.
-                            if let Some(relevant_range) = once_message_selector(&m, interval, &mut obs_seq) {
-                                let lo = relevant_range.start;
-                                let hi = relevant_range.end;
-
-                                if !sweeps {
-                                    // tp = ts (see `sweeps`): the check of test builds.
-                                    check_skipped_sweep("ONCE", &m, betas.iter_mut(), |beta_sats| {
-                                        beta_sats.update(&mut obs_seq, relevant_range.clone())
-                                    });
-                                    return;
-                                }
-
-                                let visit = |tup: &Vec<Constant>, beta_sats: &mut Box<dyn OverlapFreeSequencesPast>| {
-                                    let before = once_due::mark(beta_sats.as_ref());
-                                    let vals = beta_sats
-                                        .update(&mut obs_seq, relevant_range.clone());
-                                    // Placing a parked beta can start a run ahead of the key's first.
-                                    due.touched(tup, before, beta_sats.as_ref(), &mut obs_seq);
-                                    if !vals.is_empty() {
-                                        results.push_ranges(tup.clone(), vals);
-                                    }
-                                };
-                                // A band from 0 visits every key in the map's
-                                // order, one from above 0 the keys the agenda
-                                // files at its start or above; both pass over
-                                // the keys whose state rejects the band, where
-                                // update() leaves the state as it is.
-                                if lo == 0 {
-                                    betas.walk_all(lo, hi, visit);
-                                } else {
-                                    betas.walk_band(lo, hi, Stale::Abort, "once_finite", visit);
-                                }
-                            }
-                        }
+                        op.on_time(time.time(), TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))));
                     });
-
                     data_input.for_each_time(|time, data| {
-                        due.register_time(time.time());
-                        if time.time().bounds().is_some() {
-                            // An arrival on a port kept out of the owed set mints
-                            // what it can cause for this activation's emissions
-                            // (see `CycleInputs::mint`); the downgrade at the end
-                            // of the activation drops the mint again.
-                            if let Some(cap) = cycle.mint(Port::Alpha, &time) {
-                                caps.insert(cap);
-                            }
-                            for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
-                                // The store files a new key at its slot, and refiles
-                                // an existing one whose slot the insert moved.
-                                let vals = betas.upsert(&tuple, || init_overlap_free_past_once(interval), |beta_sats, entry| {
-                                    let before = once_due::mark(beta_sats.as_ref());
-                                    let vals = beta_sats.insert_betas(&sats, &mut obs_seq);
-                                    match entry {
-                                        Entry::New => due.file(tuple.clone(), beta_sats.as_ref(), &mut obs_seq),
-                                        // An older beta can arrive after the key was filed.
-                                        Entry::Existing => due.touched(&tuple, before, beta_sats.as_ref(), &mut obs_seq),
-                                    }
-                                    vals
-                                });
-
-                                if !vals.is_empty() {
-                                    results.push_ranges(tuple, vals);
-                                }
-                            }
-                        }
+                        op.on_data(Port::Alpha, &time, data.flat_map(|d| d.drain(..)));
                     });
-
-                    // An operator emits only at time points that exist: once
-                    // the time domain is closed, none above its ceiling. A
-                    // bounded ONCE that answers by arithmetic (tp = ts under a
-                    // domain cut) answers for the time points after the trace
-                    // too; its consumer discards those, and the owed set, cut
-                    // at the ceiling, holds no capability for them.
-                    if !results.is_empty() {
-                        if let Some(ceiling) =
-                            time_domain_ceiling(time_frontier.frontier(), || obs_seq.highest_resolved_tp())
-                        {
-                            results.retain(|_, ranges| cut_above(ranges, ceiling));
-                        }
-                    }
-
-                    // Partitioned emission: when the owed set claims several
-                    // stretches, a batch spanning two of them has no single
-                    // covering element, so each part mints from the element
-                    // of its own stretch.
-                    results.flush_partitioned(&caps, |emit_cap, part| output.session(emit_cap).give_container(part));
-
-                    // Clean-up at the keys whose due window is settled; the
-                    // agenda follows each visited key's slot (only the sweep
-                    // reads it).
-                    let ports = [data_frontier.frontier()];
-                    all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::ALPHA);
-                    due.clean(&all, &mut betas, &mut obs_seq);
-
-                    // Downgrade after every emission of this activation to the
-                    // owed HULLS: the dilated claims of the inputs' live
-                    // stretches plus the open tail, so gaps pass THROUGH this
-                    // operator instead of
-                    // collapsing at its tail. The tail leaves out a data port
-                    // the owed set does not cover (`CycleInputs`): on the
-                    // LETPAST cycle a tail waiting on the loop's own output
-                    // deadlocks the loop. Its arrivals are covered by the
-                    // mints in the data input block. Off the cycle the data
-                    // port joins the tail, so the owed set covers every arrival
-                    // and no mint is needed: that is what makes the `Never`
-                    // summary of a window starting at 1 or later safe.
-                    hulls.owed(
-                        time_frontier.frontier(),
-                        cycle.tail_ports(&ports),
-                        cycle.claim_ports(&ports),
-                        &mut obs_seq,
-                        &interval,
-                        &mut owed,
-                    );
-                    owed.downgrade(&mut caps);
-
-                    // Activation-end check: the agenda files each key at its
-                    // slot (tp = ts keeps none).
-                    #[cfg(debug_assertions)]
-                    betas.check_coherent("once_finite");
+                    op.end_activation(time_frontier.frontier(), &[data_frontier.frontier()], |cap, part| {
+                        output.session(cap).give_container(part)
+                    });
                 }
-            },
-        );
+            });
 
         (attrs.clone(), output_stream)
     }
@@ -2132,7 +1910,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         let end = EndPath { cut_at_ceiling: false };
         let obs = ObservationSequence::new(options.lookup().in_trace());
         // The summary of each input and the role of the data port; see
-        // `once_finite_legacy`.
+        // `once_finite`.
         let cycle = CycleInputs::new(
             CycleOperator::Once { starts_at_zero: interval.get_start() == 0 },
             InputSet::TIME.union(InputSet::ALPHA),
@@ -2156,134 +1934,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     });
                 }
             });
-
-        (attrs.clone(), output_stream)
-    }
-
-    /// The closure `once_infinite` replaced, kept as its twin (`operators::twin`).
-    #[cfg(test)]
-    fn once_infinite_legacy(
-        self,
-        time_stream: TimeStream<'scope, TDataTime>,
-        attrs: &Vec<String>,
-        interval: TimeInterval,
-        options: OperatorOptions,
-    ) -> MonitorReturn<'scope, TDataTime> {
-        let mut obs_seq = ObservationSequence::new(options.lookup().in_trace());
-        // The summary of each input and the role of the data port, from where
-        // the plan puts the LETPAST feedback; see the note on `once_finite`.
-        let cycle = CycleInputs::new(
-            CycleOperator::Once { starts_at_zero: interval.get_start() == 0 },
-            InputSet::TIME.union(InputSet::ALPHA),
-            options.cycle_ports(),
-        );
-
-        let mut results = OutputStage::with_capacity(8);
-        // Every key's state. The store keeps no agenda: every key emits at
-        // every time message (the note above `once_infinite`).
-        let mut betas: KeyedStore<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> =
-            KeyedStore::new(false);
-
-        let output_stream = self.past_binary_frontier(
-            time_stream,
-            Pipeline,
-            Pipeline,
-            "Once infinite",
-            cycle.summary(Input::Data(Port::Alpha)),
-            move |capability, _info| {
-                // The owed capability set, hulls form: downgraded as the LAST
-                // statement of every activation to the owed set of `PastHulls`
-                // (bounded per-stretch claims plus the open tail over the time
-                // input and, off the LETPAST cycle, the data port; on it the
-                // port joins through its stretches only), or emptied once
-                // nothing is owed. The old single capability advanced on the
-                // TIME frontier alone and relied on retained message
-                // capabilities for the data-driven emissions below the time
-                // floor -- exactly the retainer/fallback machinery this deletes.
-                let mut caps = timely::dataflow::operators::CapabilitySet::from_elem(
-                    if interval.get_start() == 0 {
-                        capability
-                    } else {
-                        capability.delayed(&TDataTime::open(1))
-                    },
-                );
-                let mut hulls = PastHulls::default();
-                let mut owed = OwedSet::default();
-                // The time points the time messages named.
-                let mut named = HighWater::<TimeInput>::default();
-                move |(time_input, time_frontier), (data_input, data_frontier), output| {
-                    time_input.for_each_time(|time, data| {
-                        if let Some(m) = TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))) {
-                            named.name_range(m.lo, m.hi);
-                            // The timestamps are needed unconditionally now: the
-                            // owed-hull dilation translates island bounds through
-                            // obs_seq even for `[0, b]` windows, which previously
-                            // skipped the insert.
-                            obs_seq.name(&m);
-
-                            // A window without an end reaches up to the last
-                            // time point of the message.
-                            betas.for_each_mut(|tuple, beta| {
-                                let vals = beta.update(&mut obs_seq, m.hi..m.hi);
-                                if !vals.is_empty() {
-                                    results.push_ranges(tuple.clone(), vals);
-                                }
-                            });
-                        }
-                    });
-
-                    data_input.for_each_time(|time, data| {
-                        if time.time().bounds().is_some() {
-                            // An arrival on a port kept out of the owed set mints
-                            // what it can cause for this activation's emissions
-                            // (see `CycleInputs::mint`); the downgrade at the end
-                            // of the activation drops the mint again.
-                            if let Some(cap) = cycle.mint(Port::Alpha, &time) {
-                                caps.insert(cap);
-                            }
-                            for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
-                                let vals = betas.upsert(&tuple, || init_overlap_free_past_once(interval), |beta, _| {
-                                    beta.set_max_tp(max(named.highest().unwrap_or(0), get_last_elem(&sats)));
-                                    insert_once_record(beta.as_mut(), interval, &sats, &mut obs_seq)
-                                });
-                                if !vals.is_empty() {
-                                    results.push_ranges(tuple, vals);
-                                }
-                            }
-                        }
-                    });
-
-                    // Partitioned emission: when the owed set claims several
-                    // stretches, a batch spanning two of them has no single
-                    // covering element, so each part mints from the element
-                    // of its own stretch.
-                    results.flush_partitioned(&caps, |emit_cap, part| output.session(emit_cap).give_container(part));
-
-                    // Downgrade after every emission of this activation to the
-                    // owed HULLS: the dilated claims of the inputs' live
-                    // stretches plus the open tail, so gaps pass THROUGH this
-                    // operator instead of
-                    // collapsing at its tail. The tail leaves out a data port
-                    // the owed set does not cover (`CycleInputs`): on the
-                    // LETPAST cycle a tail waiting on the loop's own output
-                    // deadlocks the loop. Its arrivals are covered by the
-                    // mints in the data input block. Off the cycle the data
-                    // port joins the tail, so the owed set covers every arrival
-                    // and no mint is needed: that is what makes the `Never`
-                    // summary of a window starting at 1 or later safe.
-                    let ports = [data_frontier.frontier()];
-                    hulls.owed(
-                        time_frontier.frontier(),
-                        cycle.tail_ports(&ports),
-                        cycle.claim_ports(&ports),
-                        &mut obs_seq,
-                        &interval,
-                        &mut owed,
-                    );
-                    owed.downgrade(&mut caps);
-                }
-            },
-        );
 
         (attrs.clone(), output_stream)
     }
