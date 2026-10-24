@@ -19,6 +19,7 @@ use crate::operators::data_structures::satisfaction_sequence::types::BetaFrontie
     AllElapsed, ElapsedUpTo, NoneElapsed,
 };
 use crate::operators::data_structures::types::CleanUp;
+use crate::operators::relational::anti_join::{anti_join_stream, KeyedHalves, PairedHalves};
 use crate::operators::relational::parked_alphas::ParkedAlphas;
 use crate::operators::relational::relational_operators::JoinWithSide::{Lhs, Rhs};
 use crate::parser::formula_syntax_tree::Constant;
@@ -27,6 +28,7 @@ use crate::types::{OperatorOptions, TDataTime, TransmissionRange, Valuation};
 use std::cmp::min;
 use std::collections::hash_map::Entry;
 use crate::building_blocks::fast_hash::FastMap as HashMap;
+#[cfg(test)]
 use crate::building_blocks::progress_data_structures::tp_notifier::StampNotifier;
 use crate::core::high_water::{EmittedHighs, HighWater, StampLows, TimeInput};
 use crate::core::projection::{KeySplit, OutOfRange, Projection};
@@ -81,7 +83,24 @@ pub trait RelationalOperators<'scope, T: Timestamp> {
         option: OperatorOptions,
     ) -> (Vec<String>, MonitorStream<'scope, T>);
 
+    #[cfg(test)]
+    fn anti_join_legacy(
+        self,
+        rhs_stream: MonitorStream<'scope, T>,
+        lhs_attrs: &Vec<String>,
+        rhs_attrs: &Vec<String>,
+        option: OperatorOptions,
+    ) -> (Vec<String>, MonitorStream<'scope, T>);
+
     fn anti_join_equal_attrs(
+        self,
+        rhs_stream: MonitorStream<'scope, T>,
+        attrs: &Vec<String>,
+        option: OperatorOptions,
+    ) -> (Vec<String>, MonitorStream<'scope, T>);
+
+    #[cfg(test)]
+    fn anti_join_equal_attrs_legacy(
         self,
         rhs_stream: MonitorStream<'scope, T>,
         attrs: &Vec<String>,
@@ -267,7 +286,7 @@ fn claim_under_held(run: Run, held: &[(usize, usize)], owed: &mut OwedSet) {
 /// capability it holds after its downgrade, so the alpha can still go out
 /// under one that covers it. `who` names the operator in the message.
 #[cfg(any(test, debug_assertions, feature = "checks"))]
-fn check_parked_held<'a>(
+pub(crate) fn check_parked_held<'a>(
     caps: &timely::dataflow::operators::CapabilitySet<TDataTime>,
     parked: impl IntoIterator<Item = &'a dyn AntiSatisfactionSequenceAlpha>,
     who: &str,
@@ -719,6 +738,25 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
     ) -> (Vec<String>, MonitorStream<'scope, TDataTime>) {
         let (_, lhs_key_indices, rhs_key_indices) =
             common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
+        // An alpha's key in the beta map (see `KeyedHalves`).
+        let splitter = KeySplit::new(
+            Projection::new(lhs_key_indices, lhs_attrs.len(), OutOfRange::Skip),
+            rhs_key_indices,
+        );
+        (lhs_attrs.clone(), anti_join_stream(self, rhs_stream, KeyedHalves::new(splitter), option))
+    }
+
+    /// The closure `anti_join` replaced, kept as its twin (`operators::twin`).
+    #[cfg(test)]
+    fn anti_join_legacy(
+        self,
+        rhs_stream: MonitorStream<'scope, TDataTime>,
+        lhs_attrs: &Vec<String>,
+        rhs_attrs: &Vec<String>,
+        option: OperatorOptions,
+    ) -> (Vec<String>, MonitorStream<'scope, TDataTime>) {
+        let (_, lhs_key_indices, rhs_key_indices) =
+            common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
         // An alpha's key in the beta stash, which keeps the right operand's
         // tuples in their own column order: the alpha's key columns, scattered
         // to their positions there. A gather would read them in the inverse
@@ -934,6 +972,20 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
     }
 
     fn anti_join_equal_attrs(
+        self,
+        rhs_stream: MonitorStream<'scope, TDataTime>,
+        attrs: &Vec<String>,
+        option: OperatorOptions,
+    ) -> (Vec<String>, MonitorStream<'scope, TDataTime>) {
+        // The variant the battery formulas route to, since
+        // `A(x0,x1) AND NOT phi(x0,x1)` has matching attributes.
+        (attrs.clone(), anti_join_stream(self, rhs_stream, PairedHalves::new(), option))
+    }
+
+    /// The closure `anti_join_equal_attrs` replaced, kept as its twin
+    /// (`operators::twin`).
+    #[cfg(test)]
+    fn anti_join_equal_attrs_legacy(
         self,
         rhs_stream: MonitorStream<'scope, TDataTime>,
         attrs: &Vec<String>,
@@ -2113,7 +2165,7 @@ fn insert_into_shallow_stash(
     }
 }
 
-fn insert_into_beta_stash(
+pub(crate) fn insert_into_beta_stash(
     key: Vec<Constant>,
     input_ranges: Vec<TransmissionRange>,
     stash: &mut HashMap<Valuation, Box<dyn AntiSatisfactionSequenceBeta>>,
@@ -2140,7 +2192,7 @@ fn insert_into_beta_stash(
 /// Insert alpha ranges for `key`: the part the beta side has settled is
 /// decided and returned, the rest is parked. With the operator's parked alphas,
 /// files the key there (`ParkedAlphas::file_inserted`).
-fn insert_into_alpha_stash(
+pub(crate) fn insert_into_alpha_stash(
     key: Vec<Constant>,
     input_ranges: Vec<TransmissionRange>,
     stash: &mut HashMap<Valuation, Box<dyn AntiSatisfactionSequenceAlpha>>,
@@ -2176,7 +2228,7 @@ fn insert_into_alpha_stash(
 }
 
 /// The first and the last time point of a batch of ranges.
-fn span_of(ranges: &[TransmissionRange]) -> Option<(usize, usize)> {
+pub(crate) fn span_of(ranges: &[TransmissionRange]) -> Option<(usize, usize)> {
     let lo = ranges.iter().map(|r| r.start()).min()?;
     let hi = ranges.iter().map(|r| r.end()).max()?;
     Some((lo, hi))

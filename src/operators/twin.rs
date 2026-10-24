@@ -24,12 +24,13 @@ use timely::dataflow::operators::{Inspect, Probe};
 
 use crate::operators::future_temporal::future_operators::FutureOperators;
 use crate::operators::past_temporal::past_operators::PastOperators;
+use crate::operators::relational::relational_operators::RelationalOperators;
 use crate::operators::support::support_operators::SupportOperators;
 use crate::parser::formula_syntax_tree::{AggFunc, Constant};
 use crate::parser::formula_syntax_tree::Constant::Int;
 use crate::progress::frontiers::Port;
 use crate::timeunits::TimeInterval;
-use crate::types::DistributeOperator::Temporal;
+use crate::types::DistributeOperator::{Relational, Temporal};
 use crate::types::DistributeSide::{LHS, RHS};
 use crate::types::TDataTime::TimePoint;
 use crate::types::{
@@ -91,6 +92,14 @@ pub(crate) enum TwinOperator {
     EventuallyAgg(TimeInterval, AggFunc),
     /// The closure the bounded `eventually_agg` replaced.
     EventuallyAggClosure(TimeInterval, AggFunc),
+    /// `x AND NOT x`, the keyed store: the alpha and the beta port.
+    AntiJoin,
+    /// The closure `anti_join` replaced.
+    AntiJoinLegacy,
+    /// `x AND NOT x`, both halves of a key in one entry.
+    AntiJoinEqual,
+    /// The closure `anti_join_equal_attrs` replaced.
+    AntiJoinEqualLegacy,
     /// `x UNTIL interval x`, bounded: the alpha and the beta port.
     UntilFinite(TimeInterval),
     /// The closure `until_finite` replaced.
@@ -120,6 +129,10 @@ impl TwinOperator {
             | TwinOperator::SinceAggLegacy(..)
             | TwinOperator::UntilAgg(..)
             | TwinOperator::UntilAggClosure(..)
+            | TwinOperator::AntiJoin
+            | TwinOperator::AntiJoinLegacy
+            | TwinOperator::AntiJoinEqual
+            | TwinOperator::AntiJoinEqualLegacy
             | TwinOperator::UntilFinite(_)
             | TwinOperator::UntilFiniteLegacy(_) => {
                 &[Port::Alpha, Port::Beta]
@@ -285,6 +298,42 @@ pub(crate) fn run_twin(op: TwinOperator, script: &[(TwinStep, usize)], workers: 
                         drop(beta_stream);
                         let (r, x) = ("r".to_string(), "x".to_string());
                         alpha.eventually_agg_closure(time_stream.broadcast(), &attrs, interval, default_options(), agg, r, x, vec![]).1
+                    }
+                    TwinOperator::AntiJoin => {
+                        let alpha =
+                            alpha_stream.distribute(LHS, Relational, DistributeOperatorType::AntiJoin, &attrs, &attrs);
+                        let beta =
+                            beta_stream.distribute(RHS, Relational, DistributeOperatorType::AntiJoin, &attrs, &attrs);
+                        // The time input is not read; it only closes.
+                        drop(time_stream);
+                        alpha.anti_join(beta, &attrs, &attrs, default_options()).1
+                    }
+                    TwinOperator::AntiJoinLegacy => {
+                        let alpha =
+                            alpha_stream.distribute(LHS, Relational, DistributeOperatorType::AntiJoin, &attrs, &attrs);
+                        let beta =
+                            beta_stream.distribute(RHS, Relational, DistributeOperatorType::AntiJoin, &attrs, &attrs);
+                        // The time input is not read; it only closes.
+                        drop(time_stream);
+                        alpha.anti_join_legacy(beta, &attrs, &attrs, default_options()).1
+                    }
+                    TwinOperator::AntiJoinEqual => {
+                        let alpha =
+                            alpha_stream.distribute(LHS, Relational, DistributeOperatorType::AntiJoin, &attrs, &attrs);
+                        let beta =
+                            beta_stream.distribute(RHS, Relational, DistributeOperatorType::AntiJoin, &attrs, &attrs);
+                        // The time input is not read; it only closes.
+                        drop(time_stream);
+                        alpha.anti_join_equal_attrs(beta, &attrs, default_options()).1
+                    }
+                    TwinOperator::AntiJoinEqualLegacy => {
+                        let alpha =
+                            alpha_stream.distribute(LHS, Relational, DistributeOperatorType::AntiJoin, &attrs, &attrs);
+                        let beta =
+                            beta_stream.distribute(RHS, Relational, DistributeOperatorType::AntiJoin, &attrs, &attrs);
+                        // The time input is not read; it only closes.
+                        drop(time_stream);
+                        alpha.anti_join_equal_attrs_legacy(beta, &attrs, default_options()).1
                     }
                     TwinOperator::UntilFinite(interval) => {
                         let alpha =
@@ -663,6 +712,16 @@ mod tests {
                 assert_twins(TwinOperator::EventuallyAgg(interval, agg), TwinOperator::EventuallyAggClosure(interval, agg), 30);
             }
         }
+    }
+
+    #[test]
+    fn anti_join_matches_its_twin() {
+        assert_twins(TwinOperator::AntiJoin, TwinOperator::AntiJoinLegacy, 60);
+    }
+
+    #[test]
+    fn anti_join_equal_attrs_matches_its_twin() {
+        assert_twins(TwinOperator::AntiJoinEqual, TwinOperator::AntiJoinEqualLegacy, 60);
     }
 
     /// A trace with the verdicts of the tuple (1) dropped from every message.
