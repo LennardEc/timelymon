@@ -19,7 +19,7 @@ use crate::operators::data_structures::satisfaction_sequence::types::BetaFrontie
     AllElapsed, ElapsedUpTo, NoneElapsed,
 };
 use crate::operators::data_structures::types::CleanUp;
-use crate::operators::relational::park_index::{released_ranges, released_upto, ParkIndex};
+use crate::operators::relational::parked_alphas::ParkedAlphas;
 use crate::operators::relational::relational_operators::JoinWithSide::{Lhs, Rhs};
 use crate::parser::formula_syntax_tree::Constant;
 use crate::types::TDataTime::{TimePoint, Top};
@@ -261,57 +261,6 @@ fn claim_under_held(run: Run, held: &[(usize, usize)], owed: &mut OwedSet) {
     }
 }
 
-/// The time points an off-cycle anti-join holds parked alphas at that the
-/// complement of its inputs' settled set would give up, written into `out`
-/// (emptied first) for `relational_owed`. `store` holds each key's alpha
-/// half, which `alpha_of` reads.
-///
-/// The prefix release (`set_release` false: a negated side that is not
-/// covering) releases an alpha only once the negated side's floor passes its
-/// time point, so it holds alphas above a live stretch of the negated side at
-/// time points both inputs have settled: every parked stretch counts, as the
-/// park index keeps them (`ParkIndex::parked_points`), with no walk over every
-/// key. The release against the settled set releases an alpha in the
-/// activation the negated side settles its time point, so the alphas it holds
-/// parked lie where that side is live, which the complement owes already;
-/// only an insert that left a settled time point parked holds one there,
-/// until the next change visits it (`ParkIndex::revisits`), so only those
-/// count.
-fn parked_time_points<V>(
-    set_release: bool,
-    parked: &ParkIndex<Valuation>,
-    store: &HashMap<Valuation, V>,
-    alpha_of: fn(&V) -> &dyn AntiSatisfactionSequenceAlpha,
-    out: &mut RunSet,
-) {
-    if !set_release {
-        out.clone_from(parked.parked_points());
-        // Test, debug and checks builds: the index keeps every parked time point.
-        #[cfg(any(test, debug_assertions, feature = "checks"))]
-        {
-            let mut all = RunSet::new();
-            collect_parked(store.values().map(alpha_of), usize::MAX, &mut all);
-            assert!(all.is_subset_of(out), "the park index lost parked time points: {all:?} parked, {out:?} kept");
-        }
-        return;
-    }
-    out.clear();
-    for (key, lo, hi) in parked.revisits() {
-        let Some(entry) = store.get(key) else {
-            continue;
-        };
-        for interval in parked_reaching(alpha_of(entry), *lo, *hi) {
-            out.insert(Run::new(interval.minimum_of(), interval.maximum_of()));
-        }
-    }
-}
-
-/// The parked intervals of `alpha` reaching into `[lo, hi]`: disjoint and in
-/// order, so a suffix of those that start at or below `hi`, from the last.
-fn parked_reaching(alpha: &dyn AntiSatisfactionSequenceAlpha, lo: usize, hi: usize) -> impl Iterator<Item = &Intervals> {
-    alpha.parked_starting_in(0, hi).iter().rev().take_while(move |i| i.maximum_of() >= lo)
-}
-
 /// Test, debug and checks builds: every time point a relational operator
 /// holds a parked alpha at (`parked`, its alpha halves) lies under a
 /// capability it holds after its downgrade, so the alpha can still go out
@@ -421,7 +370,7 @@ fn letpast_owed<'a>(
 
 /// `out` becomes the union of the parked stretches of `alphas` that start at
 /// or below `top`, gathered and sorted once, not inserted one by one.
-fn collect_parked<'a>(
+pub(super) fn collect_parked<'a>(
     alphas: impl IntoIterator<Item = &'a dyn AntiSatisfactionSequenceAlpha>,
     top: usize,
     out: &mut RunSet,
@@ -785,9 +734,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
         let mut beta_stash: HashMap<Valuation, Box<dyn AntiSatisfactionSequenceBeta>> =
             HashMap::default();
 
-        let mut beta_frontier = NoneElapsed;
         let set_release = option.get_settled_set_release();
-        let mut prev_settled: Vec<Intervals> = Vec::new();
 
         let output_stream = self.binary_frontier(
             rhs_stream,
@@ -826,11 +773,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                 let mut beta_settled: Vec<Intervals> = Vec::new();
                 // The keys with parked alphas by their parked intervals, so an
                 // advance of the beta side visits only the keys it releases
-                // (see ParkIndex); `ranges`, `taken` and `visits` are scratch.
-                let mut parked: ParkIndex<Valuation> = ParkIndex::new();
-                let mut ranges: Vec<(usize, usize)> = Vec::new();
-                let mut taken: Vec<Valuation> = Vec::new();
-                let mut visits: Vec<(Valuation, usize, usize)> = Vec::new();
+                // (`ParkedAlphas`).
+                let mut parked = ParkedAlphas::new(set_release);
 
                 let mut caps = timely::dataflow::operators::CapabilitySet::from_elem(capability);
                 // Sends each tuple's verdicts as they are computed, unstaged:
@@ -901,32 +845,16 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     });
                     data.reread([lhs_frontier.frontier(), rhs_frontier.frontier()]);
 
-                    let beta_advanced = advance_beta(
-                        set_release,
-                        settled_set,
-                        &mut prev_settled,
-                        &mut beta_frontier,
-                        rhs_frontier.frontier().scalar(),
-                        &mut ranges,
-                    );
+                    let beta_advanced = parked.advance(settled_set, rhs_frontier.frontier().scalar());
                     if beta_advanced {
                         // Only the keys with an alpha parked inside a region
                         // the change newly settles have anything to release.
                         // The index takes those, plus the keys parked lower in
                         // the same unsettled stretch (see `released_ranges`);
                         // a live island in a stretch of its own is never taken.
-                        release_parked(
-                            &mut parked,
-                            &ranges,
-                            &mut taken,
-                            &mut visits,
+                        parked.release(
+                            settled_set,
                             &mut alpha_stash,
-                            |alpha| alpha,
-                            if set_release {
-                                BetaFrontierInfo::Elapsed(settled_set)
-                            } else {
-                                beta_frontier
-                            },
                             |alpha_key, _, tmp_res| {
                                 let beta_key = splitter.split(&alpha_key);
                                 let join_res =
@@ -964,11 +892,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
 
                     if data.at_top() {
                         for (alpha_key, anti_sats_alpha) in alpha_stash.iter_mut() {
-                            let tmp_res = anti_sats_alpha.unpark_stashed_alphas(if set_release {
-                                BetaFrontierInfo::Elapsed(settled_set)
-                            } else {
-                                beta_frontier
-                            });
+                            let tmp_res = anti_sats_alpha.unpark_stashed_alphas(parked.release_info(settled_set));
                             if tmp_res.is_empty() {
                                 continue;
                             }
@@ -995,7 +919,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     // drained the owed set is empty and the capability set
                     // empties itself -- which is what replaces the `cap = None`
                     // latch.
-                    parked_time_points(set_release, &parked, &alpha_stash, |alpha| &**alpha, &mut parked_at);
+                    parked.parked_time_points(&alpha_stash, &mut parked_at);
                     let held = caps.iter().filter_map(|c| c.time().bounds());
                     relational_owed(&data, rel_max_tp.eos(), &parked_at, held, &mut owed);
                     owed.downgrade(&mut caps);
@@ -1021,7 +945,6 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                 Box<dyn AntiSatisfactionSequenceBeta>,
             ),
         > = HashMap::default();
-        let mut beta_frontier = NoneElapsed;
         // Pilot: release against the settled SET instead of the prefix. Sound only
         // where the negated side's payload is covered by its stamp, which holds for
         // a base predicate (the source emits `Single(tp)` under `TimePoint(tp)`, and
@@ -1029,7 +952,6 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
         // scalar monotonicity check: the set is not totally ordered, so "did it
         // advance" becomes "did it change".
         let set_release = option.get_settled_set_release();
-        let mut prev_settled: Vec<Intervals> = Vec::new();
 
         let output_stream = self.binary_frontier(
             rhs_stream,
@@ -1056,10 +978,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     option.get_clean_up_step(),
                 );
                 // See `anti_join`.
-                let mut parked: ParkIndex<Valuation> = ParkIndex::new();
-                let mut ranges: Vec<(usize, usize)> = Vec::new();
-                let mut taken: Vec<Valuation> = Vec::new();
-                let mut visits: Vec<(Valuation, usize, usize)> = Vec::new();
+                let mut parked = ParkedAlphas::new(set_release);
                 // Gapped publication; see `anti_join` for the argument. This
                 // is the variant the battery formulas route to, since
                 // `A(x0,x1) AND NOT phi(x0,x1)` has matching attributes.
@@ -1101,7 +1020,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                                     lhs_state_cleaner.update_range(old_min, old_max, new_min, new_max, old_n, new_n);
                                 }
                             if let Some((lo, hi)) = span {
-                                file_inserted(&mut parked, &tuple, &**alpha, lo, hi, tmp_beta_frontier);
+                                parked.file_inserted(&tuple, &**alpha, lo, hi, tmp_beta_frontier);
                             }
                             if tmp_res.is_empty() {
                                 continue;
@@ -1143,32 +1062,16 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     });
                     data.reread([lhs_frontier.frontier(), rhs_frontier.frontier()]);
 
-                    let beta_advanced = advance_beta(
-                        set_release,
-                        settled_set,
-                        &mut prev_settled,
-                        &mut beta_frontier,
-                        rhs_frontier.frontier().scalar(),
-                        &mut ranges,
-                    );
+                    let beta_advanced = parked.advance(settled_set, rhs_frontier.frontier().scalar());
                     if beta_advanced {
                         // Only the keys with an alpha parked inside a region
                         // the change newly settles have anything to release.
                         // The index takes those, plus the keys parked lower in
                         // the same unsettled stretch (see `released_ranges`);
                         // a live island in a stretch of its own is never taken.
-                        release_parked(
-                            &mut parked,
-                            &ranges,
-                            &mut taken,
-                            &mut visits,
+                        parked.release(
+                            settled_set,
                             &mut stash,
-                            |(alpha, _)| alpha,
-                            if set_release {
-                                BetaFrontierInfo::Elapsed(settled_set)
-                            } else {
-                                beta_frontier
-                            },
                             |alpha_key, (_, beta), tmp_res| {
                                 let join_res = beta.anti_join(tmp_res);
                                 if !join_res.is_empty() {
@@ -1211,11 +1114,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
 
                     if data.at_top() {
                         for (alpha_key, (alpha, beta)) in stash.iter_mut() {
-                            let tmp_res = alpha.unpark_stashed_alphas(if set_release {
-                                BetaFrontierInfo::Elapsed(settled_set)
-                            } else {
-                                beta_frontier
-                            });
+                            let tmp_res = alpha.unpark_stashed_alphas(parked.release_info(settled_set));
                             if tmp_res.is_empty() {
                                 continue;
                             }
@@ -1234,7 +1133,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     // the parked alphas (see `relational_owed`); last
                     // statement, so every emission above minted from the
                     // pre-downgrade set.
-                    parked_time_points(set_release, &parked, &stash, |(alpha, _)| &**alpha, &mut parked_at);
+                    parked.parked_time_points(&stash, &mut parked_at);
                     let held = caps.iter().filter_map(|c| c.time().bounds());
                     relational_owed(&data, rel_max_tp.eos(), &parked_at, held, &mut owed);
                     owed.downgrade(&mut caps);
@@ -2261,7 +2160,7 @@ fn insert_into_alpha_stash(
     input_ranges: Vec<TransmissionRange>,
     stash: &mut HashMap<Valuation, Box<dyn AntiSatisfactionSequenceAlpha>>,
     stats: &mut RelationalStateCleaner,
-    parked: Option<&mut ParkIndex<Valuation>>,
+    parked: Option<&mut ParkedAlphas>,
     beta_frontier: BetaFrontierInfo,
 ) -> Vec<TransmissionRange> {
     let span = parked.is_some().then(|| span_of(&input_ranges)).flatten();
@@ -2273,7 +2172,7 @@ fn insert_into_alpha_stash(
             let (new_min, new_max, new_n) = inner.min_max_len();
             stats.update_range(old_min, old_max, new_min, new_max, old_n, new_n);
             if let (Some(parked), Some((lo, hi))) = (parked, span) {
-                file_inserted(parked, entry.key(), &**entry.get(), lo, hi, beta_frontier);
+                parked.file_inserted(entry.key(), &**entry.get(), lo, hi, beta_frontier);
             }
             res
         }
@@ -2283,7 +2182,7 @@ fn insert_into_alpha_stash(
             let (new_min, new_old, n) = val.min_max_len();
             stats.insert_range(new_min, new_old, n);
             if let (Some(parked), Some((lo, hi))) = (parked, span) {
-                file_inserted(parked, entry.key(), &*val, lo, hi, beta_frontier);
+                parked.file_inserted(entry.key(), &*val, lo, hi, beta_frontier);
             }
             entry.insert(val);
             res
@@ -2296,157 +2195,6 @@ fn span_of(ranges: &[TransmissionRange]) -> Option<(usize, usize)> {
     let lo = ranges.iter().map(|r| r.start()).min()?;
     let hi = ranges.iter().map(|r| r.end()).max()?;
     Some((lo, hi))
-}
-
-/// File `key` after an insert of alphas spanning `[lo, hi]` against the beta
-/// side's settled part `beta_frontier`: under its parked intervals that start
-/// in the span, which covers every interval the insert started. (An interval
-/// it merged a range into from above keeps its start and its entry. One its
-/// own unpark cut starts right after a settled run: a region settled since the
-/// last advance, which that advance visits and files again, or a time point an
-/// earlier insert left parked, whose revisit files it again.)
-///
-/// Or for a visit at the next advance, if the insert left a settled time point
-/// parked: `split_ranges_by_set` orders the arriving ranges by `Intervals`'
-/// derived order, every `Literal` before every `Interval`, so a range followed
-/// by a later single time point skips the settled set and parks settled time
-/// points. The walk over every key released those at the next advance; the
-/// stretches the index takes cover only what was unsettled. The visit files
-/// the key under what stays parked in the span, so it is not filed now: an
-/// entry at a time point settled before the advance would never be taken.
-///
-/// Under the prefix release the index also notes where the insert left the
-/// key parked (`ParkIndex::parked_points`).
-fn file_inserted(
-    parked: &mut ParkIndex<Valuation>,
-    key: &Valuation,
-    alpha: &dyn AntiSatisfactionSequenceAlpha,
-    lo: usize,
-    hi: usize,
-    beta_frontier: BetaFrontierInfo,
-) {
-    if !matches!(beta_frontier, BetaFrontierInfo::Elapsed(_)) {
-        for interval in parked_reaching(alpha, lo, hi) {
-            parked.note_parked(interval.minimum_of(), interval.maximum_of());
-        }
-    }
-    if parks_settled(alpha, lo, hi, beta_frontier) {
-        parked.revisit(key.clone(), lo, hi);
-    } else {
-        file_parked(parked, key, alpha, lo, hi);
-    }
-}
-
-/// Does `alpha` keep a time point of `[lo, hi]` parked that `beta_frontier`
-/// has settled?
-fn parks_settled(
-    alpha: &dyn AntiSatisfactionSequenceAlpha,
-    lo: usize,
-    hi: usize,
-    beta_frontier: BetaFrontierInfo,
-) -> bool {
-    parked_reaching(alpha, lo, hi).any(|i| {
-        let (a, b) = (i.minimum_of().max(lo), i.maximum_of().min(hi));
-        match beta_frontier {
-            AllElapsed => true,
-            NoneElapsed => false,
-            ElapsedUpTo(upto) => a <= upto,
-            BetaFrontierInfo::Elapsed(settled) => {
-                let k = settled.partition_point(|s| s.maximum_of() < a);
-                k < settled.len() && settled[k].minimum_of() <= b
-            }
-        }
-    })
-}
-
-/// File `key` in the park index under each of its parked intervals that
-/// starts in `[lo, hi]`.
-fn file_parked(
-    parked: &mut ParkIndex<Valuation>,
-    key: &Valuation,
-    alpha: &dyn AntiSatisfactionSequenceAlpha,
-    lo: usize,
-    hi: usize,
-) {
-    for interval in alpha.parked_starting_in(lo, hi) {
-        parked.file(interval.minimum_of(), key.clone());
-    }
-}
-
-/// Did the beta side advance since the last activation? On the set path the
-/// settled set changed (`prev_settled` follows it), on the prefix path the
-/// scalar frontier advanced (`beta_frontier` follows it). `ranges` gets the
-/// ranges of parked positions the advance can release.
-fn advance_beta(
-    set_release: bool,
-    settled_set: &[Intervals],
-    prev_settled: &mut Vec<Intervals>,
-    beta_frontier: &mut BetaFrontierInfo<'static>,
-    scalar: Option<TDataTime>,
-    ranges: &mut Vec<(usize, usize)>,
-) -> bool {
-    ranges.clear();
-    if set_release {
-        if settled_set == prev_settled.as_slice() {
-            return false;
-        }
-        released_ranges(prev_settled, settled_set, ranges);
-        *prev_settled = settled_set.to_vec();
-        true
-    } else {
-        if !new_frontier(beta_frontier, scalar) {
-            return false;
-        }
-        if let Some(upto) = released_upto(*beta_frontier) {
-            ranges.push((0, upto.unwrap_or(usize::MAX)));
-        }
-        true
-    }
-}
-
-/// Release the parked alphas an advance of the beta side reaches: the keys
-/// filed in `ranges` (from `advance_beta`), each once per range, and the keys
-/// kept for a revisit are unparked against `beta_frontier`; every other key
-/// has nothing parked that the advance settled, and the walk over every key
-/// released nothing for it either. A visited key is filed again under its
-/// parked intervals that start in the range (or the revisited span) or right
-/// above it, where a settled region that cut an interval makes it start anew.
-/// `emit` gets each key the unpark released anything for, with its store
-/// entry and the released ranges. `taken` and `visits` are scratch.
-fn release_parked<V>(
-    parked: &mut ParkIndex<Valuation>,
-    ranges: &[(usize, usize)],
-    taken: &mut Vec<Valuation>,
-    visits: &mut Vec<(Valuation, usize, usize)>,
-    store: &mut HashMap<Valuation, V>,
-    alpha_of: fn(&mut V) -> &mut Box<dyn AntiSatisfactionSequenceAlpha>,
-    beta_frontier: BetaFrontierInfo,
-    mut emit: impl FnMut(Valuation, &mut V, Vec<TransmissionRange>),
-) {
-    for &(lo, hi) in ranges {
-        parked.take_range(lo, hi, taken);
-        // a key filed under several of its intervals comes out once
-        taken.sort_unstable();
-        taken.dedup();
-        visits.extend(taken.drain(..).map(|key| (key, lo, hi)));
-        // the prefix release takes every alpha parked up to `hi` (its one range starts at 0)
-        if !matches!(beta_frontier, BetaFrontierInfo::Elapsed(_)) {
-            parked.release_upto(hi);
-        }
-    }
-    parked.take_revisits(visits);
-    for (key, lo, hi) in visits.drain(..) {
-        // a stale entry of a key the clean-up removed
-        let Some(entry) = store.get_mut(&key) else {
-            continue;
-        };
-        let alpha = alpha_of(entry);
-        let tmp_res = alpha.unpark_stashed_alphas(beta_frontier);
-        file_parked(parked, &key, &**alpha, lo, hi.saturating_add(1));
-        if !tmp_res.is_empty() {
-            emit(key, entry, tmp_res);
-        }
-    }
 }
 
 fn join_with_stash(
@@ -3278,21 +3026,17 @@ mod park_index_release {
     //! After every step the releases, the parked intervals and the index
     //! entries must agree: every parked interval of a key is filed at its
     //! start, and nothing parked is settled.
-    use super::{
-        advance_beta, beta_frontier_to_info, insert_into_alpha_stash, release_parked,
-        settled_set_of,
-    };
+    use super::{beta_frontier_to_info, insert_into_alpha_stash, settled_set_of};
     use crate::building_blocks::fast_hash::FastMap as HashMap;
     use crate::building_blocks::state_cleaner_data_structures::relational_state_cleaner::RelationalStateCleaner;
     use crate::operators::data_structures::satisfaction_sequence::anti_satisfaction_sequence::{
         init_anti_satisfaction_sequence_alpha, AntiSatisfactionSequenceAlpha,
     };
     use crate::operators::data_structures::satisfaction_sequence::types::BetaFrontierInfo;
-    use crate::operators::data_structures::satisfaction_sequence::types::BetaFrontierInfo::NoneElapsed;
-    use crate::operators::relational::park_index::ParkIndex;
+    use crate::operators::relational::parked_alphas::ParkedAlphas;
     use crate::parser::formula_syntax_tree::Constant::Int;
     use crate::types::TransmissionRange::{Multiple, Single};
-    use crate::types::{FrontierScalar, Intervals, TDataTime, TransmissionRange, Valuation};
+    use crate::types::{FrontierScalar, TDataTime, TransmissionRange, Valuation};
     use std::collections::{BTreeMap, BTreeSet};
     use timely::progress::Antichain;
 
@@ -3397,10 +3141,7 @@ mod park_index_release {
         let mut walked: Store = HashMap::default();
         let mut indexed: Store = HashMap::default();
         let mut stats = RelationalStateCleaner::init(0.5, 0.1);
-        let mut parked: ParkIndex<Valuation> = ParkIndex::new();
-        let (mut ranges, mut taken, mut visits) = (Vec::new(), Vec::new(), Vec::new());
-        let mut prev_settled: Vec<Intervals> = Vec::new();
-        let mut beta_frontier = NoneElapsed;
+        let mut parked = ParkedAlphas::new(set_release);
         let mut live: Vec<(usize, usize)> = vec![(0, MAX)];
         let steps = 30 + rng.below(30);
         for step in 0..=steps {
@@ -3444,17 +3185,9 @@ mod park_index_release {
             }
             // the beta side advanced: the walk visits every key, the index
             // only the keys it has filed in the released ranges
-            let prev_before = prev_settled.clone();
-            let advanced = advance_beta(
-                set_release,
-                &settled_set,
-                &mut prev_settled,
-                &mut beta_frontier,
-                frontier.borrow().scalar(),
-                &mut ranges,
-            );
-            let release_info =
-                if set_release { BetaFrontierInfo::Elapsed(&settled_set) } else { beta_frontier };
+            let prev_before = parked.prev_settled().to_vec();
+            let advanced = parked.advance(&settled_set, frontier.borrow().scalar());
+            let release_info = parked.release_info(&settled_set);
             let (mut a, mut b) = (Released::new(), Released::new());
             if advanced {
                 for (key, alpha) in walked.iter_mut() {
@@ -3463,17 +3196,13 @@ mod park_index_release {
                         record(&mut a, key, &res);
                     }
                 }
-                release_parked(
-                    &mut parked,
-                    &ranges,
-                    &mut taken,
-                    &mut visits,
+                parked.release(
+                    &settled_set,
                     &mut indexed,
-                    |alpha| alpha,
-                    release_info,
                     |key, _, res| record(&mut b, &key, &res),
                 );
             }
+            let ranges = parked.ranges().to_vec();
             assert_eq!(
                 a, b,
                 "{ctx}: released (walk, index), ranges {ranges:?}, settled {prev_before:?} -> {settled_set:?}"
@@ -3489,7 +3218,7 @@ mod park_index_release {
                 for interval in mine {
                     let (lo, hi) = interval.flatten();
                     assert!(
-                        parked.is_filed(lo, key) || (!advanced && parked.is_revisited(lo, key)),
+                        parked.index().is_filed(lo, key) || (!advanced && parked.index().is_revisited(lo, key)),
                         "{ctx}: {key:?} parked {lo}..={hi} not filed"
                     );
                     if !advanced {
@@ -3498,7 +3227,7 @@ mod park_index_release {
                     let settled = if set_release {
                         settled_set.iter().any(|s| s.minimum_of() <= hi && lo <= s.maximum_of())
                     } else {
-                        match beta_frontier {
+                        match parked.beta_frontier() {
                             BetaFrontierInfo::ElapsedUpTo(upto) => lo <= upto,
                             BetaFrontierInfo::AllElapsed => true,
                             _ => false,
@@ -3525,7 +3254,7 @@ mod park_index_release {
         }
         // every entry lies where something was still unsettled, so the last
         // change, which settles everything, takes them all
-        assert_eq!(parked.len(), 0, "seed {seed} set_release={set_release}: entries left behind");
+        assert_eq!(parked.index().len(), 0, "seed {seed} set_release={set_release}: entries left behind");
     }
 
     #[test]
@@ -3543,11 +3272,8 @@ mod park_index_release {
     #[test]
     fn a_region_above_a_straggler_releases_the_later_alphas() {
         let mut stats = RelationalStateCleaner::init(0.5, 0.1);
-        let mut parked: ParkIndex<Valuation> = ParkIndex::new();
+        let mut parked = ParkedAlphas::new(true);
         let mut store: Store = HashMap::default();
-        let (mut ranges, mut taken, mut visits) = (Vec::new(), Vec::new(), Vec::new());
-        let mut prev_settled: Vec<Intervals> = Vec::new();
-        let mut beta_frontier = NoneElapsed;
         let (a, b) = (vec![Int(1)], vec![Int(2)]);
         let mut step = |live: &[(usize, usize)],
                         inserts: Vec<(Valuation, Vec<TransmissionRange>)>,
@@ -3568,22 +3294,10 @@ mod park_index_release {
                 );
                 record(&mut out, &key, &res);
             }
-            if advance_beta(
-                true,
-                &settled_set,
-                &mut prev_settled,
-                &mut beta_frontier,
-                frontier.borrow().scalar(),
-                &mut ranges,
-            ) {
-                release_parked(
-                    &mut parked,
-                    &ranges,
-                    &mut taken,
-                    &mut visits,
+            if parked.advance(&settled_set, frontier.borrow().scalar()) {
+                parked.release(
+                    &settled_set,
                     store,
-                    |alpha| alpha,
-                    BetaFrontierInfo::Elapsed(&settled_set),
                     |key, _, res| record(&mut out, &key, &res),
                 );
             }
@@ -3635,12 +3349,9 @@ mod park_index_release {
     #[test]
     fn a_live_island_below_holds_back_nothing_above_it() {
         let mut stats = RelationalStateCleaner::init(0.5, 0.1);
-        let mut parked: ParkIndex<Valuation> = ParkIndex::new();
+        let mut parked = ParkedAlphas::new(true);
         let mut indexed: Store = HashMap::default();
         let mut walked: Store = HashMap::default();
-        let (mut ranges, mut taken, mut visits) = (Vec::new(), Vec::new(), Vec::new());
-        let mut prev_settled: Vec<Intervals> = Vec::new();
-        let mut beta_frontier = NoneElapsed;
         let island = vec![Int(-1)];
         const END: usize = 400;
         let mut island_released: Vec<usize> = Vec::new();
@@ -3680,25 +3391,13 @@ mod park_index_release {
                 );
                 record(&mut b, &key, &res);
             }
-            if advance_beta(
-                true,
-                &settled_set,
-                &mut prev_settled,
-                &mut beta_frontier,
-                frontier.borrow().scalar(),
-                &mut ranges,
-            ) {
+            if parked.advance(&settled_set, frontier.borrow().scalar()) {
                 for (key, alpha) in walked.iter_mut() {
                     record(&mut a, key, &alpha.unpark_stashed_alphas(info));
                 }
-                release_parked(
-                    &mut parked,
-                    &ranges,
-                    &mut taken,
-                    &mut visits,
+                parked.release(
+                    &settled_set,
                     &mut indexed,
-                    |alpha| alpha,
-                    info,
                     |key, _, res| record(&mut b, &key, &res),
                 );
             }
@@ -3717,12 +3416,12 @@ mod park_index_release {
                     .map(|(key, _)| key)
                     .collect();
                 assert_eq!(parked_keys.len(), 2, "step {t}: {parked_keys:?}");
-                assert!(parked.is_filed(2, &island) && parked.is_filed(t, &vec![Int(t as i64)]), "step {t}");
-                assert_eq!(parked.len(), 2, "step {t}: index entries");
+                assert!(parked.index().is_filed(2, &island) && parked.index().is_filed(t, &vec![Int(t as i64)]), "step {t}");
+                assert_eq!(parked.index().len(), 2, "step {t}: index entries");
             }
         }
         // the island settles last and releases its own alpha
         assert_eq!(island_released, vec![2]);
-        assert_eq!(parked.len(), 0);
+        assert_eq!(parked.index().len(), 0);
     }
 }
