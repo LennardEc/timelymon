@@ -1996,6 +1996,10 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                 // Bounded windows: what the release has freed, and as the
                 // owed set its complement.
                 let mut rule_floor = RuleFloor::default();
+                // An unbounded window's notifications, one per message, which
+                // hold the output frontier back to the message until every
+                // input passes it. A bounded window keeps none: its capabilities
+                // are the owed set alone.
                 let mut clean_up_notificator: FrontierNotificator<TDataTime> =
                     FrontierNotificator::default();
 
@@ -2007,9 +2011,9 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     time_input.for_each_time(|time, data| {
                         due.register_time(time.time());
                         if let Some(m) = TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))) {
-                            // One notification for the message: the clean-up it
-                            // wakes only advances and is clamped to the floor.
-                            clean_up_notificator.notify_at(time.delayed(&TimePoint(m.hi), 0));
+                            if !gapped {
+                                clean_up_notificator.notify_at(time.delayed(&TimePoint(m.hi), 0));
+                            }
                             obs_seq.name(&m);
                             // The timestamp can make the end of a window known.
                             due.dated(m.ts_hi(), &mut alphas, &mut obs_seq);
@@ -2019,7 +2023,9 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     lhs_input.for_each_time(|time, data| {
                         due.register_time(time.time());
                         if let Some((tp, _)) = time.time().bounds() {
-                            clean_up_notificator.notify_at(time.delayed(&TimePoint(tp), 0));
+                            if !gapped {
+                                clean_up_notificator.notify_at(time.delayed(&TimePoint(tp), 0));
+                            }
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 name_record(&mut named, &sats);
                                 // An alpha changes no subscriber, so the key keeps its
@@ -2046,7 +2052,9 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     rhs_input.for_each_time(|time, data| {
                         due.register_time(time.time());
                         if let Some((tp, _)) = time.time().bounds() {
-                            clean_up_notificator.notify_at(time.delayed(&TimePoint(tp), 0));
+                            if !gapped {
+                                clean_up_notificator.notify_at(time.delayed(&TimePoint(tp), 0));
+                            }
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 name_record(&mut named, &sats);
                                 let key_assignments = rhs_key.gather(&tuple);
@@ -2159,34 +2167,10 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         }
                     }
 
-                    // A notified time is not a prefix boundary, so the tp that
-                    // seeds `safe_cut_off` is clamped to what the frontiers really
-                    // settle. Unclamped, a notification above a live island drives
-                    // the capability past a time-point this operator still owes a
-                    // verdict for, and the emission below aborts the worker.
                     let settled = all.floor();
-                    clean_up_notificator.for_each(
-                        &[&time_frontier, &lhs_frontier, &rhs_frontier],
-                        |time, _| {
-                            let frontier_tp = match (time.time().bounds(), settled) {
-                                (Some((lo, _)), Some(f)) => lo.min(f),
-                                (Some((lo, _)), None) => lo,
-                                (None, _) => time.time().unwrap(),
-                            };
-                            if !interval.is_infinite() {
-                                // Finite window: resolve ts(frontier_tp) and derive the
-                                // tp-domain bound via safe_cut_off (domain-correct chain);
-                                // downgrade forward-only, a no-op is always safe.
-                                if let Some(bound) = safe_cut_off(
-                                    frontier_tp,
-                                    interval.get_raw_end(),
-                                    &mut obs_seq,
-                                ) {
-                                    held_advance.notified(bound);
-                                }
-                            }
-                        },
-                    );
+                    // The notifications every input has passed go: an unbounded
+                    // window's advance comes from its keys below, not from them.
+                    clean_up_notificator.for_each(&[&time_frontier, &lhs_frontier, &rhs_frontier], |_, _| {});
                     if gapped {
                         // Rule floor (same construction as the aggregations):
                         // gap-plus-tail complement of the accumulated
