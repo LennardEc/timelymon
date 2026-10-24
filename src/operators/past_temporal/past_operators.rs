@@ -31,15 +31,17 @@ use crate::operators::operator_templates::past_operators_template::PastOperators
 use crate::operators::framework::{
     past_window_capability, Aggregate, DatedOrder, EndPath, EosGate, HullsProgress, SweepMode, TemporalOp, TimePath, Verdicts, VisitOrder, WalkRule,
 };
-use crate::operators::past_temporal::once_due::{self, OnceDue};
+use crate::operators::past_temporal::once_due::OnceDue;
+#[cfg(test)]
+use crate::operators::past_temporal::once_due;
 use crate::operators::past_temporal::once_family::Once;
 use crate::operators::past_temporal::not_since_family::NotSince;
 use crate::operators::past_temporal::since_family::Since;
 use crate::operators::due_windows::reach::moved_down;
 use crate::operators::past_temporal::since_due::SinceDue;
-use crate::operators::past_temporal::past_shared_functionalities::{
-    once_message_selector, once_message_selector_in_letpast, since_message_selector,
-};
+use crate::operators::past_temporal::past_shared_functionalities::{once_message_selector_in_letpast, since_message_selector};
+#[cfg(test)]
+use crate::operators::past_temporal::past_shared_functionalities::once_message_selector;
 #[cfg(test)]
 use crate::operators::skipped_sweep::check_skipped_sweep;
 use crate::operators::temporal_shared_functions::step_selector;
@@ -529,6 +531,19 @@ pub trait PastOperators<'scope, T: Timestamp> {
     ) -> MonitorReturn<'scope, T>;
 
     fn once_agg(
+        self,
+        time_stream: TimeStream<'scope, T>,
+        attrs: &Vec<String>,
+        interval: TimeInterval,
+        options: OperatorOptions,
+        agg_f: AggFunc,
+        result_var: String,
+        term: String,
+        group_by: Vec<String>,
+    ) -> MonitorReturn<'scope, T>;
+
+    #[cfg(test)]
+    fn once_agg_legacy(
         self,
         time_stream: TimeStream<'scope, T>,
         attrs: &Vec<String>,
@@ -2216,6 +2231,81 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
     }
 
     fn once_agg(
+        self,
+        time_stream: TimeStream<'scope, TDataTime>,
+        attrs: &Vec<String>,
+        interval: TimeInterval,
+        options: OperatorOptions,
+        agg_f: AggFunc,
+        result_var: String,
+        term: String,
+        group_by: Vec<String>,
+    ) -> MonitorReturn<'scope, TDataTime> {
+        // Every key is swept at every time message, and the store keeps no
+        // agenda. EXPIRY AGENDA: EXCLUDED (Wave 3, by measurement). This
+        // operator bumps every receiving key's ceiling to the GLOBAL highest
+        // time point (`Once`'s clock bump), so the agenda's band predicate
+        // (`lower > max_tp`) is VACUOUS by construction: instrumented on Nokia
+        // 250K it skipped 0 keys out of 235,216,840 key-visits, and the index
+        // maintenance alone made the operator 2.7x SLOWER (22.6s -> 61.8s).
+        // Re-open only if that contract changes.
+        let path = TimePath { dated: DatedOrder::AfterWalk, sweep: SweepMode::Sweep, walk: WalkRule::FullAlways, agenda: false };
+        let end = EndPath { cut_at_ceiling: false, visit: VisitOrder::AfterFlush, eos: EosGate::Never };
+        let obs = ObservationSequence::new(options.lookup().in_trace());
+
+        let group_by_indices = get_group_by_indices(&attrs, &group_by);
+        let term_index = get_term_index(&attrs, term.clone()).unwrap();
+        let mut new_attrs = split_keys(attrs.clone(), &group_by_indices).0;
+        new_attrs.insert(0, result_var);
+        // The group of a tuple: its group-by columns, in the order of
+        // `group_by`; a position past the tuple panics.
+        let group_key = Projection::new(group_by_indices, attrs.len(), OutOfRange::Panic);
+        // ISLANDS-AWARE RELEASE: an aggregate parked at position p is final
+        // when its whole WINDOW is settled, not when p is (the erosion dual of
+        // the hulls' dilation), anchored where `PastHulls::owed` dilates from
+        // (`erosion_anchor_ts`), or a position is neither released here nor
+        // claimed there. An infinite window reaches back forever, so nothing
+        // above a live time point is ever final.
+        let erosion = (!interval.is_infinite())
+            .then(|| Erosion::Past { b: interval.get_raw_end(), anchor: erosion_anchor_ts });
+
+        let output_stream = self.binary_frontier(time_stream, Pipeline, Pipeline, "Once infinite", move |capability, _info| {
+            // The owed hulls (aggregation plane), with the lowest parked
+            // aggregate kept owed: the hulls describe what pending input can
+            // still cause, not what parked state will still emit. Off every
+            // cycle: the data port joins the open tail.
+            let cycle = CycleInputs::new(
+                CycleOperator::Once { starts_at_zero: interval.get_start() == 0 },
+                InputSet::TIME.union(InputSet::ALPHA),
+                CyclePorts::NONE,
+            );
+            let progress = HullsProgress::new(capability, interval, cycle, &[], PastHulls::default());
+            // Clean-up through due windows, for finite windows only (an
+            // infinite ONCE keeps its earliest satisfactions for good).
+            let due = (!interval.is_infinite()).then(|| OnceDue::new(interval));
+            // A sweep reaches many keys of a group: their terms are merged once
+            // per group at its end.
+            let sink = Aggregate::new(agg_f, group_key, term_index, erosion, true);
+            let mut op = TemporalOp::new("once_agg", Once::new(interval, true), due, path, end, obs, sink, progress);
+            move |(data_input, data_frontier), (time_input, time_frontier), output| {
+                time_input.for_each_time(|time, data| {
+                    op.on_time(time.time(), TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))));
+                });
+                data_input.for_each_time(|time, data| {
+                    op.on_data(Port::Alpha, &time, data.flat_map(|d| d.drain(..)));
+                });
+                op.end_activation(time_frontier.frontier(), &[data_frontier.frontier()], |cap, part| {
+                    output.session(cap).give_container(part)
+                });
+            }
+        });
+
+        (new_attrs, output_stream)
+    }
+
+    /// The closure `once_agg` replaced, kept as its twin (`operators::twin`).
+    #[cfg(test)]
+    fn once_agg_legacy(
         self,
         time_stream: TimeStream<'scope, TDataTime>,
         attrs: &Vec<String>,
