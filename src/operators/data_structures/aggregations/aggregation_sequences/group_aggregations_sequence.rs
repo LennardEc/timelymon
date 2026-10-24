@@ -4,6 +4,7 @@ use crate::operators::data_structures::aggregations::aggregation::AggregationLog
 use crate::operators::data_structures::aggregations::aggregation_sequences::group_aggregations_sequence::AggrInterval::{Interval, Point};
 use crate::operators::data_structures::aggregations::aggregation_sequences::group_aggregations_sequence::AggrIntervalReturn::{RInterval, RPoint};
 use crate::operators::data_structures::aggregations::aggregation_types::init_aggregation_logic_term;
+use crate::core::run::{Run, RunSet};
 use crate::operators::data_structures::satisfaction_sequence::shared_functions::ranges_to_transmission_range;
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::data_structures::types::CleanUp::Keep;
@@ -55,11 +56,11 @@ enum AggrIntervalReturn {
 pub struct GroupAggregationSeqs {
     sats: Vec<AggrInterval>,
     aggregation_func: AggFunc,
-    /// Highest tp ever passed to `release`: released tps are final, so
-    /// (re-)insertions at or below this bound are discarded — a recreated
-    /// group entry would be drained by the next `release` call and emit a
-    /// second z-value for an already-released (tp, group).
-    released: Vec<(usize, usize)>,
+    /// The time points this group has released (`release` up to its bound,
+    /// `release_range` its window): they are final, so an insert there is
+    /// clipped away. The set lives with the group: a group dropped once empty
+    /// and created again starts without it.
+    released: RunSet,
     /// Lowest index of `sats` an insert has changed since the sequence was last merged
     /// (adjacent intervals with equal aggregates joined). `None`: fully merged.
     unmerged_from: Option<usize>,
@@ -78,7 +79,7 @@ impl GroupAggregationSeqs {
         GroupAggregationSeqs {
             sats: Vec::with_capacity(2),
             aggregation_func: agg_fn,
-            released: Vec::new(),
+            released: RunSet::new(),
             unmerged_from: None,
         }
     }
@@ -106,27 +107,20 @@ impl GroupAggregationSeqs {
     /// released ISLAND can split one incoming range into several, which is why
     /// this returns a vector.
     fn unreleased_parts(&self, from: usize, up_to: usize) -> Vec<(usize, usize)> {
-        let mut out = Vec::with_capacity(1);
-        let mut cursor = from;
-        for &(a, b) in self.released.iter() {
-            if b < cursor {
-                continue;
+        debug_assert!(up_to < usize::MAX, "an insert at the top of the domain");
+        self.released.gaps_in(from, up_to + 1).map(|r| (r.lo, r.hi)).collect()
+    }
+
+    /// The first time point of `[lo, hi]` this group has released.
+    pub fn first_released_in(&self, lo: usize, hi: usize) -> Option<usize> {
+        let mut next = lo;
+        for gap in self.released.gaps_in(lo, hi.saturating_add(1)) {
+            if gap.lo > next {
+                return Some(next);
             }
-            if a > up_to {
-                break;
-            }
-            if a > cursor {
-                out.push((cursor, a - 1));
-            }
-            cursor = cursor.max(b.saturating_add(1));
-            if cursor > up_to {
-                return out;
-            }
+            next = gap.hi + 1;
         }
-        if cursor <= up_to {
-            out.push((cursor, up_to));
-        }
-        out
+        (next <= hi).then_some(next)
     }
 
     /// Record `[from, up_to]` as emitted, coalescing with what is there.
@@ -134,16 +128,7 @@ impl GroupAggregationSeqs {
         if from > up_to {
             return;
         }
-        self.released.push((from, up_to));
-        self.released.sort_unstable_by_key(|&(a, _)| a);
-        let mut merged: Vec<(usize, usize)> = Vec::with_capacity(self.released.len());
-        for &(a, b) in self.released.iter() {
-            match merged.last_mut() {
-                Some(last) if a <= last.1.saturating_add(1) => last.1 = last.1.max(b),
-                _ => merged.push((a, b)),
-            }
-        }
-        self.released = merged;
+        self.released.insert(Run::new(from, up_to));
     }
 
     pub fn range_insert(self: &mut Self, cst: Constant, ranges: Vec<TransmissionRange>) {
@@ -158,10 +143,10 @@ impl GroupAggregationSeqs {
             // released island in the middle splits it in two, and discarding
             // the surviving ends would lose live contributions.
             //
-            // Deliberately NOT an assert. Clipping here is the defence working,
-            // and `released_up_to_clamps_late_inserts` exercises the same path
-            // on purpose; the detector for the symptom is `verify`'s per-run
-            // duplicate count (`--strict-multiset` to fail on it).
+            // Not an assert here: this sequence's tests exercise the clipping
+            // on purpose (`released_time_points_clip_late_inserts`). The
+            // operators' inserts go through `AggregationTable`, whose debug and
+            // checks builds refuse an insert at a released time point.
             for (lo, hi) in self.unreleased_parts(range.start(), range.end()) {
                 let range = if lo == hi { Single(lo) } else { Multiple(lo, hi) };
                 self.range_insert_one(cst.clone(), range);
@@ -384,12 +369,6 @@ impl GroupAggregationSeqs {
         // and then silently discard the legitimate tp 3 arriving once the live
         // island cleared. Parked is not the same as settled.
         //
-        // The cost is under-claiming for `from > 0`: a re-arrival at an
-        // already-released tp above a still-parked prefix is not clamped, so it
-        // would be emitted twice. Callers must therefore not rely on this as a
-        // duplicate defence outside the prefix case; making it exact needs a
-        // released SET rather than a scalar, which is the next piece of work
-        // here and is why no caller exists yet.
         {
             self.mark_released(from, up_to);
         }
@@ -1170,6 +1149,7 @@ fn compare(interval: &AggrInterval, range: &TransmissionRange) -> i8 {
 #[cfg(test)]
 mod test {
     use itertools::Itertools;
+    use crate::core::run::Run;
     use crate::operators::data_structures::aggregations::aggregation_sequences::group_aggregations_sequence::{AggrInterval, GroupAggregationSeqs};
     use crate::operators::data_structures::aggregations::aggregation_sequences::group_aggregations_sequence::AggrInterval::{Interval, Point};
     use crate::parser::formula_syntax_tree::AggFunc;
@@ -1418,7 +1398,7 @@ mod test {
     // release watermark are discarded, straddling ranges are truncated, and a
     // one-tp remainder becomes Single(b) (never a degenerate Multiple(x,x)).
     #[test]
-    fn released_up_to_clamps_late_inserts() {
+    fn released_time_points_clip_late_inserts() {
         use crate::progress::output::OutputStage;
         let mut aggreg = GroupAggregationSeqs::init(AggFunc::Sum);
         aggreg.insert(Int(5), vec![1..4usize]);
@@ -1627,7 +1607,7 @@ mod test {
         let mut a = seeded();
         let mut res = OutputStage::default();
         let _ = a.release_range(4, 8, vec![], &mut res);
-        assert_eq!(a.released, vec![(4, 8)], "only the released WINDOW is claimed");
+        assert_eq!(a.released.as_slice(), [Run::new(4, 8)], "only the released WINDOW is claimed");
 
         // and a late insert into that prefix must still be accepted
         a.insert(Int(5), vec![1..2usize]);
@@ -1636,7 +1616,7 @@ mod test {
         // once the prefix goes, the claim is earned
         let mut res2 = OutputStage::default();
         let _ = a.release_range(0, 8, vec![], &mut res2);
-        assert_eq!(a.released, vec![(0, 8)], "the whole prefix is now released");
+        assert_eq!(a.released.as_slice(), [Run::new(0, 8)], "the whole prefix is now released");
     }
 
     /// The over-claim this method must never make: a group with nothing parked
@@ -1651,7 +1631,7 @@ mod test {
         let mut res = OutputStage::default();
         let _ = a.release_range(5, 10, vec![], &mut res);
         assert!(res.is_empty(), "nothing was in [5,10]");
-        assert_eq!(a.released, vec![(5, 10)], "the settled WINDOW is claimed, the prefix is not");
+        assert_eq!(a.released.as_slice(), [Run::new(5, 10)], "the settled WINDOW is claimed, the prefix is not");
 
         // the late arrival must survive
         a.insert(Int(7), vec![3..4usize]);

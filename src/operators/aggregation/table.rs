@@ -14,7 +14,7 @@ use crate::operators::data_structures::observation_sequence::{InfinityIntervalsR
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::future_temporal::future_shared_functionalities::release_cut_off;
 use crate::parser::formula_syntax_tree::{AggFunc, Constant};
-use crate::progress::output::OutputStage;
+use crate::progress::output::{OutputStage, EMISSION_CHECKS};
 use crate::types::Valuation;
 use std::ops::Range;
 
@@ -53,6 +53,7 @@ impl AggregationTable {
 
     /// The term `cst` of a record of `group` holds at the time points `vals`.
     pub(crate) fn insert(&mut self, group: Valuation, cst: Constant, vals: Vec<Range<usize>>) {
+        self.check_unreleased(&group, &vals);
         let agg_f = self.agg_f;
         self.groups.entry(group).or_insert_with(|| GroupAggregationSeqs::init(agg_f)).insert(cst, vals);
     }
@@ -60,10 +61,30 @@ impl AggregationTable {
     /// `insert` within a batch whose records reach many keys of one group (ONCE's
     /// time walk): each group merges once, at `finish_batch`.
     pub(crate) fn insert_batched(&mut self, group: Valuation, cst: Constant, vals: Vec<Range<usize>>) {
+        self.check_unreleased(&group, &vals);
         let agg_f = self.agg_f;
         let seqs = self.groups.entry(group.clone()).or_insert_with(|| GroupAggregationSeqs::init(agg_f));
         if seqs.insert_unmerged(cst, vals) {
             self.unmerged.push(group);
+        }
+    }
+
+    /// Debug and checks builds refuse a verdict of the operand at a time point
+    /// `group` has released: a released aggregate is final, and the group
+    /// would drop the verdict (`GroupAggregationSeqs::range_insert`). Every
+    /// release rule releases only time points whose whole window is settled,
+    /// so such a verdict comes only from an input outside the contract.
+    fn check_unreleased(&self, group: &Valuation, vals: &[Range<usize>]) {
+        if !EMISSION_CHECKS {
+            return;
+        }
+        let Some(seqs) = self.groups.get(group) else {
+            return;
+        };
+        for range in vals.iter().filter(|r| r.start < r.end) {
+            if let Some(tp) = seqs.first_released_in(range.start, range.end - 1) {
+                panic!("an aggregation got its operand's verdict at time point {tp} of group {group:?}, which it has released");
+            }
         }
     }
 
@@ -214,7 +235,7 @@ mod table_tests {
     use crate::operators::past_temporal::past_operators::resolved_ts;
     use crate::operators::test_infrastructure::test_seeds;
     use crate::parser::formula_syntax_tree::{AggFunc, Constant::Int};
-    use crate::progress::output::OutputStage;
+    use crate::progress::output::{OutputStage, EMISSION_CHECKS};
     use crate::types::{TransmissionType, Valuation};
 
     /// What a release staged, in the stage's order.
@@ -326,6 +347,33 @@ mod table_tests {
                 }
             }
         }
+    }
+
+    /// An operand verdict at a time point its group has released: debug and
+    /// checks builds refuse it, and release builds drop it as the group's
+    /// sequence clips it. A group the table does not hold has released
+    /// nothing, so nothing refuses its first verdicts.
+    #[test]
+    fn an_insert_at_a_released_time_point_is_refused_in_debug_and_checks_builds() {
+        let mut table = AggregationTable::new(AggFunc::Cnt);
+        table.insert(vec![Int(1)], Int(5), vec![0..4]);
+        let mut out = OutputStage::default();
+        // releases 0 and 1; the aggregates at 2 and 3 keep the group
+        table.release(1, &mut out);
+        let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            table.insert(vec![Int(1)], Int(6), vec![1..3]);
+        }));
+        match refused {
+            Err(e) => {
+                assert!(EMISSION_CHECKS, "release builds refuse nothing");
+                let message = e.downcast_ref::<String>().cloned().unwrap_or_default();
+                assert!(message.starts_with("an aggregation got its operand's verdict at time point 1 of group"), "{message}");
+            }
+            Ok(()) => assert!(!EMISSION_CHECKS, "debug and checks builds refuse the insert at 1"),
+        }
+        table.insert(vec![Int(2)], Int(7), vec![0..2]);
+        table.release(1, &mut out);
+        assert!(!staged(&mut out).is_empty(), "the first release of group 1, and group 2's");
     }
 
     /// An anchor other than the operators' two, so the table takes the
