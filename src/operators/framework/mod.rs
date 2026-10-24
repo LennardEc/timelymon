@@ -19,8 +19,8 @@ pub(crate) mod family;
 pub(crate) mod progress;
 pub(crate) mod temporal;
 
-pub(crate) use family::{DueVisits, Family, Sink, Verdicts};
-pub(crate) use progress::{HullsProgress, Progress};
+pub(crate) use family::{DueVisits, Family, FromStart, Sink, Verdicts};
+pub(crate) use progress::{HullsProgress, Progress, RuleFloorProgress};
 pub(crate) use temporal::TemporalOp;
 
 /// When the due windows learn a time message's timestamp: before the walk

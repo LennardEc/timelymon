@@ -28,7 +28,9 @@ use crate::operators::temporal_shared_functions::step_selector;
 use crate::core::high_water::{DataInputs, HighWater, TimeInput};
 use crate::core::projection::{OutOfRange, Projection};
 use crate::core::run::Run;
-use crate::progress::frontiers::{Frontiers, InputSet};
+use crate::progress::frontiers::{Frontiers, InputSet, Port};
+use crate::operators::framework::{DatedOrder, EndPath, FromStart, RuleFloorProgress, SweepMode, TemporalOp, TimePath, WalkRule};
+use crate::operators::future_temporal::eventually_family::Eventually;
 use crate::progress::output::OutputStage;
 use crate::progress::owed::{OwedSet, RuleFloor};
 use crate::progress::settled::{SettledView, TimedView, TopRule};
@@ -82,6 +84,15 @@ pub trait FutureOperators<'scope, T: Timestamp> {
     ) -> MonitorReturn<'scope, T>;
 
     fn eventually_finite(
+        self,
+        time_stream: TimeStream<'scope, T>,
+        attrs: &Vec<String>,
+        interval: TimeInterval,
+        options: OperatorOptions,
+    ) -> MonitorReturn<'scope, T>;
+
+    #[cfg(test)]
+    fn eventually_finite_legacy(
         self,
         time_stream: TimeStream<'scope, T>,
         attrs: &Vec<String>,
@@ -1122,6 +1133,52 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
     }
 
     fn eventually_finite(
+        self,
+        time_stream: TimeStream<'scope, TDataTime>,
+        attrs: &Vec<String>,
+        interval: TimeInterval,
+        options: OperatorOptions,
+    ) -> MonitorReturn<'scope, TDataTime> {
+        // tp = ts: a beta's whole window [j-b, j-a] is known when it arrives and
+        // is emitted then, so a time event cannot add to any key (no window is
+        // incomplete; a beta parks only when j < a, and then for good). The
+        // per-time-event sweep and the agenda that steers it are skipped
+        // (see `skipped_sweep`); the time path keeps the trace domain, the
+        // clean-up registration and the rule-floor release (the downgrade
+        // reads the frontiers, not the sweep). Test builds still run the sweep
+        // and check that it would not have changed a key.
+        let sweep = if options.tp_eq_ts() { SweepMode::Identity { check: cfg!(test) } } else { SweepMode::Sweep };
+        let path = TimePath { dated: DatedOrder::BeforeWalk, sweep, walk: WalkRule::FullAtZero };
+        let end = EndPath { cut_at_ceiling: false };
+        let obs = ObservationSequence::new(options.lookup());
+
+        let output_stream =
+            self.future_binary_frontier(time_stream, Pipeline, Pipeline, "Eventually finite", move |capability, _info| {
+                let family = Eventually::new(interval);
+                let due = family.due();
+                // tp = ts: a verdict lies at or before its beta; below the
+                // trace's lowest known time point it waits (`FromStart`).
+                let progress = RuleFloorProgress::new(capability, interval);
+                let mut op = TemporalOp::new("eventually_finite", family, due, path, end, obs, FromStart::new(), progress);
+                move |(time_input, time_frontier), (data_input, data_frontier), output| {
+                    time_input.for_each_time(|time, data| {
+                        op.on_time(time.time(), TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))));
+                    });
+                    data_input.for_each_time(|time, data| {
+                        op.on_data(Port::Alpha, &time, data.flat_map(|d| d.drain(..)));
+                    });
+                    op.end_activation(time_frontier.frontier(), &[data_frontier.frontier()], |cap, part| {
+                        output.session(cap).give_container(part)
+                    });
+                }
+            });
+
+        (attrs.clone(), output_stream)
+    }
+
+    /// The closure `eventually_finite` replaced, kept as its twin (`operators::twin`).
+    #[cfg(test)]
+    fn eventually_finite_legacy(
         self,
         time_stream: TimeStream<'scope, TDataTime>,
         attrs: &Vec<String>,

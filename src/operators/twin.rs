@@ -22,6 +22,7 @@ use rand::{RngExt, SeedableRng};
 use timely::dataflow::operators::vec::{Broadcast, UnorderedInput};
 use timely::dataflow::operators::{Inspect, Probe};
 
+use crate::operators::future_temporal::future_operators::FutureOperators;
 use crate::operators::past_temporal::past_operators::PastOperators;
 use crate::operators::support::support_operators::SupportOperators;
 use crate::parser::formula_syntax_tree::Constant;
@@ -56,6 +57,10 @@ pub(crate) enum TwinOperator {
     OnceInfinite(TimeInterval),
     /// `x SINCE interval x`: the alpha and the beta port.
     SinceFinite(TimeInterval),
+    /// `EVENTUALLY interval x`, bounded: one data port (alpha).
+    EventuallyFinite(TimeInterval),
+    /// The closure `eventually_finite` replaced.
+    EventuallyFiniteLegacy(TimeInterval),
 }
 
 impl TwinOperator {
@@ -64,6 +69,7 @@ impl TwinOperator {
         match self {
             TwinOperator::OnceFinite(_) | TwinOperator::OnceInfinite(_) => &[Port::Alpha],
             TwinOperator::SinceFinite(_) => &[Port::Alpha, Port::Beta],
+            TwinOperator::EventuallyFinite(_) | TwinOperator::EventuallyFiniteLegacy(_) => &[Port::Alpha],
         }
     }
 }
@@ -119,6 +125,18 @@ pub(crate) fn run_twin(op: TwinOperator, script: &[(TwinStep, usize)], workers: 
                         let beta =
                             beta_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &attrs, &attrs);
                         alpha.since_finite(beta, time_stream.broadcast(), &attrs, &attrs, interval, default_options()).1
+                    }
+                    TwinOperator::EventuallyFinite(interval) => {
+                        let alpha =
+                            alpha_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &vec![], &attrs);
+                        drop(beta_stream);
+                        alpha.eventually_finite(time_stream.broadcast(), &attrs, interval, default_options()).1
+                    }
+                    TwinOperator::EventuallyFiniteLegacy(interval) => {
+                        let alpha =
+                            alpha_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &vec![], &attrs);
+                        drop(beta_stream);
+                        alpha.eventually_finite_legacy(time_stream.broadcast(), &attrs, interval, default_options()).1
                     }
                 };
                 let (probe, _out) =
@@ -367,6 +385,14 @@ mod tests {
             }
         }
         assert!(seen >= scripts as usize, "{new:?}: the scripts gave {seen} verdicts");
+    }
+
+    #[test]
+    fn eventually_finite_matches_its_twin() {
+        for (a, b) in [(0, 0), (0, 2), (1, 3), (2, 5)] {
+            let interval = TimeInterval::new(a, TS::new(b));
+            assert_twins(TwinOperator::EventuallyFinite(interval), TwinOperator::EventuallyFiniteLegacy(interval), 40);
+        }
     }
 
     /// A trace with the verdicts of the tuple (1) dropped from every message.

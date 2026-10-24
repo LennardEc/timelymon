@@ -27,7 +27,8 @@ pub(crate) struct TemporalOp<F: Family, K: Sink, P: Progress> {
     /// Every key's state, and the agenda of the time path if it reads one.
     store: KeyedStore<Valuation, F::State>,
     due: F::Due,
-    /// The inputs' settled set, as the due visit reads it.
+    /// The inputs' settled set, reread at the end of every activation for the
+    /// due visit and the progress.
     view: TimedView,
     sink: K,
     stage: OutputStage,
@@ -68,6 +69,7 @@ impl<F: Family, K: Sink, P: Progress> TemporalOp<F, K, P> {
             return;
         };
         self.family.on_time_message(&m);
+        self.progress.on_time_message(&m);
         self.obs.name(&m);
         // A timestamp can make window ends known.
         if self.path.dated == DatedOrder::BeforeWalk {
@@ -95,7 +97,7 @@ impl<F: Family, K: Sink, P: Progress> TemporalOp<F, K, P> {
         let visit = |key: &Valuation, state: &mut F::State| {
             let verdicts = family.on_date(key, state, band.clone(), due, obs);
             if !verdicts.is_empty() {
-                sink.put(stage, key.clone(), verdicts);
+                sink.put(stage, obs, key.clone(), verdicts);
             }
         };
         // A band from 0 visits every key in the map's order, one from above
@@ -128,19 +130,20 @@ impl<F: Family, K: Sink, P: Progress> TemporalOp<F, K, P> {
                 family.on_fact(&tuple, state, entry, &ranges, due, obs)
             });
             if !verdicts.is_empty() {
-                sink.put(stage, tuple, verdicts);
+                sink.put(stage, obs, tuple, verdicts);
             }
         }
     }
 
-    /// The end of an activation: the ceiling cut, the flush, the due visit,
-    /// and the downgrade last.
+    /// The end of an activation: what the sink releases, the ceiling cut, the
+    /// flush, the due visit, the downgrade last, and the checks.
     pub(crate) fn end_activation<'f>(
         &mut self,
         time: AntichainRef<'f, TDataTime>,
         data: &[AntichainRef<'f, TDataTime>],
         give: impl FnMut(&Capability<TDataTime>, &mut Vec<TransmissionType>),
     ) {
+        self.sink.release(&mut self.stage, &self.obs, time);
         // An operator emits only at time points that exist: once the time
         // domain is closed, none above its ceiling.
         if self.end.cut_at_ceiling && !self.stage.is_empty() {
@@ -151,10 +154,12 @@ impl<F: Family, K: Sink, P: Progress> TemporalOp<F, K, P> {
         self.progress.flush(&mut self.stage, give);
         // Clean-up at the keys whose due window is settled; the agenda
         // follows each visited key's slot.
-        self.due.clean(&mut self.view, Frontiers { time, data }, &mut self.store, &mut self.obs);
-        self.progress.publish(time, data, &mut self.obs);
+        self.view.reread(Frontiers { time, data }, F::INPUTS);
+        self.due.clean(&self.view, &mut self.store, &mut self.obs);
+        self.progress.publish(time, data, &self.view, &mut self.obs);
         // Activation-end check: the agenda files each key at its slot.
         #[cfg(debug_assertions)]
         self.store.check_coherent(self.name);
+        self.sink.check_held(self.progress.held());
     }
 }

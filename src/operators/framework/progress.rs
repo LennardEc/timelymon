@@ -5,27 +5,37 @@
 use timely::dataflow::operators::{Capability, CapabilitySet, InputCapability};
 use timely::progress::frontier::AntichainRef;
 
+use crate::core::high_water::{HighWater, TimeInput};
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
+use crate::operators::future_temporal::future_shared_functionalities::release_cut_off;
 use crate::operators::past_temporal::past_operators::PastHulls;
 use crate::progress::cycle::CycleInputs;
 use crate::progress::frontiers::Port;
 use crate::progress::output::OutputStage;
-use crate::progress::owed::OwedSet;
+use crate::progress::owed::{OwedSet, RuleFloor};
+use crate::progress::settled::TimedView;
+use crate::progress::time_message::TimeMessage;
 use crate::timeunits::TimeInterval;
 use crate::types::{TDataTime, TransmissionType};
 
 pub(crate) trait Progress {
+    /// A time message arrived.
+    fn on_time_message(&mut self, _m: &TimeMessage) {}
     /// A data message arrived on `port`.
-    fn on_message(&mut self, port: Port, message: &InputCapability<TDataTime>);
+    fn on_message(&mut self, _port: Port, _message: &InputCapability<TDataTime>) {}
     /// The staged verdicts go out under the held capabilities.
     fn flush(&self, stage: &mut OutputStage, give: impl FnMut(&Capability<TDataTime>, &mut Vec<TransmissionType>));
     /// Last in an activation: the capabilities go down to what is still owed.
+    /// `view` is the inputs' settled set as the due visit read it.
     fn publish<'f>(
         &mut self,
         time: AntichainRef<'f, TDataTime>,
         data: &[AntichainRef<'f, TDataTime>],
+        view: &TimedView,
         obs: &mut ObservationSequence,
     );
+    /// The times of the capabilities held.
+    fn held(&self) -> impl Iterator<Item = &TDataTime>;
 }
 
 /// The past operators' progress: the owed hulls (`PastHulls`), with the
@@ -78,6 +88,7 @@ impl Progress for HullsProgress {
         &mut self,
         time: AntichainRef<'f, TDataTime>,
         data: &[AntichainRef<'f, TDataTime>],
+        _view: &TimedView,
         obs: &mut ObservationSequence,
     ) {
         self.hulls.owed(
@@ -89,5 +100,65 @@ impl Progress for HullsProgress {
             &mut self.owed,
         );
         self.owed.downgrade(&mut self.caps);
+    }
+
+    fn held(&self) -> impl Iterator<Item = &TDataTime> {
+        self.caps.iter().map(|c| c.time())
+    }
+}
+
+/// The future operators' progress: the rule floor (`RuleFloor`), which
+/// releases what the safe cut-off entitles over the settled stretches and
+/// owes the complement. No notification advances the capabilities: one
+/// delivered while a time point below it was live moved the capability past
+/// verdicts still to come.
+pub(crate) struct RuleFloorProgress {
+    caps: CapabilitySet<TDataTime>,
+    floor: RuleFloor,
+    /// The time points the time messages named; their end is the eos.
+    named: HighWater<TimeInput>,
+    interval: TimeInterval,
+}
+
+impl RuleFloorProgress {
+    pub(crate) fn new(capability: Capability<TDataTime>, interval: TimeInterval) -> Self {
+        RuleFloorProgress {
+            caps: CapabilitySet::from_elem(capability),
+            floor: RuleFloor::default(),
+            named: HighWater::default(),
+            interval,
+        }
+    }
+}
+
+impl Progress for RuleFloorProgress {
+    fn on_time_message(&mut self, m: &TimeMessage) {
+        self.named.name_range(m.lo, m.hi);
+    }
+
+    /// Partitioned emission from the owed set.
+    fn flush(&self, stage: &mut OutputStage, give: impl FnMut(&Capability<TDataTime>, &mut Vec<TransmissionType>)) {
+        stage.flush_partitioned(&self.caps, give);
+    }
+
+    /// The gap-plus-tail complement of the accumulated safe cut-off over the
+    /// settled stretches, real eos from the time input. With every input
+    /// drained it is empty, and the capabilities go with it. For an operator
+    /// that emits what it computes in the same activation, the entitlement
+    /// never releases a position with anything left to emit.
+    fn publish<'f>(
+        &mut self,
+        _time: AntichainRef<'f, TDataTime>,
+        _data: &[AntichainRef<'f, TDataTime>],
+        view: &TimedView,
+        obs: &mut ObservationSequence,
+    ) {
+        let b = self.interval.get_raw_end();
+        self.floor.absorb(view.cut(self.named.eos()).settled_stretches(), |hi| release_cut_off(hi, b, obs));
+        self.floor.owed(view.drained()).downgrade(&mut self.caps);
+    }
+
+    fn held(&self) -> impl Iterator<Item = &TDataTime> {
+        self.caps.iter().map(|c| c.time())
     }
 }

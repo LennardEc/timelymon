@@ -19,7 +19,7 @@ use crate::operators::framework::{DueVisits, Family};
 use crate::operators::past_temporal::once_due::{self, OnceDue};
 use crate::operators::past_temporal::past_operators::insert_once_record;
 use crate::operators::past_temporal::past_shared_functionalities::once_message_selector;
-use crate::progress::frontiers::{Frontiers, InputSet};
+use crate::progress::frontiers::InputSet;
 use crate::progress::settled::TimedView;
 use crate::progress::time_message::TimeMessage;
 use crate::state::store::{Entry, KeyedStore};
@@ -41,6 +41,8 @@ impl Once {
 impl Family for Once {
     type State = Box<dyn OverlapFreeSequencesPast>;
     type Due = Option<OnceDue>;
+    /// The settled set of the time input and the data input.
+    const INPUTS: InputSet = InputSet::ALPHA;
 
     fn new_state(&self) -> Self::State {
         init_overlap_free_past_once(self.interval)
@@ -129,16 +131,13 @@ impl DueVisits<Box<dyn OverlapFreeSequencesPast>> for Option<OnceDue> {
         }
     }
 
-    /// The settled set of the time input and the data input.
     fn clean(
         &mut self,
-        view: &mut TimedView,
-        fr: Frontiers<'_>,
+        view: &TimedView,
         store: &mut KeyedStore<Valuation, Box<dyn OverlapFreeSequencesPast>>,
         obs: &mut ObservationSequence,
     ) {
         if let Some(due) = self {
-            view.reread(fr, InputSet::ALPHA);
             due.clean(view, store, obs);
         }
     }
