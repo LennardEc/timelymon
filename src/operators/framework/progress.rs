@@ -36,6 +36,10 @@ pub(crate) trait Progress {
     );
     /// The times of the capabilities held.
     fn held(&self) -> impl Iterator<Item = &TDataTime>;
+    /// Whether any capability is held.
+    fn holds(&self) -> bool {
+        self.held().next().is_some()
+    }
 }
 
 /// The past operators' progress: the owed hulls (`PastHulls`), with the

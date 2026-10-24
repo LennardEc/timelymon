@@ -29,7 +29,11 @@ use crate::core::high_water::{DataInputs, HighWater, TimeInput};
 use crate::core::projection::{OutOfRange, Projection};
 use crate::core::run::Run;
 use crate::progress::frontiers::{Frontiers, InputSet, Port};
-use crate::operators::framework::{DatedOrder, EndPath, FromStart, RuleFloorProgress, SweepMode, TemporalOp, TimePath, WalkRule};
+use crate::operators::framework::{
+    DatedOrder, EndPath, EosGate, FromStart, RuleFloorProgress, SweepMode, TemporalOp, TimePath, Verdicts, VisitOrder,
+    WalkRule,
+};
+use crate::operators::future_temporal::until_family::Until;
 use crate::operators::future_temporal::eventually_family::Eventually;
 use crate::progress::output::OutputStage;
 use crate::progress::owed::{OwedSet, RuleFloor};
@@ -42,6 +46,17 @@ use crate::timeunits::TimeInterval;
 
 pub trait FutureOperators<'scope, T: Timestamp> {
     fn until_finite(
+        self,
+        rhs_stream: MonitorStream<'scope, T>,
+        time_stream: TimeStream<'scope, T>,
+        lhs_attrs: &Vec<String>,
+        rhs_attrs: &Vec<String>,
+        interval: TimeInterval,
+        options: OperatorOptions,
+    ) -> MonitorReturn<'scope, T>;
+
+    #[cfg(test)]
+    fn until_finite_legacy(
         self,
         rhs_stream: MonitorStream<'scope, T>,
         time_stream: TimeStream<'scope, T>,
@@ -133,6 +148,65 @@ pub trait FutureOperators<'scope, T: Timestamp> {
 
 impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTime> {
     fn until_finite(
+        self,
+        rhs_stream: MonitorStream<'scope, TDataTime>,
+        time_stream: TimeStream<'scope, TDataTime>,
+        lhs_attrs: &Vec<String>,
+        rhs_attrs: &Vec<String>,
+        interval: TimeInterval,
+        options: OperatorOptions,
+    ) -> MonitorReturn<'scope, TDataTime> {
+        let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
+        let rhs_key = Projection::new(rhs_index_location, rhs_attrs.len(), OutOfRange::Skip);
+        // tp = ts: the per-time-message sweep and the agenda that steers it
+        // are skipped (see `skipped_sweep`); test builds still run the sweep
+        // and check that it would not have changed a key. A timestamp is filed
+        // with the due windows after the sweep.
+        let sweep = if options.tp_eq_ts() { SweepMode::Identity { check: cfg!(test) } } else { SweepMode::Sweep };
+        let path = TimePath { dated: DatedOrder::AfterWalk, sweep, walk: WalkRule::FullAtZero };
+        // The due visit's conversions go out with the activation; at the end of
+        // the stream the parked betas left are converted before the downgrade,
+        // under the previous activation's owed set.
+        let end = EndPath { cut_at_ceiling: false, visit: VisitOrder::BeforeFlush, eos: EosGate::WhileHeld };
+        let obs = ObservationSequence::new(options.lookup());
+
+        let output_stream = self.future_ternary_frontier(
+            rhs_stream,
+            time_stream,
+            Pipeline,
+            Pipeline,
+            Pipeline,
+            "Until finite",
+            move |capability, _| {
+                let family = Until::new(interval, rhs_key);
+                let due = family.due();
+                let progress = RuleFloorProgress::new(capability, interval);
+                let mut op = TemporalOp::new("until_finite", family, due, path, end, obs, Verdicts, progress);
+                move |(time_input, time_frontier), (lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
+                    time_input.for_each_time(|time, data| {
+                        op.on_time(time.time(), TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))));
+                    });
+                    lhs_input.for_each_time(|time, data| {
+                        op.on_data(Port::Alpha, &time, data.flat_map(|d| d.drain(..)));
+                    });
+                    rhs_input.for_each_time(|time, data| {
+                        op.on_data(Port::Beta, &time, data.flat_map(|d| d.drain(..)));
+                    });
+                    op.end_activation(
+                        time_frontier.frontier(),
+                        &[lhs_frontier.frontier(), rhs_frontier.frontier()],
+                        |cap, part| output.session(cap).give_container(part),
+                    );
+                }
+            },
+        );
+
+        (rhs_attrs.clone(), output_stream)
+    }
+
+    /// The closure `until_finite` replaced, kept as its twin (`operators::twin`).
+    #[cfg(test)]
+    fn until_finite_legacy(
         self,
         rhs_stream: MonitorStream<'scope, TDataTime>,
         time_stream: TimeStream<'scope, TDataTime>,
@@ -1149,7 +1223,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         // and check that it would not have changed a key.
         let sweep = if options.tp_eq_ts() { SweepMode::Identity { check: cfg!(test) } } else { SweepMode::Sweep };
         let path = TimePath { dated: DatedOrder::BeforeWalk, sweep, walk: WalkRule::FullAtZero };
-        let end = EndPath { cut_at_ceiling: false };
+        let end = EndPath { cut_at_ceiling: false, visit: VisitOrder::AfterFlush, eos: EosGate::Never };
         let obs = ObservationSequence::new(options.lookup());
 
         let output_stream =
@@ -2287,7 +2361,7 @@ fn dedup_new_ranges(
 /// A new key of UNTIL (`until_finite`, `until_infinite`): these operators
 /// convert the parked betas left at the end of the stream, so a due-window
 /// visit converts a parked beta whose outcome is final instead of dropping it.
-fn flushing_until_key(interval: TimeInterval) -> Box<dyn OverlapFreePartialSequencesFuture> {
+pub(crate) fn flushing_until_key(interval: TimeInterval) -> Box<dyn OverlapFreePartialSequencesFuture> {
     let mut seq = init_overlap_free_partial_future(interval);
     seq.flushes_parked();
     seq
@@ -2297,9 +2371,9 @@ fn flushing_until_key(interval: TimeInterval) -> Box<dyn OverlapFreePartialSeque
 /// the verdicts each visit converts (`take_resolved`) join `resolved`, which
 /// the operator emits in the activation of the visit, before its owed set or
 /// held capability passes their time points.
-struct TakingResolved<'a> {
-    keys: &'a mut KeyedStore<Vec<Constant>, Box<dyn OverlapFreePartialSequencesFuture>>,
-    resolved: &'a mut Vec<(Valuation, Vec<Range<usize>>)>,
+pub(crate) struct TakingResolved<'a> {
+    pub(crate) keys: &'a mut KeyedStore<Vec<Constant>, Box<dyn OverlapFreePartialSequencesFuture>>,
+    pub(crate) resolved: &'a mut Vec<(Valuation, Vec<Range<usize>>)>,
 }
 
 impl DueStates<dyn OverlapFreePartialSequencesFuture> for TakingResolved<'_> {

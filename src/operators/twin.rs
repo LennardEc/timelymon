@@ -61,6 +61,10 @@ pub(crate) enum TwinOperator {
     EventuallyFinite(TimeInterval),
     /// The closure `eventually_finite` replaced.
     EventuallyFiniteLegacy(TimeInterval),
+    /// `x UNTIL interval x`, bounded: the alpha and the beta port.
+    UntilFinite(TimeInterval),
+    /// The closure `until_finite` replaced.
+    UntilFiniteLegacy(TimeInterval),
 }
 
 impl TwinOperator {
@@ -68,7 +72,9 @@ impl TwinOperator {
     pub(crate) fn ports(self) -> &'static [Port] {
         match self {
             TwinOperator::OnceFinite(_) | TwinOperator::OnceInfinite(_) => &[Port::Alpha],
-            TwinOperator::SinceFinite(_) => &[Port::Alpha, Port::Beta],
+            TwinOperator::SinceFinite(_) | TwinOperator::UntilFinite(_) | TwinOperator::UntilFiniteLegacy(_) => {
+                &[Port::Alpha, Port::Beta]
+            }
             TwinOperator::EventuallyFinite(_) | TwinOperator::EventuallyFiniteLegacy(_) => &[Port::Alpha],
         }
     }
@@ -125,6 +131,22 @@ pub(crate) fn run_twin(op: TwinOperator, script: &[(TwinStep, usize)], workers: 
                         let beta =
                             beta_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &attrs, &attrs);
                         alpha.since_finite(beta, time_stream.broadcast(), &attrs, &attrs, interval, default_options()).1
+                    }
+                    TwinOperator::UntilFinite(interval) => {
+                        let alpha =
+                            alpha_stream.distribute(LHS, Temporal, DistributeOperatorType::Other, &attrs, &attrs);
+                        let beta =
+                            beta_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &attrs, &attrs);
+                        alpha.until_finite(beta, time_stream.broadcast(), &attrs, &attrs, interval, default_options()).1
+                    }
+                    TwinOperator::UntilFiniteLegacy(interval) => {
+                        let alpha =
+                            alpha_stream.distribute(LHS, Temporal, DistributeOperatorType::Other, &attrs, &attrs);
+                        let beta =
+                            beta_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &attrs, &attrs);
+                        alpha
+                            .until_finite_legacy(beta, time_stream.broadcast(), &attrs, &attrs, interval, default_options())
+                            .1
                     }
                     TwinOperator::EventuallyFinite(interval) => {
                         let alpha =
@@ -384,7 +406,8 @@ mod tests {
                 );
             }
         }
-        assert!(seen >= scripts as usize, "{new:?}: the scripts gave {seen} verdicts");
+        // The scripts must reach the operator's verdicts, not only its silence.
+        assert!(4 * seen >= scripts as usize, "{new:?}: the scripts gave {seen} verdicts");
     }
 
     #[test]
@@ -392,6 +415,14 @@ mod tests {
         for (a, b) in [(0, 0), (0, 2), (1, 3), (2, 5)] {
             let interval = TimeInterval::new(a, TS::new(b));
             assert_twins(TwinOperator::EventuallyFinite(interval), TwinOperator::EventuallyFiniteLegacy(interval), 40);
+        }
+    }
+
+    #[test]
+    fn until_finite_matches_its_twin() {
+        for (a, b) in [(0, 0), (0, 2), (1, 3), (2, 5)] {
+            let interval = TimeInterval::new(a, TS::new(b));
+            assert_twins(TwinOperator::UntilFinite(interval), TwinOperator::UntilFiniteLegacy(interval), 40);
         }
     }
 

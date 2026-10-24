@@ -3,7 +3,10 @@
 use timely::dataflow::operators::{Capability, InputCapability};
 use timely::progress::frontier::AntichainRef;
 
-use super::{DatedOrder, DueVisits, EndPath, Family, Progress, Sink, SweepMode, TimePath, WalkRule};
+use super::{
+    DatedOrder, DueVisits, Emitted, EndPath, EosGate, Family, Progress, Sink, SweepMode, TimePath, VisitOrder,
+    WalkRule,
+};
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::past_temporal::past_operators::cut_above;
 use crate::operators::skipped_sweep::check_skipped_sweep;
@@ -33,6 +36,13 @@ pub(crate) struct TemporalOp<F: Family, K: Sink, P: Progress> {
     sink: K,
     stage: OutputStage,
     progress: P,
+}
+
+/// Every verdict of `emitted` into the sink.
+fn put_all<K: Sink>(sink: &mut K, stage: &mut OutputStage, obs: &ObservationSequence, emitted: Emitted) {
+    for (tuple, verdicts) in emitted {
+        sink.put(stage, obs, tuple, verdicts);
+    }
 }
 
 impl<F: Family, K: Sink, P: Progress> TemporalOp<F, K, P> {
@@ -91,14 +101,12 @@ impl<F: Family, K: Sink, P: Progress> TemporalOp<F, K, P> {
         };
         let TemporalOp { name, family, path, obs, store, due, sink, stage, .. } = self;
         if path.sweep == (SweepMode::Identity { check: true }) {
-            check_skipped_sweep(name, m, store.iter_mut(), |state| family.sweep(state, band.clone(), obs));
+            check_skipped_sweep(name, m, store.iter_mut(), |state| family.sweep(state, m, band.clone(), obs));
             return;
         }
         let visit = |key: &Valuation, state: &mut F::State| {
-            let verdicts = family.on_date(key, state, band.clone(), due, obs);
-            if !verdicts.is_empty() {
-                sink.put(stage, obs, key.clone(), verdicts);
-            }
+            let emitted = family.on_date(key, state, m, band.clone(), due, obs);
+            put_all(sink, stage, obs, emitted);
         };
         // A band from 0 visits every key in the map's order, one from above
         // 0 the keys the agenda files at its start or above; both pass over
@@ -124,26 +132,29 @@ impl<F: Family, K: Sink, P: Progress> TemporalOp<F, K, P> {
         self.progress.on_message(port, message);
         let TemporalOp { family, obs, store, due, sink, stage, .. } = self;
         for (tuple, ranges) in facts {
+            let key = family.store_key(port, &tuple);
             // The store files a new key at its slot, and refiles an existing
             // one whose slot the insert moved.
-            let verdicts = store.upsert(&tuple, || family.new_state(), |state, entry| {
-                family.on_fact(&tuple, state, entry, &ranges, due, obs)
+            let emitted = store.upsert(&key, || family.new_state(), |state, entry| {
+                family.on_fact(port, &key, &tuple, state, entry, ranges, due, obs)
             });
-            if !verdicts.is_empty() {
-                sink.put(stage, obs, tuple, verdicts);
-            }
+            put_all(sink, stage, obs, emitted);
         }
     }
 
     /// The end of an activation: what the sink releases, the ceiling cut, the
-    /// flush, the due visit, the downgrade last, and the checks.
+    /// flush and the due visit (in the operator's order), the end of the
+    /// stream, the downgrade last, and the checks.
     pub(crate) fn end_activation<'f>(
         &mut self,
         time: AntichainRef<'f, TDataTime>,
         data: &[AntichainRef<'f, TDataTime>],
-        give: impl FnMut(&Capability<TDataTime>, &mut Vec<TransmissionType>),
+        mut give: impl FnMut(&Capability<TDataTime>, &mut Vec<TransmissionType>),
     ) {
         self.sink.release(&mut self.stage, &self.obs, time);
+        if self.end.visit == VisitOrder::BeforeFlush {
+            self.visit(Frontiers { time, data });
+        }
         // An operator emits only at time points that exist: once the time
         // domain is closed, none above its ceiling.
         if self.end.cut_at_ceiling && !self.stage.is_empty() {
@@ -151,15 +162,31 @@ impl<F: Family, K: Sink, P: Progress> TemporalOp<F, K, P> {
                 self.stage.retain(|_, ranges| cut_above(ranges, ceiling));
             }
         }
-        self.progress.flush(&mut self.stage, give);
-        // Clean-up at the keys whose due window is settled; the agenda
-        // follows each visited key's slot.
-        self.view.reread(Frontiers { time, data }, F::INPUTS);
-        self.due.clean(&self.view, &mut self.store, &mut self.obs);
+        self.progress.flush(&mut self.stage, &mut give);
+        if self.end.visit == VisitOrder::AfterFlush {
+            self.visit(Frontiers { time, data });
+        }
+        // The end of the stream: what the keys still owe goes out under the
+        // capabilities the previous activation's owed set left, before the
+        // downgrade.
+        if self.end.eos == EosGate::WhileHeld && self.view.at_top() && self.progress.holds() {
+            let emitted = self.family.on_eos(&mut self.store, &mut self.obs);
+            put_all(&mut self.sink, &mut self.stage, &self.obs, emitted);
+            self.progress.flush(&mut self.stage, &mut give);
+        }
         self.progress.publish(time, data, &self.view, &mut self.obs);
         // Activation-end check: the agenda files each key at its slot.
         #[cfg(debug_assertions)]
         self.store.check_coherent(self.name);
         self.sink.check_held(self.progress.held());
+    }
+
+    /// The due visit: the keys whose due window the settled set covers; the
+    /// agenda follows each visited key's slot. The verdicts a visit converts
+    /// are staged.
+    fn visit(&mut self, fr: Frontiers<'_>) {
+        self.view.reread(fr, F::INPUTS);
+        let emitted = self.due.clean(&self.view, &mut self.store, &mut self.obs);
+        put_all(&mut self.sink, &mut self.stage, &self.obs, emitted);
     }
 }

@@ -15,10 +15,10 @@ use crate::operators::data_structures::overlap_free_sequences::future_eventually
 };
 use crate::operators::due_clean::{DueClean, HistoryCut};
 use crate::operators::due_windows::{DueWindows, OpenHistory};
-use crate::operators::framework::{DueVisits, Family};
+use crate::operators::framework::{emitted, DueVisits, Emitted, Family};
 use crate::operators::future_temporal::eventually_due::{file_or_lower, window_marks};
 use crate::operators::future_temporal::future_shared_functionalities::eventually_message_selector;
-use crate::progress::frontiers::InputSet;
+use crate::progress::frontiers::{InputSet, Port};
 use crate::progress::settled::TimedView;
 use crate::progress::time_message::TimeMessage;
 use crate::state::store::{Entry, KeyedStore};
@@ -44,6 +44,7 @@ impl Eventually {
 
 impl Family for Eventually {
     type State = Box<dyn OverlapFreeSequencesFuture>;
+    type Swept = Range<usize>;
     type Due = DueWindows<OpenHistory>;
     /// The settled set of the time input and the data input.
     const INPUTS: InputSet = InputSet::ALPHA;
@@ -62,10 +63,11 @@ impl Family for Eventually {
         &self,
         key: &Valuation,
         state: &mut Self::State,
+        _m: &TimeMessage,
         band: Range<usize>,
         due: &mut Self::Due,
         obs: &mut ObservationSequence,
-    ) -> Vec<Range<usize>> {
+    ) -> Emitted {
         let marks = window_marks(state.as_ref());
         let verdicts = state.update(obs, band);
         // An update can place a parked beta ahead of the key's first run: the
@@ -76,24 +78,32 @@ impl Family for Eventually {
         if self.parks {
             due.history_mut().parked.note(key, state.as_ref(), obs);
         }
-        verdicts
+        emitted(key, verdicts)
     }
 
-    fn sweep(&self, state: &mut Self::State, band: Range<usize>, obs: &mut ObservationSequence) -> Vec<Range<usize>> {
+    fn sweep(
+        &self,
+        state: &mut Self::State,
+        _m: &TimeMessage,
+        band: Range<usize>,
+        obs: &mut ObservationSequence,
+    ) -> Vec<Range<usize>> {
         state.update(obs, band)
     }
 
     fn on_fact(
         &self,
+        _port: Port,
         key: &Valuation,
+        _tuple: &Valuation,
         state: &mut Self::State,
         entry: Entry,
-        ranges: &Vec<TransmissionRange>,
+        ranges: Vec<TransmissionRange>,
         due: &mut Self::Due,
         obs: &mut ObservationSequence,
-    ) -> Vec<Range<usize>> {
+    ) -> Emitted {
         let marks = window_marks(state.as_ref());
-        let verdicts = state.insert_betas(ranges, obs);
+        let verdicts = state.insert_betas(&ranges, obs);
         // A new key is filed under its first run's window; an older beta can
         // arrive after the key was filed and lowers it.
         if entry == Entry::New || window_marks(state.as_ref()) != marks {
@@ -102,7 +112,7 @@ impl Family for Eventually {
         if self.parks {
             due.history_mut().parked.note(key, state.as_ref(), obs);
         }
-        verdicts
+        emitted(key, verdicts)
     }
 }
 
@@ -128,8 +138,9 @@ impl DueVisits<Box<dyn OverlapFreeSequencesFuture>> for DueWindows<OpenHistory> 
         view: &TimedView,
         store: &mut KeyedStore<Valuation, Box<dyn OverlapFreeSequencesFuture>>,
         obs: &mut ObservationSequence,
-    ) {
+    ) -> Emitted {
         DueWindows::clean(self, view, store, obs);
         debug_assert_eq!(self.len(), store.len(), "due windows: key count desync");
+        Vec::new()
     }
 }

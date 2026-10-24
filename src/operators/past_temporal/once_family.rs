@@ -15,11 +15,11 @@ use crate::operators::data_structures::observation_sequence::ObservationSequence
 use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::{
     init_overlap_free_past_once, OverlapFreeSequencesPast,
 };
-use crate::operators::framework::{DueVisits, Family};
+use crate::operators::framework::{emitted, DueVisits, Emitted, Family};
 use crate::operators::past_temporal::once_due::{self, OnceDue};
 use crate::operators::past_temporal::past_operators::insert_once_record;
 use crate::operators::past_temporal::past_shared_functionalities::once_message_selector;
-use crate::progress::frontiers::InputSet;
+use crate::progress::frontiers::{InputSet, Port};
 use crate::progress::settled::TimedView;
 use crate::progress::time_message::TimeMessage;
 use crate::state::store::{Entry, KeyedStore};
@@ -40,6 +40,7 @@ impl Once {
 
 impl Family for Once {
     type State = Box<dyn OverlapFreeSequencesPast>;
+    type Swept = Range<usize>;
     type Due = Option<OnceDue>;
     /// The settled set of the time input and the data input.
     const INPUTS: InputSet = InputSet::ALPHA;
@@ -68,47 +69,56 @@ impl Family for Once {
         &self,
         key: &Valuation,
         state: &mut Self::State,
+        _m: &TimeMessage,
         band: Range<usize>,
         due: &mut Self::Due,
         obs: &mut ObservationSequence,
-    ) -> Vec<Range<usize>> {
+    ) -> Emitted {
         let Some(due) = due else {
-            return state.update(obs, band);
+            return emitted(key, state.update(obs, band));
         };
         let before = once_due::mark(state.as_ref());
         let verdicts = state.update(obs, band);
         // Placing a parked beta can start a run ahead of the key's first.
         due.touched(key, before, state.as_ref(), obs);
-        verdicts
+        emitted(key, verdicts)
     }
 
-    fn sweep(&self, state: &mut Self::State, band: Range<usize>, obs: &mut ObservationSequence) -> Vec<Range<usize>> {
+    fn sweep(
+        &self,
+        state: &mut Self::State,
+        _m: &TimeMessage,
+        band: Range<usize>,
+        obs: &mut ObservationSequence,
+    ) -> Vec<Range<usize>> {
         state.update(obs, band)
     }
 
     fn on_fact(
         &self,
+        _port: Port,
         key: &Valuation,
+        _tuple: &Valuation,
         state: &mut Self::State,
         entry: Entry,
-        ranges: &Vec<TransmissionRange>,
+        ranges: Vec<TransmissionRange>,
         due: &mut Self::Due,
         obs: &mut ObservationSequence,
-    ) -> Vec<Range<usize>> {
+    ) -> Emitted {
         if let Some(clock) = &self.clock {
-            state.set_max_tp(max(clock.highest().unwrap_or(0), get_last_elem(ranges)));
+            state.set_max_tp(max(clock.highest().unwrap_or(0), get_last_elem(&ranges)));
         }
         let Some(due) = due else {
-            return insert_once_record(state.as_mut(), self.interval, ranges, obs);
+            return emitted(key, insert_once_record(state.as_mut(), self.interval, &ranges, obs));
         };
         let before = once_due::mark(state.as_ref());
-        let verdicts = state.insert_betas(ranges, obs);
+        let verdicts = state.insert_betas(&ranges, obs);
         match entry {
             Entry::New => due.file(key.clone(), state.as_ref(), obs),
             // An older beta can arrive after the key was filed.
             Entry::Existing => due.touched(key, before, state.as_ref(), obs),
         }
-        verdicts
+        emitted(key, verdicts)
     }
 }
 
@@ -136,9 +146,10 @@ impl DueVisits<Box<dyn OverlapFreeSequencesPast>> for Option<OnceDue> {
         view: &TimedView,
         store: &mut KeyedStore<Valuation, Box<dyn OverlapFreeSequencesPast>>,
         obs: &mut ObservationSequence,
-    ) {
+    ) -> Emitted {
         if let Some(due) = self {
             due.clean(view, store, obs);
         }
+        Vec::new()
     }
 }

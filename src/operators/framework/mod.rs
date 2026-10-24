@@ -19,7 +19,7 @@ pub(crate) mod family;
 pub(crate) mod progress;
 pub(crate) mod temporal;
 
-pub(crate) use family::{DueVisits, Family, FromStart, Sink, Verdicts};
+pub(crate) use family::{emitted, DueVisits, Emitted, Family, FromStart, Sink, Verdicts};
 pub(crate) use progress::{HullsProgress, Progress, RuleFloorProgress};
 pub(crate) use temporal::TemporalOp;
 
@@ -68,10 +68,32 @@ impl TimePath {
     }
 }
 
+/// Where in the end of an activation the due visit runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum VisitOrder {
+    /// Before the flush, so the verdicts the visits convert go out in this
+    /// activation (UNTIL).
+    BeforeFlush,
+    /// After the flush.
+    AfterFlush,
+}
+
+/// What the end of the stream does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EosGate {
+    /// Nothing beyond the activation's own steps.
+    Never,
+    /// Once every input is at the top, while capabilities are still held, the
+    /// family's `on_eos` verdicts go out, before the downgrade.
+    WhileHeld,
+}
+
 /// The end of an activation's values.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct EndPath {
     /// Verdicts above the time domain's ceiling go before the flush (a
     /// bounded window that answers by arithmetic answers past the trace).
     pub cut_at_ceiling: bool,
+    pub visit: VisitOrder,
+    pub eos: EosGate,
 }

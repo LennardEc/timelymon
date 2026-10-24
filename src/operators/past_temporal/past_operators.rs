@@ -26,7 +26,9 @@ use crate::operators::data_structures::types::CleanUp;
 use crate::operators::data_structures::types::CleanUp::Keep;
 use crate::operators::non_temporal_shared_functions::{get_common_variables, split_keys};
 use crate::operators::operator_templates::past_operators_template::PastOperatorsTemplate;
-use crate::operators::framework::{DatedOrder, EndPath, HullsProgress, SweepMode, TemporalOp, TimePath, Verdicts, WalkRule};
+use crate::operators::framework::{
+    DatedOrder, EndPath, EosGate, HullsProgress, SweepMode, TemporalOp, TimePath, Verdicts, VisitOrder, WalkRule,
+};
 use crate::operators::past_temporal::once_due::{self, OnceDue};
 use crate::operators::past_temporal::once_family::Once;
 use crate::operators::due_windows::reach::moved_down;
@@ -1800,7 +1802,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         // cut) answers for the time points after the trace too; its consumer
         // discards those, and the owed set, cut at the ceiling, holds no
         // capability for them.
-        let end = EndPath { cut_at_ceiling: true };
+        let end = EndPath { cut_at_ceiling: true, visit: VisitOrder::AfterFlush, eos: EosGate::Never };
         let obs = ObservationSequence::new(options.lookup());
         // The summary of each input, and how the data port is covered.
         //
@@ -1907,7 +1909,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         // is swept and the store keeps no agenda; nothing is ever expirable,
         // so there are no due windows.
         let path = TimePath { dated: DatedOrder::BeforeWalk, sweep: SweepMode::Sweep, walk: WalkRule::FullAlways };
-        let end = EndPath { cut_at_ceiling: false };
+        let end = EndPath { cut_at_ceiling: false, visit: VisitOrder::AfterFlush, eos: EosGate::Never };
         let obs = ObservationSequence::new(options.lookup().in_trace());
         // The summary of each input and the role of the data port; see
         // `once_finite`.
