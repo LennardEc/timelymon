@@ -605,7 +605,7 @@ mod tests {
         assert_eq!(domain("claims_only.csv", ">ELAPSED 1<\n"), Err("the trace has no fact or timestamp lines".into()));
         // a timestamp line names its time point as a fact line does
         let stamped = "tp=2, ts=2\nA, tp=3, ts=3, x0=1\ntp=5, ts=5\n>ELAPSED 4<\n";
-        assert_eq!(domain("stamped.csv", stamped), Ok((2, 5)));
+        assert_eq!(domain("stamped_domain.csv", stamped), Ok((2, 5)));
         assert_eq!(domain("stamped_only.csv", "tp=2, ts=2\n"), Ok((2, 2)));
         assert_eq!(domain("stamped_off.csv", "A, tp=3, ts=3, x0=1\ntp=4, ts=5\n"), Err("tp 4 has timestamp 5".into()));
     }
