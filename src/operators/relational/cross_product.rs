@@ -4,8 +4,8 @@
 //! An activation joins each arriving tuple with the other side's tuples at
 //! the same time point (both sides keep their tuples per time point,
 //! `TpStash`, which also dedups), sends the time points joined in it sorted
-//! and merged per valuation under the owed set, cleans both stashes below
-//! where both inputs have passed, and publishes last what it still owes: the
+//! and merged per valuation under the owed set, forgets every time point
+//! both inputs have settled, and publishes last what it still owes: the
 //! complement of what both inputs have settled (`relational_owed`), or on the
 //! cycle `downgrade_letpast_relational`'s, which also reads the time input for
 //! the time domain's bound.
@@ -16,11 +16,12 @@ use timely::progress::frontier::AntichainRef;
 
 use crate::core::high_water::{EmittedHighs, HighWater, TimeInput};
 use crate::core::run::RunSet;
+use crate::building_blocks::progress_data_structures::tp_notifier::TpNotifier;
 use crate::core::tp_stash::TpStash;
 use crate::dataflow_constructor::dataflow_constructor::{MonitorStream, TimeStream};
 use crate::operators::data_structures::satisfaction_sequence::anti_satisfaction_sequence::AntiSatisfactionSequenceAlpha;
 use crate::operators::operator_templates::past_operators_template::PastOperatorsTemplate;
-use crate::operators::relational::relational_operators::{cross_stash_bound, downgrade_letpast_relational, relational_owed};
+use crate::operators::relational::relational_operators::{downgrade_letpast_relational, relational_owed};
 use crate::progress::frontiers::time_domain_ceiling;
 use crate::progress::output::OutputStage;
 use crate::progress::owed::OwedSet;
@@ -84,8 +85,9 @@ pub(crate) struct CrossProduct {
     rhs: TpStash<Valuation>,
     /// The time points joined in this activation.
     results: OutputStage,
-    /// Where both stashes are cleaned below.
-    cleaned_up_to: usize,
+    /// The time points either stash holds, each forgotten once both inputs
+    /// have settled it.
+    stashed: TpNotifier,
     /// The highest time point it has emitted, its end of stream.
     high: HighWater<EmittedHighs>,
     /// On the cycle, the highest time point the time input delivered: the
@@ -111,7 +113,7 @@ impl CrossProduct {
             lhs: TpStash::new(0),
             rhs: TpStash::new(0),
             results: OutputStage::with_capacity(8),
-            cleaned_up_to: 0,
+            stashed: TpNotifier::default(),
             high: HighWater::default(),
             named: on_cycle.then(HighWater::default),
             data: SettledView::new(),
@@ -135,6 +137,7 @@ impl CrossProduct {
         for (lhs_key, ranges) in facts {
             for tp in ranges.iter().flat_map(TransmissionRange::points) {
                 if self.lhs.insert(tp, lhs_key.clone()) {
+                    self.stashed.notify_at(tp);
                     if let Some(rhs_vals) = self.rhs.get(tp) {
                         for rhs in rhs_vals {
                             let mut x = lhs_key.clone();
@@ -153,6 +156,7 @@ impl CrossProduct {
         for (rhs_key, ranges) in facts {
             for tp in ranges.iter().flat_map(TransmissionRange::points) {
                 if self.rhs.insert(tp, rhs_key.clone()) {
+                    self.stashed.notify_at(tp);
                     if let Some(lhs_vals) = self.lhs.get(tp) {
                         for lhs in lhs_vals {
                             let mut x = lhs.clone();
@@ -190,18 +194,17 @@ impl CrossProduct {
             }
             self.results.flush_partitioned(&self.caps, give);
         }
-        // GC: an entry at time-point tp is only read, or dedup-written, by
-        // messages whose payload contains tp, and a message's timely time is
-        // the minimum tp of its payload. Once both input frontiers have passed
-        // `bound`, no message can carry any tp < bound, so entries strictly
-        // below it are dead. Entries at exactly the frontier stay: data at
-        // that time can still arrive.
-        if let Some(bound) = cross_stash_bound(lhs, rhs) {
-            if bound > self.cleaned_up_to {
-                self.lhs.retain_from(bound);
-                self.rhs.retain_from(bound);
-                self.cleaned_up_to = bound;
-            }
+        // GC: an entry at time point tp is only read, or dedup-written, by a
+        // message whose payload holds tp, and an input's frontier covers
+        // every time point a message can still carry. Once both inputs have
+        // settled tp, its entries are dead: above a live island too, as the
+        // source forgets its dedup records.
+        if self.stashed.has_pending() {
+            let (lhs, rhs) = (&mut self.lhs, &mut self.rhs);
+            self.stashed.for_each_settled(&self.data, |tp| {
+                lhs.remove(tp);
+                rhs.remove(tp);
+            });
         }
         // Last statement on purpose: every emission above minted from the
         // pre-downgrade set. Owed = complement of the settled INTERSECTION of

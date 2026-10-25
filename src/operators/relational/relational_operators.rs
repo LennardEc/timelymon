@@ -1,3 +1,4 @@
+#[cfg(test)]
 use crate::types::FrontierScalar;
 #[cfg(test)]
 use timely::progress::frontier::AntichainRef;
@@ -27,7 +28,6 @@ use crate::operators::relational::relational_operators::JoinWithSide::Lhs;
 use crate::parser::formula_syntax_tree::Constant;
 use crate::types::TDataTime::{TimePoint, Top};
 use crate::types::{OperatorOptions, TDataTime, TransmissionRange, Valuation};
-use std::cmp::min;
 use std::collections::hash_map::Entry;
 use crate::building_blocks::fast_hash::FastMap as HashMap;
 use crate::core::projection::{KeySplit, OutOfRange, Projection};
@@ -738,57 +738,6 @@ pub(crate) fn join_with_stash(
         res
     } else {
         vec![]
-    }
-}
-
-/// The time point below which a cross product's stashes are dead: an entry
-/// at tp is read, or dedup-written, only by a message whose payload holds tp,
-/// and a message's time is the least time point of its payload. The lesser
-/// of the two frontiers' floors (`FrontierScalar::scalar`). A drained input
-/// carries nothing more and bounds nothing, so the other's frontier alone
-/// does, and once both have drained every entry is dead (`usize::MAX`).
-/// `None` while a frontier holds only `Top`.
-pub(crate) fn cross_stash_bound(
-    lhs: timely::progress::frontier::AntichainRef<'_, TDataTime>,
-    rhs: timely::progress::frontier::AntichainRef<'_, TDataTime>,
-) -> Option<usize> {
-    let passed = |f: timely::progress::frontier::AntichainRef<'_, TDataTime>| {
-        if f.is_empty() {
-            return Some(usize::MAX);
-        }
-        match f.scalar() {
-            Some(TimePoint(tp)) => Some(tp.clone()),
-            _ => None,
-        }
-    };
-    Some(min(passed(lhs)?, passed(rhs)?))
-}
-
-#[cfg(test)]
-mod cross_stash_bound_tests {
-    use super::cross_stash_bound;
-    use crate::types::TDataTime::{self, Interval, TimePoint, Top};
-    use timely::progress::Antichain;
-
-    fn bound(lhs: &[TDataTime], rhs: &[TDataTime]) -> Option<usize> {
-        let (lhs, rhs) = (Antichain::from(lhs.to_vec()), Antichain::from(rhs.to_vec()));
-        cross_stash_bound(lhs.borrow(), rhs.borrow())
-    }
-
-    /// Two frontiers bound at the lesser floor (an interval at its first time
-    /// point); a drained input leaves the other to bound alone, and two
-    /// drained inputs bound nothing below the top of the domain. Before, a
-    /// drained input stopped every clean-up of both stashes for good. A
-    /// frontier of `Top` alone bounds nothing, as before.
-    #[test]
-    fn a_drained_input_leaves_the_other_to_bound_the_stashes() {
-        assert_eq!(bound(&[TimePoint(7)], &[TimePoint(4)]), Some(4));
-        assert_eq!(bound(&[], &[TimePoint(4)]), Some(4));
-        assert_eq!(bound(&[TimePoint(7)], &[]), Some(7));
-        assert_eq!(bound(&[], &[]), Some(usize::MAX));
-        assert_eq!(bound(&[Top], &[TimePoint(4)]), None);
-        assert_eq!(bound(&[Interval(3, 5)], &[TimePoint(4)]), Some(3));
-        assert_eq!(bound(&[], &[Top]), None);
     }
 }
 

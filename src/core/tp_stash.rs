@@ -2,8 +2,8 @@
 //! a repeated fact goes out once, and a cross product's tuples of each side,
 //! which the other side's tuples at the same time point combine with. The
 //! entries of a time point go when the operator knows nothing can arrive
-//! there any more: the source removes each settled time point, a cross
-//! product every time point below both inputs' frontiers.
+//! there any more: the source removes each time point its input has
+//! settled, a cross product each one both its inputs have.
 
 use crate::building_blocks::fast_hash::{FastMap, FastSet};
 use std::collections::hash_map::Entry;
@@ -65,11 +65,6 @@ impl<T: Hash + Eq + Clone> TpStash<T> {
     pub fn remove(&mut self, tp: usize) {
         self.by_tp.remove(&tp);
     }
-
-    /// Forgets the items of every time point below `bound`.
-    pub fn retain_from(&mut self, bound: usize) {
-        self.by_tp.retain(|tp, _| *tp >= bound);
-    }
 }
 
 #[cfg(test)]
@@ -77,8 +72,8 @@ mod tests {
     use super::TpStash;
     use crate::building_blocks::fast_hash::{FastMap, FastSet};
 
-    /// The stash against the maps of sets it replaces, on a script of inserts,
-    /// removes and cuts, for both capacities in use: `insert` against the
+    /// The stash against the maps of sets it replaces, on a script of inserts
+    /// and removes, for both capacities in use: `insert` against the
     /// cross products', which insert every item (a full set grows on an item
     /// it holds, and reorders), `insert_new` against the source's, which
     /// looks first. The same answers, and every time point's set iterates in
@@ -99,17 +94,11 @@ mod tests {
             for _ in 0..5_000 {
                 let tp = rng(40) as usize;
                 match rng(10) {
-                    0 => {
+                    0 | 1 => {
                         cross.remove(tp);
                         source.remove(tp);
                         cross_map.remove(&tp);
                         source_map.remove(&tp);
-                    }
-                    1 => {
-                        cross.retain_from(tp);
-                        source.retain_from(tp);
-                        cross_map.retain(|t, _| *t >= tp);
-                        source_map.retain(|t, _| *t >= tp);
                     }
                     _ => {
                         let item = rng(30) as u32;
