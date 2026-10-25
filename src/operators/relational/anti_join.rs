@@ -1,11 +1,12 @@
 //! `AntiJoin`: an anti-join, `A AND NOT B`, as a type.
 //!
 //! An activation reads the negated side's settled set, takes the alphas (each
-//! anti-joined against what the betas say now and sent at once, unstaged:
-//! staging would merge a tuple's adjacent ranges) and the betas, releases the
+//! anti-joined against what the betas say now) and the betas, releases the
 //! parked alphas a change of the negated side lets go (`ParkedAlphas`), cleans
 //! each side at its own cut, unparks every alpha at the end of both inputs,
-//! and publishes last what it still owes. The store is one part that differs
+//! sends the activation's verdicts in one batch, and publishes last what it
+//! still owes. The batch keeps each verdict as it was computed, unstaged:
+//! staging would merge a tuple's adjacent ranges. The store is one part that differs
 //! (`AntiStash`): the alphas and betas in maps of their own, keyed apart
 //! (`KeyedHalves`), or both halves of a key in one entry when the attributes
 //! match (`PairedHalves`). Where the operator sits is the other (`Place`):
@@ -318,11 +319,7 @@ pub(crate) fn anti_join_stream<'scope, St: AntiStash + 'static>(
         let mut op = AntiJoin::new(capability, stash, &option);
         move |(lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
             op.begin(rhs_frontier.frontier());
-            lhs_input.for_each_time(|time, data| {
-                op.on_alpha(time.time(), data.flat_map(|d| d.drain(..)), |cap, part| {
-                    output.session(cap).give_container(part)
-                });
-            });
+            lhs_input.for_each_time(|time, data| op.on_alpha(time.time(), data.flat_map(|d| d.drain(..))));
             rhs_input.for_each_time(|time, data| op.on_beta(time.time(), data.flat_map(|d| d.drain(..))));
             op.end_activation(lhs_frontier.frontier(), rhs_frontier.frontier(), None, |cap, part| {
                 output.session(cap).give_container(part)
@@ -355,11 +352,7 @@ pub(crate) fn anti_join_let_past_stream<'scope, St: AntiStash + 'static>(
             move |(time_input, time_frontier), (lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
                 op.begin(rhs_frontier.frontier());
                 time_input.for_each_time(|time, data| op.on_time(time.time(), data.flat_map(|d| d.drain(..))));
-                lhs_input.for_each_time(|time, data| {
-                    op.on_alpha(time.time(), data.flat_map(|d| d.drain(..)), |cap, part| {
-                        output.session(cap).give_container(part)
-                    });
-                });
+                lhs_input.for_each_time(|time, data| op.on_alpha(time.time(), data.flat_map(|d| d.drain(..))));
                 rhs_input.for_each_time(|time, data| op.on_beta(time.time(), data.flat_map(|d| d.drain(..))));
                 op.end_activation(
                     lhs_frontier.frontier(),
@@ -420,7 +413,9 @@ pub(crate) struct AntiJoin<St: AntiStash> {
     beta_scalar: Option<TDataTime>,
     owed: OwedSet,
     caps: CapabilitySet<TDataTime>,
-    /// Sends each tuple's verdicts as they are computed (see the module doc).
+    /// The activation's verdicts, in the order they were computed, sent
+    /// unmerged at its end (see the module doc).
+    verdicts: Vec<TransmissionType>,
     stage: OutputStage,
 }
 
@@ -451,6 +446,7 @@ impl<St: AntiStash> AntiJoin<St> {
             beta_scalar: None,
             owed: OwedSet::default(),
             caps: CapabilitySet::from_elem(capability),
+            verdicts: Vec::new(),
             stage: OutputStage::default(),
         }
     }
@@ -480,14 +476,9 @@ impl<St: AntiStash> AntiJoin<St> {
         }
     }
 
-    /// The alphas of a message at `time`, each anti-joined and sent at once.
-    pub(crate) fn on_alpha(
-        &mut self,
-        time: &TDataTime,
-        facts: impl Iterator<Item = TransmissionType>,
-        mut give: impl FnMut(&Capability<TDataTime>, &mut Vec<TransmissionType>),
-    ) {
-        let AntiJoin { stash, place, parked, set_release, cleaners, notifier, beta_settled, beta_scalar, caps, stage, .. } =
+    /// The alphas of a message at `time`, each anti-joined.
+    pub(crate) fn on_alpha(&mut self, time: &TDataTime, facts: impl Iterator<Item = TransmissionType>) {
+        let AntiJoin { stash, place, parked, set_release, cleaners, notifier, beta_settled, beta_scalar, verdicts, .. } =
             self;
         let frontier = if *set_release {
             BetaFrontierInfo::Elapsed(beta_settled.as_slice())
@@ -498,7 +489,7 @@ impl<St: AntiStash> AntiJoin<St> {
         for (tuple, ranges) in facts {
             let joined = stash.insert_alpha(&tuple, ranges, filed.then_some(&mut *parked), frontier, &mut cleaners[0]);
             if !joined.is_empty() {
-                stage.send_now(caps, [(tuple, joined)], &mut give);
+                verdicts.push((tuple, joined));
             }
         }
         notifier.notify_at(time);
@@ -516,8 +507,8 @@ impl<St: AntiStash> AntiJoin<St> {
 
     /// The end of an activation: the parked alphas the negated side lets go,
     /// the clean-up, the stamps both inputs have passed, everything at the end
-    /// of both inputs, and the owed set last. `time` is the time frontier, on
-    /// the cycle only.
+    /// of both inputs, the activation's verdicts, and the owed set last.
+    /// `time` is the time frontier, on the cycle only.
     pub(crate) fn end_activation(
         &mut self,
         alpha: AntichainRef<'_, TDataTime>,
@@ -525,12 +516,13 @@ impl<St: AntiStash> AntiJoin<St> {
         time: Option<AntichainRef<'_, TDataTime>>,
         mut give: impl FnMut(&Capability<TDataTime>, &mut Vec<TransmissionType>),
     ) {
-        let AntiJoin { stash, place, parked, cleaners, notifier, high, data, beta_settled, beta_scalar, owed, caps, stage, .. } =
-            self;
+        let AntiJoin {
+            stash, place, parked, cleaners, notifier, high, data, beta_settled, beta_scalar, owed, caps, verdicts, stage, ..
+        } = self;
         data.reread([alpha, beta]);
         let settled = beta_settled.as_slice();
         if parked.advance(settled, beta_scalar.clone()) {
-            let send = |key: Valuation, joined: Vec<TransmissionRange>| stage.send_now(caps, [(key, joined)], &mut give);
+            let send = |key: Valuation, joined: Vec<TransmissionRange>| verdicts.push((key, joined));
             match place {
                 // Only the keys with an alpha parked inside a region the change
                 // newly settles have anything to release, plus the keys parked
@@ -547,7 +539,10 @@ impl<St: AntiStash> AntiJoin<St> {
         stash.clean(cuts, cleaners);
         notifier.for_each(data, |lo| high.observe(lo));
         if data.at_top() {
-            stash.unpark_all(parked.release_info(settled), |key, joined| stage.send_now(caps, [(key, joined)], &mut give));
+            stash.unpark_all(parked.release_info(settled), |key, joined| verdicts.push((key, joined)));
+        }
+        if !verdicts.is_empty() {
+            stage.send_now(caps, verdicts.drain(..), &mut give);
         }
         // Last, so every emission above minted from the pre-downgrade set.
         // With both inputs drained the owed set is empty and the capability set
