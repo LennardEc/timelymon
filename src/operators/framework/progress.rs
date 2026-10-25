@@ -655,3 +655,69 @@ impl Progress for LetPastProgress {
         &self.caps
     }
 }
+
+/// A past aggregation's progress, by its place: the owed hulls off the
+/// LETPAST cycle, the LETPAST progress on it.
+pub(crate) enum PastAggregationProgress {
+    Hulls(HullsProgress),
+    LetPast(LetPastProgress),
+}
+
+impl Progress for PastAggregationProgress {
+    fn on_time(&mut self, lo: usize, hi: usize) {
+        match self {
+            PastAggregationProgress::Hulls(p) => p.on_time(lo, hi),
+            PastAggregationProgress::LetPast(p) => p.on_time(lo, hi),
+        }
+    }
+
+    fn on_message(&mut self, port: Port, message: &InputCapability<TDataTime>) {
+        match self {
+            PastAggregationProgress::Hulls(p) => p.on_message(port, message),
+            PastAggregationProgress::LetPast(p) => p.on_message(port, message),
+        }
+    }
+
+    fn cycle_release<'f>(
+        &mut self,
+        time: AntichainRef<'f, TDataTime>,
+        data: &[AntichainRef<'f, TDataTime>],
+        pending: Option<usize>,
+        obs: &mut ObservationSequence,
+    ) -> Option<usize> {
+        match self {
+            PastAggregationProgress::Hulls(p) => p.cycle_release(time, data, pending, obs),
+            PastAggregationProgress::LetPast(p) => p.cycle_release(time, data, pending, obs),
+        }
+    }
+
+    fn flush(&self, stage: &mut OutputStage, give: impl FnMut(&Capability<TDataTime>, &mut Vec<TransmissionType>)) {
+        match self {
+            PastAggregationProgress::Hulls(p) => p.flush(stage, give),
+            PastAggregationProgress::LetPast(p) => p.flush(stage, give),
+        }
+    }
+
+    fn publish<'f>(
+        &mut self,
+        time: AntichainRef<'f, TDataTime>,
+        data: &[AntichainRef<'f, TDataTime>],
+        view: &TimedView,
+        clocks: &Clocks,
+        pending: Option<usize>,
+        released: Vec<Run>,
+        obs: &mut ObservationSequence,
+    ) {
+        match self {
+            PastAggregationProgress::Hulls(p) => p.publish(time, data, view, clocks, pending, released, obs),
+            PastAggregationProgress::LetPast(p) => p.publish(time, data, view, clocks, pending, released, obs),
+        }
+    }
+
+    fn held(&self) -> &CapabilitySet<TDataTime> {
+        match self {
+            PastAggregationProgress::Hulls(p) => p.held(),
+            PastAggregationProgress::LetPast(p) => p.held(),
+        }
+    }
+}

@@ -219,7 +219,7 @@ pub(crate) fn run_twin(op: TwinOperator, script: &[(TwinStep, usize)], workers: 
                         let beta = beta.distribute_agg(RHS, &attrs, &attrs, &vec![]);
                         let (r, x) = ("r".to_string(), "x".to_string());
                         let (options, time) = (on_the_cycle(ports), time_stream.broadcast());
-                        let out = alpha.since_agg_let_past(beta, time, &attrs, &attrs, interval, options, agg, r, x, vec![]).1;
+                        let out = alpha.since_agg(beta, time, &attrs, &attrs, interval, options, agg, r, x, vec![]).1;
                         closed_on_itself(out, handle)
                     }
                     TwinOperator::OnceAgg(interval, agg) => {
@@ -234,7 +234,7 @@ pub(crate) fn run_twin(op: TwinOperator, script: &[(TwinStep, usize)], workers: 
                         drop(beta_stream);
                         let (r, x) = ("r".to_string(), "x".to_string());
                         let options = on_the_cycle(&[Port::Alpha]);
-                        let out = alpha.once_agg_let_past(time_stream.broadcast(), &attrs, interval, options, agg, r, x, vec![]).1;
+                        let out = alpha.once_agg(time_stream.broadcast(), &attrs, interval, options, agg, r, x, vec![]).1;
                         closed_on_itself(out, handle)
                     }
                     TwinOperator::UntilAgg(interval, agg) => {

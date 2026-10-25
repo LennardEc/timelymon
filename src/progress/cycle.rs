@@ -452,8 +452,8 @@ mod tests {
     use timely::progress::Antichain;
 
     /// The four LETPAST end-of-input blocks' readings, frozen: the safe and
-    /// feedback frontier lists split per site (past since_agg_let_past and
-    /// once_agg_let_past put time among the safe inputs, the relational
+    /// feedback frontier lists split per site (the SINCE and ONCE aggregations
+    /// on the cycle put time among the safe inputs, the relational
     /// twins leave it out), and the safe floor and loop floor through
     /// `settled_floor`.
     struct Frozen {
@@ -517,12 +517,13 @@ mod tests {
     }
 
     /// Every on-cycle combination of the binary operators (time safe, as in
-    /// since_agg_let_past, and time in neither set, as in the relational
-    /// twins) over every triple of frontiers of at most one element on 0..=5,
-    /// the empty one and `{Top}` included, and over every pair of data
-    /// frontiers of at most two elements on 0..=4 with two time frontiers;
-    /// and the unary once_agg_let_past (time safe, the data port on or off
-    /// the cycle) over every pair of at most two elements on 0..=4.
+    /// the SINCE aggregation on the cycle, and time in neither set, as in the
+    /// relational twins) over every triple of frontiers of at most one element
+    /// on 0..=5, the empty one and `{Top}` included, and over every pair of
+    /// data frontiers of at most two elements on 0..=4 with two time
+    /// frontiers; and the unary ONCE aggregation on the cycle (time safe, the
+    /// data port on or off the cycle) over every pair of at most two elements
+    /// on 0..=4.
     #[test]
     fn cycle_inputs_read_like_the_four_frozen_splits() {
         let mut check = |time: &Antichain<TDataTime>, lhs: &Antichain<TDataTime>, rhs: &Antichain<TDataTime>| {

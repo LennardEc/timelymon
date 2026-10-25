@@ -12,7 +12,8 @@
 //!   non-temporal aggregation; the only one, `c <- CNT x; y P(x,y)` in
 //!   evaluation_plan_generator.rs, uses a predicate no signature declares;
 //!   `agg-1` covers the ungrouped one;
-//! - no existing formula reaches `since_agg_let_past`: the SINCE aggregations
+//! - no existing formula reaches the SINCE aggregation on the LETPAST cycle
+//!   (`since_agg_let_past`): the SINCE aggregations
 //!   under LETPAST in the sources do not recurse, so the planner makes them a
 //!   plain LET over `since_agg`, and the recursive one
 //!   (regression_replays.sh:257) negates its SINCE, which is never fused. So
@@ -37,7 +38,11 @@ use crate::{generate_evaluation_plan, parse_formula};
 
 pub use crate::tools::verify::oracle::OracleChoice;
 
-/// The operator builders, named by the constructor's trait methods.
+/// The operator builders, named by the constructor's trait methods as they
+/// were before the merges: a merged builder keeps a name per window
+/// (`once_finite`, `once_infinite` of `once`) and per place on the LETPAST
+/// cycle (`once_agg_let_past` of `once_agg`), so `--operator` still selects
+/// the entries that exercise each case.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Builder {
     OnceFinite,

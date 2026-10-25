@@ -145,7 +145,7 @@ pub fn mem_since(beta_ts: usize, alpha_ts: usize, time_interval: TimeInterval) -
 }
 
 /// `(ts, interval)`-signature adapter for the a>0 finite-window ONCE
-/// aggregation operators (`once_agg`/`once_agg_let_past` select their range
+/// aggregation operators (`once_agg`, off the LETPAST cycle and on it, selects its range
 /// function by interval shape, so all `_special` variants share one
 /// signature). The bound derivation matches the non-agg call sites of
 /// [`once_relevant_range_a_b`]; the query is delegated so the full-rescan

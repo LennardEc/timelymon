@@ -19,7 +19,7 @@ use crate::operators::data_structures::types::CleanUp::Keep;
 use crate::operators::non_temporal_shared_functions::{get_common_variables, split_keys};
 use crate::operators::operator_templates::past_operators_template::PastOperatorsTemplate;
 use crate::operators::framework::{
-    past_window_capability, Aggregate, AggregateWindow, DatedOrder, EndPath, EosGate, HullsProgress, LetPastProgress, SweepMode, TemporalOp, TimePath, Verdicts, VisitOrder, WalkRule,
+    past_window_capability, Aggregate, AggregateWindow, DatedOrder, EndPath, EosGate, HullsProgress, LetPastProgress, PastAggregationProgress, SweepMode, TemporalOp, TimePath, Verdicts, VisitOrder, WalkRule,
 };
 use crate::operators::past_temporal::once_due::OnceDue;
 use crate::operators::past_temporal::once_family::Once;
@@ -423,20 +423,6 @@ pub trait PastOperators<'scope, T: Timestamp> {
         group_by: Vec<String>,
     ) -> MonitorReturn<'scope, T>;
 
-    fn since_agg_let_past(
-        self,
-        rhs_stream: MonitorStream<'scope, T>,
-        time_stream: TimeStream<'scope, T>,
-        lhs_attrs: &Vec<String>,
-        rhs_attrs: &Vec<String>,
-        interval: TimeInterval,
-        options: OperatorOptions,
-        agg_f: AggFunc,
-        result_var: String,
-        term: String,
-        group_by: Vec<String>,
-    ) -> MonitorReturn<'scope, T>;
-
     fn prev(
         self,
         time_stream: TimeStream<'scope, T>,
@@ -455,18 +441,6 @@ pub trait PastOperators<'scope, T: Timestamp> {
     ) -> MonitorReturn<'scope, T>;
 
     fn once_agg(
-        self,
-        time_stream: TimeStream<'scope, T>,
-        attrs: &Vec<String>,
-        interval: TimeInterval,
-        options: OperatorOptions,
-        agg_f: AggFunc,
-        result_var: String,
-        term: String,
-        group_by: Vec<String>,
-    ) -> MonitorReturn<'scope, T>;
-
-    fn once_agg_let_past(
         self,
         time_stream: TimeStream<'scope, T>,
         attrs: &Vec<String>,
@@ -560,6 +534,30 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         (rhs_attrs.clone(), output_stream)
     }
 
+    /// The SINCE aggregation, either window, off the LETPAST cycle or on it:
+    /// on it when an operand reads the loop's feedback. A band from 0 visits
+    /// every key, one above it the keys the agenda files there; many keys
+    /// fold into one group's aggregate, so SUM and AVG visit every key in the
+    /// map's order (`Aggregate::order_sensitive`). The terms are merged as
+    /// they come. The place decides:
+    /// - the progress: off the cycle the owed hulls with the lowest parked
+    ///   aggregate kept owed, all three inputs in the open tail (the operator
+    ///   parks no arrival mints, and dropping the capability once only time
+    ///   and lhs had closed discarded the whole unreleased tail when rhs
+    ///   closed later); on it the LETPAST progress (`LetPastProgress`), mints
+    ///   on either operand, from `open(1)` when the window starts above 0;
+    /// - the release: off the cycle the sink's own, the erosion as
+    ///   `once_agg`'s over the settled set of all three inputs for a bounded
+    ///   window, the prefix for an unbounded one; on it the progress's gate
+    ///   (`AggregateWindow::Cycle`);
+    /// - the summaries: off the cycle by the window alone (it used to carry a
+    ///   `&& group_by.is_empty()` conjunct, which forced `By(1)` on every
+    ///   grouped aggregation and pinned a straggler's gap at 1); on it the
+    ///   cycle's, per port;
+    /// - tp = ts: off the cycle the per-time-message sweep and the agenda that
+    ///   steers it are skipped (see `skipped_sweep`; test builds still run the
+    ///   sweep and check that it would not have changed a key); on it they
+    ///   run. A window without an end rejects no band and keeps no agenda.
     fn since_agg(
         self,
         rhs_stream: MonitorStream<'scope, TDataTime>,
@@ -573,131 +571,42 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         term: String,
         group_by: Vec<String>,
     ) -> MonitorReturn<'scope, TDataTime> {
+        let on_cycle = !options.cycle_ports().on_cycle().is_empty();
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
         let rhs_key = Projection::new(rhs_index_location, rhs_attrs.len(), OutOfRange::Skip);
-        // tp = ts: the per-time-message sweep and the agenda that steers it
-        // are skipped (see `skipped_sweep`); test builds still run the sweep
-        // and check that it would not have changed a key. A window without an
-        // end rejects no band and keeps no agenda. Many keys fold into one
-        // group's aggregate, so SUM and AVG visit every key in the map's order
-        // (`Aggregate::order_sensitive`).
-        let sweep = if options.tp_eq_ts() { SweepMode::Identity { check: cfg!(test) } } else { SweepMode::Sweep };
-        let agenda = !interval.is_infinite() && !options.tp_eq_ts();
+        let skips = options.tp_eq_ts() && !on_cycle;
+        let sweep = if skips { SweepMode::Identity { check: cfg!(test) } } else { SweepMode::Sweep };
+        let agenda = !interval.is_infinite() && !skips;
         let path = TimePath { dated: DatedOrder::AfterWalk, sweep, walk: WalkRule::FullAtZero, agenda };
         let end = EndPath { cut_at_ceiling: false, visit: VisitOrder::AfterFlush, eos: EosGate::Never };
-        let obs = ObservationSequence::new(options.lookup());
+        let obs = ObservationSequence::new(if on_cycle { options.lookup().in_trace() } else { options.lookup() });
 
         let group_by_indices = get_group_by_indices(&rhs_attrs, &group_by);
         let term_index = get_term_index(&rhs_attrs, term.clone()).unwrap();
-        // The offset depends on the interval only, matching `once_agg` (it used
-        // to carry a `&& group_by.is_empty()` conjunct, which forced `By(1)` on
-        // every grouped aggregation and pinned a straggler's gap at 1).
-        let summary = if interval.get_start() == 0 {
-            crate::types::TpOffset::By(0)
+        let mut new_attrs = split_keys(rhs_attrs.clone(), &group_by_indices).0;
+        new_attrs.insert(0, result_var);
+        // The group of a tuple: its group-by columns, in the order of
+        // `group_by`; a position past the tuple panics.
+        let group_key = Projection::new(group_by_indices, rhs_attrs.len(), OutOfRange::Panic);
+        let window = if on_cycle {
+            AggregateWindow::Cycle
         } else {
-            crate::types::TpOffset::By(1)
+            let erosion = (!interval.is_infinite())
+                .then(|| Erosion::Past { b: interval.get_raw_end(), anchor: erosion_anchor_ts });
+            AggregateWindow::Past { erosion }
         };
-        let mut new_attrs = split_keys(rhs_attrs.clone(), &group_by_indices).0;
-        new_attrs.insert(0, result_var);
-        // The group of a tuple: its group-by columns, in the order of
-        // `group_by`; a position past the tuple panics.
-        let group_key = Projection::new(group_by_indices, rhs_attrs.len(), OutOfRange::Panic);
-        // The erosion as `once_agg`'s, anchored where `PastHulls::owed`
-        // dilates from (`erosion_anchor_ts`), over the settled set of all
-        // three inputs; an infinite window reaches back forever and releases
-        // only by the prefix.
-        let erosion = (!interval.is_infinite())
-            .then(|| Erosion::Past { b: interval.get_raw_end(), anchor: erosion_anchor_ts });
-
-        let output_stream = self.past_ternary_frontier(
-            rhs_stream,
-            time_stream,
-            Pipeline,
-            Pipeline,
-            Pipeline,
-            "Since Aggregation",
-            [summary; 3],
-            move |capability, _| {
-                // The owed hulls, with the lowest parked aggregate kept owed.
-                // All three inputs join the open tail: the operator parks no
-                // arrival mints, and dropping the capability once only time and
-                // lhs had closed discarded the whole unreleased tail when rhs
-                // closed later. It is off every cycle (the LETPAST variant is a
-                // separate operator).
-                let cycle = CycleInputs::new(
-                    CycleOperator::Since { starts_at_zero: interval.get_start() == 0 },
-                    InputSet::ALL,
-                    CyclePorts::NONE,
-                );
-                let progress = HullsProgress::new(capability, interval, cycle, &[], PastHulls::default());
-                let family = Since::new(interval, rhs_key);
-                let due = SinceDue::new(interval);
-                let sink = Aggregate::new(agg_f, group_key, term_index, AggregateWindow::Past { erosion }, false, None);
-                let mut op = TemporalOp::new("since_agg", family, due, path, end, obs, sink, progress);
-                move |(time_input, time_frontier), (lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
-                    time_input.for_each_time(|time, data| {
-                        op.on_time(time.time(), TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))));
-                    });
-                    lhs_input.for_each_time(|time, data| {
-                        op.on_data(Port::Alpha, &time, data.flat_map(|d| d.drain(..)));
-                    });
-                    rhs_input.for_each_time(|time, data| {
-                        op.on_data(Port::Beta, &time, data.flat_map(|d| d.drain(..)));
-                    });
-                    op.end_activation(
-                        time_frontier.frontier(),
-                        &[lhs_frontier.frontier(), rhs_frontier.frontier()],
-                        |cap, part| output.session(cap).give_container(part),
-                    );
-                }
-            },
-        );
-
-        (new_attrs, output_stream)
-    }
-
-    /// The SINCE aggregation inside a LETPAST definition, either of whose
-    /// operands can read the loop's feedback: SINCE's family on the LETPAST
-    /// progress (`LetPastProgress`), its terms merged as they come. As in
-    /// `since_agg`, a band from 0 visits every key, one above it the keys the
-    /// agenda files there, and SUM and AVG every key in the map's order; there
-    /// is no tp = ts skip.
-    fn since_agg_let_past(
-        self,
-        rhs_stream: MonitorStream<'scope, TDataTime>,
-        time_stream: TimeStream<'scope, TDataTime>,
-        lhs_attrs: &Vec<String>,
-        rhs_attrs: &Vec<String>,
-        interval: TimeInterval,
-        options: OperatorOptions,
-        agg_f: AggFunc,
-        result_var: String,
-        term: String,
-        group_by: Vec<String>,
-    ) -> MonitorReturn<'scope, TDataTime> {
-        let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
-        let rhs_key = Projection::new(rhs_index_location, rhs_attrs.len(), OutOfRange::Skip);
-        let path = TimePath { dated: DatedOrder::AfterWalk, sweep: SweepMode::Sweep, walk: WalkRule::FullAtZero, agenda: !interval.is_infinite() };
-        let end = EndPath { cut_at_ceiling: false, visit: VisitOrder::AfterFlush, eos: EosGate::Never };
-        let obs = ObservationSequence::new(options.lookup().in_trace());
-
-        let group_by_indices = get_group_by_indices(&rhs_attrs, &group_by);
-        let term_index = get_term_index(&rhs_attrs, term.clone()).unwrap();
-        let mut new_attrs = split_keys(rhs_attrs.clone(), &group_by_indices).0;
-        new_attrs.insert(0, result_var);
-        // The group of a tuple: its group-by columns, in the order of
-        // `group_by`; a position past the tuple panics.
-        let group_key = Projection::new(group_by_indices, rhs_attrs.len(), OutOfRange::Panic);
-
-        // The deadlock-safe inputs and those on the cycle, the summary of each
-        // input and the role of each port: either operand can read the
-        // feedback.
-        let cycle = CycleInputs::new(
-            CycleOperator::SinceAggregation { starts_at_zero: interval.get_start() == 0 },
-            InputSet::ALL,
-            options.cycle_ports(),
-        );
-        let summaries = cycle.summaries();
+        let sink = Aggregate::new(agg_f, group_key, term_index, window, false, None);
+        let starts_at_zero = interval.get_start() == 0;
+        let (cycle, summaries) = if on_cycle {
+            // The deadlock-safe inputs and those on the cycle, the summary of
+            // each input and the role of each port.
+            let cycle = CycleInputs::new(CycleOperator::SinceAggregation { starts_at_zero }, InputSet::ALL, options.cycle_ports());
+            let summaries = cycle.summaries();
+            (cycle, summaries)
+        } else {
+            let summary = if starts_at_zero { crate::types::TpOffset::By(0) } else { crate::types::TpOffset::By(1) };
+            (CycleInputs::new(CycleOperator::Since { starts_at_zero }, InputSet::ALL, CyclePorts::NONE), [summary; 3])
+        };
 
         let output_stream = self.past_ternary_frontier(
             rhs_stream,
@@ -708,11 +617,14 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
             "Since Aggregation",
             summaries,
             move |capability, _| {
-                let progress = LetPastProgress::new("since_agg_let_past", past_window_capability(capability, interval), cycle);
+                let progress = if on_cycle {
+                    PastAggregationProgress::LetPast(LetPastProgress::new("since_agg", past_window_capability(capability, interval), cycle))
+                } else {
+                    PastAggregationProgress::Hulls(HullsProgress::new(capability, interval, cycle, &[], PastHulls::default()))
+                };
                 let family = Since::new(interval, rhs_key);
                 let due = SinceDue::new(interval);
-                let sink = Aggregate::new(agg_f, group_key, term_index, AggregateWindow::Cycle, false, None);
-                let mut op = TemporalOp::new("since_agg_let_past", family, due, path, end, obs, sink, progress);
+                let mut op = TemporalOp::new("since_agg", family, due, path, end, obs, sink, progress);
                 move |(time_input, time_frontier), (lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
                     time_input.for_each_time(|time, data| {
                         op.on_time(time.time(), TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))));
@@ -1054,6 +966,33 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         (attrs.clone(), output_stream)
     }
 
+    /// The ONCE aggregation, either window, off the LETPAST cycle or on it:
+    /// on it when the operand reads the loop's feedback. Every key is swept
+    /// at every time message, and the store keeps no agenda (EXPIRY AGENDA:
+    /// EXCLUDED, Wave 3, by measurement: the operator bumps every receiving
+    /// key's ceiling to the GLOBAL highest time point, `Once`'s clock bump, so
+    /// the agenda's band predicate `lower > max_tp` is VACUOUS by construction;
+    /// instrumented on Nokia 250K it skipped 0 keys out of 235,216,840
+    /// key-visits, and the index maintenance alone made the operator 2.7x
+    /// SLOWER, 22.6s -> 61.8s; re-open only if that contract changes). A
+    /// bounded window's keys are cleaned through due windows; an unbounded
+    /// ONCE keeps its earliest satisfactions for good. The place decides:
+    /// - the progress: off the cycle the owed hulls, which describe what
+    ///   pending input can still cause, with the lowest parked aggregate kept
+    ///   owed, the data port in the open tail; on it the LETPAST progress
+    ///   (`LetPastProgress`), from `open(1)` when the window starts above 0;
+    /// - the release: off the cycle the sink's own (ISLANDS-AWARE: an aggregate
+    ///   parked at position p is final when its whole WINDOW is settled, not
+    ///   when p is, the erosion dual of the hulls' dilation, anchored where
+    ///   `PastHulls::owed` dilates from, `erosion_anchor_ts`; an infinite
+    ///   window reaches back forever, so nothing above a live time point is
+    ///   ever final); on it the progress's gate (`AggregateWindow::Cycle`);
+    /// - the selector: inside a LETPAST definition without the time points
+    ///   next to a timestamp (`Once::in_letpast`);
+    /// - how a group's terms merge: off the cycle once per group at a sweep's
+    ///   end, a sweep reaching many keys of a group; on it as they come;
+    /// - the template: off the cycle the plain binary operator, the data input
+    ///   first; on it the past template with the cycle's summary.
     fn once_agg(
         self,
         time_stream: TimeStream<'scope, TDataTime>,
@@ -1065,14 +1004,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         term: String,
         group_by: Vec<String>,
     ) -> MonitorReturn<'scope, TDataTime> {
-        // Every key is swept at every time message, and the store keeps no
-        // agenda. EXPIRY AGENDA: EXCLUDED (Wave 3, by measurement). This
-        // operator bumps every receiving key's ceiling to the GLOBAL highest
-        // time point (`Once`'s clock bump), so the agenda's band predicate
-        // (`lower > max_tp`) is VACUOUS by construction: instrumented on Nokia
-        // 250K it skipped 0 keys out of 235,216,840 key-visits, and the index
-        // maintenance alone made the operator 2.7x SLOWER (22.6s -> 61.8s).
-        // Re-open only if that contract changes.
+        let on_cycle = !options.cycle_ports().on_cycle().is_empty();
         let path = TimePath { dated: DatedOrder::AfterWalk, sweep: SweepMode::Sweep, walk: WalkRule::FullAlways, agenda: false };
         let end = EndPath { cut_at_ceiling: false, visit: VisitOrder::AfterFlush, eos: EosGate::Never };
         let obs = ObservationSequence::new(options.lookup().in_trace());
@@ -1084,94 +1016,31 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         // The group of a tuple: its group-by columns, in the order of
         // `group_by`; a position past the tuple panics.
         let group_key = Projection::new(group_by_indices, attrs.len(), OutOfRange::Panic);
-        // ISLANDS-AWARE RELEASE: an aggregate parked at position p is final
-        // when its whole WINDOW is settled, not when p is (the erosion dual of
-        // the hulls' dilation), anchored where `PastHulls::owed` dilates from
-        // (`erosion_anchor_ts`), or a position is neither released here nor
-        // claimed there. An infinite window reaches back forever, so nothing
-        // above a live time point is ever final.
-        let erosion = (!interval.is_infinite())
-            .then(|| Erosion::Past { b: interval.get_raw_end(), anchor: erosion_anchor_ts });
+        let window = if on_cycle {
+            AggregateWindow::Cycle
+        } else {
+            let erosion = (!interval.is_infinite())
+                .then(|| Erosion::Past { b: interval.get_raw_end(), anchor: erosion_anchor_ts });
+            AggregateWindow::Past { erosion }
+        };
+        let sink = Aggregate::new(agg_f, group_key, term_index, window, !on_cycle, None);
+        let family = if on_cycle { Once::in_letpast(interval) } else { Once::new(interval, true) };
+        let due = (!interval.is_infinite()).then(|| OnceDue::new(interval));
+        let starts_at_zero = interval.get_start() == 0;
 
-        let output_stream = self.binary_frontier(time_stream, Pipeline, Pipeline, "Once Aggregation", move |capability, _info| {
-            // The owed hulls (aggregation plane), with the lowest parked
-            // aggregate kept owed: the hulls describe what pending input can
-            // still cause, not what parked state will still emit. Off every
-            // cycle: the data port joins the open tail.
+        let output_stream = if on_cycle {
+            // The time input is safe; the data port carries the feedback. Its
+            // summary and role follow from where the window starts.
             let cycle = CycleInputs::new(
-                CycleOperator::Once { starts_at_zero: interval.get_start() == 0 },
+                CycleOperator::OnceAggregation { starts_at_zero },
                 InputSet::TIME.union(InputSet::ALPHA),
-                CyclePorts::NONE,
+                options.cycle_ports(),
             );
-            let progress = HullsProgress::new(capability, interval, cycle, &[], PastHulls::default());
-            // Clean-up through due windows, for finite windows only (an
-            // infinite ONCE keeps its earliest satisfactions for good).
-            let due = (!interval.is_infinite()).then(|| OnceDue::new(interval));
-            // A sweep reaches many keys of a group: their terms are merged once
-            // per group at its end.
-            let sink = Aggregate::new(agg_f, group_key, term_index, AggregateWindow::Past { erosion }, true, None);
-            let mut op = TemporalOp::new("once_agg", Once::new(interval, true), due, path, end, obs, sink, progress);
-            move |(data_input, data_frontier), (time_input, time_frontier), output| {
-                time_input.for_each_time(|time, data| {
-                    op.on_time(time.time(), TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))));
-                });
-                data_input.for_each_time(|time, data| {
-                    op.on_data(Port::Alpha, &time, data.flat_map(|d| d.drain(..)));
-                });
-                op.end_activation(time_frontier.frontier(), &[data_frontier.frontier()], |cap, part| {
-                    output.session(cap).give_container(part)
-                });
-            }
-        });
-
-        (new_attrs, output_stream)
-    }
-
-    /// The ONCE aggregation inside a LETPAST definition whose operand reads the
-    /// loop's feedback: ONCE's family with the LETPAST selector, its terms
-    /// merged as they come, on the LETPAST progress (`LetPastProgress`). Every
-    /// key is swept at every time message, and the store keeps no agenda, as
-    /// in `once_agg`; a bounded window's keys are cleaned through due windows,
-    /// an unbounded one keeps its earliest satisfactions for good.
-    fn once_agg_let_past(
-        self,
-        time_stream: TimeStream<'scope, TDataTime>,
-        attrs: &Vec<String>,
-        interval: TimeInterval,
-        options: OperatorOptions,
-        agg_f: AggFunc,
-        result_var: String,
-        term: String,
-        group_by: Vec<String>,
-    ) -> MonitorReturn<'scope, TDataTime> {
-        let path = TimePath { dated: DatedOrder::AfterWalk, sweep: SweepMode::Sweep, walk: WalkRule::FullAlways, agenda: false };
-        let end = EndPath { cut_at_ceiling: false, visit: VisitOrder::AfterFlush, eos: EosGate::Never };
-        let obs = ObservationSequence::new(options.lookup().in_trace());
-
-        let group_by_indices = get_group_by_indices(&attrs, &group_by);
-        let term_index = get_term_index(&attrs, term.clone()).unwrap();
-        let mut new_attrs = split_keys(attrs.clone(), &group_by_indices).0;
-        new_attrs.insert(0, result_var);
-        // The group of a tuple: its group-by columns, in the order of
-        // `group_by`; a position past the tuple panics.
-        let group_key = Projection::new(group_by_indices, attrs.len(), OutOfRange::Panic);
-
-        // The time input is safe; the data port carries the feedback (the
-        // constructor builds this operator only then). Its summary and role
-        // follow from where the window starts.
-        let cycle = CycleInputs::new(
-            CycleOperator::OnceAggregation { starts_at_zero: interval.get_start() == 0 },
-            InputSet::TIME.union(InputSet::ALPHA),
-            options.cycle_ports(),
-        );
-        let summary = cycle.summary(Input::Data(Port::Alpha));
-
-        let output_stream =
+            let summary = cycle.summary(Input::Data(Port::Alpha));
             self.past_binary_frontier(time_stream, Pipeline, Pipeline, "Once Aggregation", summary, move |capability, _info| {
-                let progress = LetPastProgress::new("once_agg_let_past", past_window_capability(capability, interval), cycle);
-                let due = (!interval.is_infinite()).then(|| OnceDue::new(interval));
-                let sink = Aggregate::new(agg_f, group_key, term_index, AggregateWindow::Cycle, false, None);
-                let mut op = TemporalOp::new("once_agg_let_past", Once::in_letpast(interval), due, path, end, obs, sink, progress);
+                let progress = LetPastProgress::new("once_agg", past_window_capability(capability, interval), cycle);
+                let progress = PastAggregationProgress::LetPast(progress);
+                let mut op = TemporalOp::new("once_agg", family, due, path, end, obs, sink, progress);
                 move |(time_input, time_frontier), (data_input, data_frontier), output| {
                     time_input.for_each_time(|time, data| {
                         op.on_time(time.time(), TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))));
@@ -1183,7 +1052,30 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         output.session(cap).give_container(part)
                     });
                 }
-            });
+            })
+        } else {
+            self.binary_frontier(time_stream, Pipeline, Pipeline, "Once Aggregation", move |capability, _info| {
+                let cycle = CycleInputs::new(
+                    CycleOperator::Once { starts_at_zero },
+                    InputSet::TIME.union(InputSet::ALPHA),
+                    CyclePorts::NONE,
+                );
+                let progress = HullsProgress::new(capability, interval, cycle, &[], PastHulls::default());
+                let progress = PastAggregationProgress::Hulls(progress);
+                let mut op = TemporalOp::new("once_agg", family, due, path, end, obs, sink, progress);
+                move |(data_input, data_frontier), (time_input, time_frontier), output| {
+                    time_input.for_each_time(|time, data| {
+                        op.on_time(time.time(), TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))));
+                    });
+                    data_input.for_each_time(|time, data| {
+                        op.on_data(Port::Alpha, &time, data.flat_map(|d| d.drain(..)));
+                    });
+                    op.end_activation(time_frontier.frontier(), &[data_frontier.frontier()], |cap, part| {
+                        output.session(cap).give_container(part)
+                    });
+                }
+            })
+        };
 
         (new_attrs, output_stream)
     }

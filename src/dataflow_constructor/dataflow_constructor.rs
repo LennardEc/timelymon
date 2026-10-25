@@ -1137,37 +1137,21 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                 let group_by_indices = get_group_by_indices(&attrs, &group_by);
                 let mut new_sig = split_keys(sig.clone(), &group_by_indices).0;
                 new_sig.insert(0, aggregation_result_type(sig[term_index].clone(), &agg_f));
-                // The LETPAST twin exactly when the operand reads the feedback;
-                // off the loop the operator is the one outside LETPAST.
-                if !options.cycle_ports().on_cycle().is_empty() {
-                    let (new_attrs, new_stream) = stream
-                        .distribute_agg(RHS, &vec![], &attrs, &group_by)
-                        .once_agg_let_past(
-                            self.broadcast_time_stream(),
-                            &attrs,
-                            interval,
-                            options,
-                            agg_f,
-                            result_var,
-                            term_var,
-                            group_by,
-                        );
-                    (new_sig, new_attrs, new_stream)
-                } else {
-                    let (new_attrs, new_stream) = stream
-                        .distribute_agg(RHS, &vec![], &attrs, &group_by)
-                        .once_agg(
-                            self.broadcast_time_stream(),
-                            &attrs,
-                            interval,
-                            options,
-                            agg_f,
-                            result_var,
-                            term_var,
-                            group_by,
-                        );
-                    (new_sig, new_attrs, new_stream)
-                }
+                // On the LETPAST cycle exactly when the operand reads the
+                // feedback (`options.cycle_ports()`).
+                let (new_attrs, new_stream) = stream
+                    .distribute_agg(RHS, &vec![], &attrs, &group_by)
+                    .once_agg(
+                        self.broadcast_time_stream(),
+                        &attrs,
+                        interval,
+                        options,
+                        agg_f,
+                        result_var,
+                        term_var,
+                        group_by,
+                    );
+                (new_sig, new_attrs, new_stream)
             }
             EventuallyAgg(result_var, agg_f, term_var, group_by, lhs, interval) => {
                 let (sig, attrs, stream) =
@@ -1201,41 +1185,23 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                 let mut new_sig = split_keys(sig.clone(), &group_by_indices).0;
                 new_sig.insert(0, aggregation_result_type(sig[term_index].clone(), &agg_f));
 
-                // The LETPAST twin exactly when an operand reads the feedback;
-                // off the loop the operator is the one outside LETPAST.
-                if !options.cycle_ports().on_cycle().is_empty() {
-                    let (new_attrs, new_stream) = lhs_stream
-                        .distribute_agg(LHS, &lhs_attrs, &rhs_attrs, &group_by)
-                        .since_agg_let_past(
-                            rhs_stream.distribute_agg(RHS, &lhs_attrs, &rhs_attrs, &group_by),
-                            self.broadcast_time_stream(),
-                            &lhs_attrs,
-                            &rhs_attrs,
-                            interval,
-                            options,
-                            agg_f,
-                            result_var,
-                            term_var,
-                            group_by,
-                        );
-                    (new_sig, new_attrs, new_stream)
-                } else {
-                    let (new_attrs, new_stream) = lhs_stream
-                        .distribute_agg(LHS, &lhs_attrs, &rhs_attrs, &group_by)
-                        .since_agg(
-                            rhs_stream.distribute_agg(RHS, &lhs_attrs, &rhs_attrs, &group_by),
-                            self.broadcast_time_stream(),
-                            &lhs_attrs,
-                            &rhs_attrs,
-                            interval,
-                            options,
-                            agg_f,
-                            result_var,
-                            term_var,
-                            group_by,
-                        );
-                    (new_sig, new_attrs, new_stream)
-                }
+                // On the LETPAST cycle exactly when an operand reads the
+                // feedback (`options.cycle_ports()`).
+                let (new_attrs, new_stream) = lhs_stream
+                    .distribute_agg(LHS, &lhs_attrs, &rhs_attrs, &group_by)
+                    .since_agg(
+                        rhs_stream.distribute_agg(RHS, &lhs_attrs, &rhs_attrs, &group_by),
+                        self.broadcast_time_stream(),
+                        &lhs_attrs,
+                        &rhs_attrs,
+                        interval,
+                        options,
+                        agg_f,
+                        result_var,
+                        term_var,
+                        group_by,
+                    );
+                (new_sig, new_attrs, new_stream)
             }
             UntilAgg(result_var, agg_f, term_var, group_by, lhs, rhs, interval) => {
                 let (_, lhs_attrs, lhs_stream) =
