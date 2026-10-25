@@ -113,17 +113,19 @@ pub(crate) use unbanded;
 /// hold.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stale {
-    /// Panic: the operator keeps its agenda in step with its store, so such
-    /// a key is a fault.
+    /// A fault: the operator keeps its agenda in step with its store. Test,
+    /// debug and checks builds panic; a release build takes the key out of
+    /// the agenda and goes on, as `Drop` does, rather than abort the worker.
     Abort,
     /// Take the key out of the agenda, with the moves of the walk, and go on.
     Drop,
 }
 
 impl Stale {
-    /// The walk met `key`, stale: `Abort` panics here.
+    /// The walk met `key`, stale: `Abort` panics here in test, debug and
+    /// checks builds. The walk then drops the key.
     fn met<K: Debug>(self, key: &K) {
-        if self == Stale::Abort {
+        if self == Stale::Abort && cfg!(any(test, debug_assertions, feature = "checks")) {
             panic!("the agenda files the key {key:?}, which the store does not hold");
         }
     }
