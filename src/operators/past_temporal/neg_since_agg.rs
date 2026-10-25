@@ -24,8 +24,6 @@
 //! aggregations (`distribute_agg`): C by its group, A by its group when it
 //! binds every group variable and to every worker otherwise.
 
-use std::collections::BTreeMap;
-
 use timely::container::CapacityContainerBuilder;
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::generic::builder_rc::OperatorBuilder;
@@ -38,75 +36,18 @@ use crate::core::high_water::min_present;
 use crate::core::projection::{OutOfRange, Projection};
 use crate::dataflow_constructor::dataflow_constructor::{MonitorReturn, MonitorStream, TimeStream};
 use crate::operators::aggregation::aggregation::{get_group_by_indices, get_term_index};
-use crate::operators::data_structures::aggregations::aggregation_types::init_aggregation_logic_term;
+use crate::operators::aggregation::group_terms::{emit_step, GroupTerms};
 use crate::operators::non_temporal_shared_functions::split_keys;
 use crate::operators::past_temporal::neg_since_changes::NegSinceChanges;
 use crate::operators::past_temporal::neg_since_state::{indices_of, Window};
 use crate::operators::support::support_operators::SupportOperators;
-use crate::parser::formula_syntax_tree::{AggFunc, Constant};
+use crate::parser::formula_syntax_tree::AggFunc;
 use crate::progress::output::OutputStage;
 use crate::progress::settled::SettledView;
 use crate::progress::time_message::TimeMessage;
 use crate::timeunits::TimeInterval;
 use crate::types::DistributeSide::{LHS, RHS};
 use crate::types::{downgrade_owed, OperatorOptions, TDataTime, TransmissionRange, TransmissionType, Valuation};
-
-/// The terms of a group's holding valuations, with multiplicity.
-#[derive(Default)]
-struct GroupTerms {
-    count: usize,
-    terms: BTreeMap<Constant, usize>,
-    /// The aggregate while the multiset is unchanged.
-    cached: Option<Constant>,
-}
-
-impl GroupTerms {
-    fn add(&mut self, term: Constant) {
-        self.count += 1;
-        *self.terms.entry(term).or_insert(0) += 1;
-        self.cached = None;
-    }
-
-    fn remove(&mut self, term: &Constant) {
-        self.count -= 1;
-        let left = self.terms.get_mut(term).expect("removing a term the group does not hold");
-        *left -= 1;
-        if *left == 0 {
-            self.terms.remove(term);
-        }
-        self.cached = None;
-    }
-
-    fn value(&mut self, agg: AggFunc) -> Constant {
-        if let Some(v) = &self.cached {
-            return v.clone();
-        }
-        let v = match agg {
-            AggFunc::Cnt => Constant::Int(self.count as i64),
-            AggFunc::Min => self.terms.keys().next().unwrap().clone(),
-            AggFunc::Max => self.terms.keys().next_back().unwrap().clone(),
-            _ => {
-                let mut terms = self.terms.iter().flat_map(|(t, &n)| std::iter::repeat_n(t, n));
-                let mut logic = init_aggregation_logic_term(agg, terms.next().unwrap().clone());
-                for t in terms {
-                    logic.add_cst(t.clone());
-                }
-                logic.extract()
-            }
-        };
-        self.cached = Some(v.clone());
-        v
-    }
-
-    /// The aggregate's verdict for `group`: the value, then the group's
-    /// columns.
-    fn verdict(&mut self, agg: AggFunc, group: &Valuation) -> Valuation {
-        let mut out = Vec::with_capacity(group.len() + 1);
-        out.push(self.value(agg));
-        out.extend(group.iter().cloned());
-        out
-    }
-}
 
 /// `result_var <- agg_f term; group_by ((NOT A) SINCE_I C)` with group_by not
 /// empty, A's attributes among C's and term and group_by among C's (the
@@ -155,7 +96,6 @@ pub fn neg_since_agg<'scope>(
         let mut changes_of = NegSinceChanges::new(window, key_in_beta);
         let mut groups: HashMap<Valuation, GroupTerms> = HashMap::default();
         let mut changes: Vec<(usize, Valuation, bool)> = Vec::new();
-        let mut by_group: HashMap<Valuation, Vec<(usize, Constant, bool)>> = HashMap::default();
         // Each input's frontier on its own, in input order (time, A, C), read
         // once per activation for its floor.
         let mut inputs: [SettledView; 3] = Default::default();
@@ -208,36 +148,10 @@ pub fn neg_since_agg<'scope>(
             let end = changes_of.advance(complete, beta_floor, seen, time_floor.is_none(), &mut changes);
 
             if end > from {
-                for (t, beta, holds) in changes.drain(..) {
-                    by_group.entry(group_key.gather(&beta)).or_default().push((t, beta[term_index].clone(), holds));
-                }
-                // The groups with a value before the step that do not change,
-                // then the ones that do.
-                for (group, terms) in groups.iter_mut() {
-                    if !by_group.contains_key(group) {
-                        stage.push_ranges(terms.verdict(agg_f, group), vec![from..end]);
-                    }
-                }
-                for (group, group_changes) in by_group.drain() {
-                    let terms = groups.entry(group.clone()).or_default();
-                    let mut start = from;
-                    for (t, term, holds) in group_changes {
-                        if t > start && terms.count > 0 {
-                            stage.push_ranges(terms.verdict(agg_f, &group), vec![start..t]);
-                        }
-                        start = start.max(t);
-                        if holds {
-                            terms.add(term);
-                        } else {
-                            terms.remove(&term);
-                        }
-                    }
-                    if terms.count > 0 {
-                        stage.push_ranges(terms.verdict(agg_f, &group), vec![start..end]);
-                    } else {
-                        groups.remove(&group);
-                    }
-                }
+                let group_of = |beta: &Valuation| (group_key.gather(beta), beta[term_index].clone());
+                emit_step(&mut groups, changes.drain(..), from, end, agg_f, group_of, |verdict, range| {
+                    stage.push_ranges(verdict, vec![range])
+                });
                 stage.flush_partitioned(&caps, |emit_cap, part| output.session(emit_cap).give_container(part));
             }
 

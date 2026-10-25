@@ -23,7 +23,7 @@
 //!   SINCE (D19 does, over the Wikimedia inputs, and has no entry): the
 //!   `nsagg` entries put the NOT SINCE entries' windows under the
 //!   aggregations of development's neg_since_agg_test.rs, over the repo
-//!   signature.
+//!   signature; the `nuagg` entries do the same for the NOT UNTIL entries.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -61,6 +61,7 @@ pub enum Builder {
     NegSince,
     LazyNegSinceJoin,
     NegSinceAgg,
+    NegUntilAgg,
     UntilFinite,
     UntilInfinite,
     UntilAgg,
@@ -95,6 +96,7 @@ impl Builder {
         Builder::NegSince,
         Builder::LazyNegSinceJoin,
         Builder::NegSinceAgg,
+        Builder::NegUntilAgg,
         Builder::UntilFinite,
         Builder::UntilInfinite,
         Builder::UntilAgg,
@@ -129,6 +131,7 @@ impl Builder {
             Builder::NegSince => "neg_since",
             Builder::LazyNegSinceJoin => "lazy_neg_since_join",
             Builder::NegSinceAgg => "neg_since_agg",
+            Builder::NegUntilAgg => "neg_until_agg",
             Builder::UntilFinite => "until_finite",
             Builder::UntilInfinite => "until_infinite",
             Builder::UntilAgg => "until_agg",
@@ -414,6 +417,21 @@ pub const MATRIX: &[MatrixEntry] = &[
         ..repo("nuntil-3", &[NegUntil], "(NOT A(x0,x1)) UNTIL [1,*) B(x0,x1)", S, T11, "tests/tp_eq_ts_binary.rs:64")
     },
     repo("nuntil-4", &[NegUntil], "(NOT A(x0,x1)) UNTIL [2,5] B(x0,x1)", S, T11, "tests/tp_eq_ts_binary.rs:63"),
+    // the aggregation over a negated UNTIL: the nuntil windows aggregated as
+    // the nsagg entries are (see the module doc)
+    repo(
+        "nuagg-1",
+        &[NegUntilAgg],
+        "c <- CNT x1; x0 ((NOT A(x0,x1)) UNTIL [3,7] B(x0,x1))",
+        S,
+        LogRef::Repo("data/Regression/neguntil_straddle_ooo.csv"),
+        "nsagg-1's aggregation over nuntil-1",
+    ),
+    MatrixEntry {
+        unbounded_as: Some("auto"),
+        ..repo("nuagg-2", &[NegUntilAgg], "s <- SUM x1; x0 ((NOT A(x0,x1)) UNTIL [1,*) B(x0,x1))", S, T11, "nsagg-2's aggregation over nuntil-3")
+    },
+    repo("nuagg-3", &[NegUntilAgg], "s <- MIN x0; x1 ((NOT A(x0,x1)) UNTIL [2,5] B(x0,x1))", S, T11, "nsagg-3's aggregation over nuntil-4"),
     nokia("nk-N3", &[NegUntil, Join, Projection], NOKIA_N3),
     wikimedia("wm-D18", &[NegUntil, Join, Projection], WM_D18, RC_1M, RC_LINES, "open_loop_both_week/formulas/D18"),
     // EVENTUALLY, finite
@@ -562,19 +580,24 @@ impl MatrixEntry {
 /// plan: finite vs unbounded from the interval; `*LetPast` for a node inside
 /// a LETPAST definition; a lazy negated SINCE join for a join of the shape
 /// `lazy_neg_since_shape` accepts (when the flags keep it lazy and it is not
-/// inside a LETPAST definition); the aggregation over a negated SINCE, for a
-/// grouped aggregation directly over one whose C binds A's variables, the
-/// term and the group (lazy, without `--tp-eq-ts`, outside LETPAST
-/// definitions); a cross product for a join whose operands share no free
+/// inside a LETPAST definition); the aggregation over a negated SINCE or
+/// UNTIL, for a grouped aggregation directly over one whose C binds A's
+/// variables, the term and the group (lazy, without `--tp-eq-ts`, outside
+/// LETPAST definitions); a cross product for a join whose operands share no free
 /// variable.
 pub fn plan_builders(plan: &Expr, flags: &MonitorFlags) -> BTreeSet<Builder> {
     fn walk(e: &Expr, lazy: bool, tp_eq_ts: bool, in_let_past: bool, out: &mut BTreeSet<Builder>) {
         if let Expr::Aggregation(_, _, term, group_by, sub) = e {
-            if let (true, false, false, Expr::NegSince(alpha, beta, _)) = (lazy, tp_eq_ts, in_let_past, sub.as_ref()) {
+            let fused = match sub.as_ref() {
+                Expr::NegSince(alpha, beta, _) => Some((NegSinceAgg, alpha, beta)),
+                Expr::NegUntil(alpha, beta, _) => Some((NegUntilAgg, alpha, beta)),
+                _ => None,
+            };
+            if let (true, false, false, Some((builder, alpha, beta))) = (lazy, tp_eq_ts, in_let_past, fused) {
                 let beta_vars: BTreeSet<String> = variable_ordering(*beta.clone()).into_iter().collect();
                 let among = |vars: &[String]| vars.iter().all(|v| beta_vars.contains(v));
                 if !group_by.is_empty() && among(&variable_ordering(*alpha.clone())) && among(group_by) && beta_vars.contains(term) {
-                    out.insert(NegSinceAgg);
+                    out.insert(builder);
                     for child in [alpha, beta] {
                         walk(child, lazy, tp_eq_ts, in_let_past, out);
                     }

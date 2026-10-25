@@ -61,6 +61,11 @@ impl Dates {
         }
     }
 
+    /// The timestamp of `tp`, if it has one.
+    pub(crate) fn at(&self, tp: usize) -> Option<usize> {
+        self.tp_ts.get(&tp).copied()
+    }
+
     /// The lowest dated time point with a timestamp of at least `ts`.
     pub(crate) fn first_dated_at_least(&self, ts: usize) -> Option<usize> {
         self.ts_first.range(ts..).next().map(|(_, &tp)| tp)

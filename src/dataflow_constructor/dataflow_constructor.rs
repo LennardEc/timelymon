@@ -50,6 +50,7 @@ use crate::operators::merged_operators::merged_relational_operators::merged_unio
 use crate::operators::non_temporal_shared_functions::{get_wanted_indices, split_keys};
 use crate::operators::past_temporal::lazy_neg_since_join::lazy_neg_since_join;
 use crate::operators::past_temporal::neg_since_agg::neg_since_agg;
+use crate::operators::future_temporal::neg_until_agg::neg_until_agg;
 use crate::operators::past_temporal::past_operators::PastOperators;
 use crate::operators::quantifiers::quantifier_operator::QuantifierOperators;
 use crate::operators::relational::relational_operators::RelationalOperators;
@@ -1097,6 +1098,9 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                 if let Some(out) = self.neg_since_agg(&result_var, agg_f, &term_var, &group_by, &sub_f, &options, let_map) {
                     return self.memoized(plan, out, cut, let_map);
                 }
+                if let Some(out) = self.neg_until_agg(&result_var, agg_f, &term_var, &group_by, &sub_f, &options, let_map) {
+                    return self.memoized(plan, out, cut, let_map);
+                }
                 let (sig, attrs, stream) = self.create_stream_from_evaluation_plan(
                     *sub_f.clone(),
                     options.clone(),
@@ -1407,6 +1411,56 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
             &beta_attrs,
             *interval,
             options,
+            agg_f,
+            result_var.clone(),
+            term_var.clone(),
+            group_by.clone(),
+        );
+        Some((sig, attrs, stream))
+    }
+
+    /// `r <- f t; g ((NOT A) UNTIL_I C)` with g not empty as one operator that
+    /// follows the UNTIL by where each valuation of C holds
+    /// (operators::future_temporal::neg_until_agg), on the terms of
+    /// `neg_since_agg`: lazy, outside LETPAST definitions, without
+    /// `--tp-eq-ts`, A's, t's and g's variables among C's. None when the shape
+    /// does not apply; the streams built for the check are memoized, so the
+    /// plain plan reuses them.
+    fn neg_until_agg(
+        &mut self,
+        result_var: &String,
+        agg_f: AggFunc,
+        term_var: &String,
+        group_by: &Vec<String>,
+        sub_f: &Expr,
+        options: &OperatorOptions,
+        let_map: &mut HashMap<(String, usize), (Vec<SigType>, MonitorStream<'scope, TDataTime>)>,
+    ) -> Option<InternalReturn<'scope, TDataTime>> {
+        if !options.lazy_neg_since() || options.get_is_in_let_past() || options.tp_eq_ts() || group_by.is_empty() {
+            return None;
+        }
+        let NegUntil(alpha_plan, beta_plan, interval) = sub_f else {
+            return None;
+        };
+        let (_, alpha_attrs, alpha_stream) =
+            self.create_stream_from_evaluation_plan(*alpha_plan.clone(), options.clone(), let_map);
+        let (beta_sig, beta_attrs, beta_stream) =
+            self.create_stream_from_evaluation_plan(*beta_plan.clone(), options.clone(), let_map);
+        let among = |inner: &Vec<String>| inner.iter().all(|v| beta_attrs.contains(v));
+        if !among(&alpha_attrs) || !among(group_by) || !beta_attrs.contains(term_var) {
+            return None;
+        }
+        let term_index = get_term_index(&beta_attrs, term_var.clone()).unwrap();
+        let group_by_indices = get_group_by_indices(&beta_attrs, group_by);
+        let mut sig = split_keys(beta_sig.clone(), &group_by_indices).0;
+        sig.insert(0, aggregation_result_type(beta_sig[term_index].clone(), &agg_f));
+        let (attrs, stream) = neg_until_agg(
+            alpha_stream,
+            beta_stream,
+            self.broadcast_time_stream(),
+            &alpha_attrs,
+            &beta_attrs,
+            *interval,
             agg_f,
             result_var.clone(),
             term_var.clone(),
