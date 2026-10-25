@@ -82,6 +82,7 @@ impl<F: Family, K: Sink, P: Progress> TemporalOp<F, K, P> {
         let Some(m) = message else {
             return;
         };
+        self.progress.on_time(m.hi);
         self.clocks.time.name_range(m.lo, m.hi);
         self.clocks.all.name_range(m.lo, m.hi);
         if !self.family.reads_timestamps() {
@@ -191,6 +192,12 @@ impl<F: Family, K: Sink, P: Progress> TemporalOp<F, K, P> {
         self.progress.flush(&mut self.stage, &mut give);
         if self.end.visit == VisitOrder::AfterFlush {
             self.visit();
+        }
+        // A held capability advances before the end of the stream, whose
+        // flush goes out under it.
+        {
+            let TemporalOp { family, store, progress, view, .. } = self;
+            progress.advance(view, |tp| family.settled_gap(store, tp));
         }
         // The end of the stream: what the keys still owe goes out under the
         // capabilities the previous activation's owed set left, before the

@@ -1,4 +1,5 @@
-//! UNTIL (bounded) as a `Family` of `TemporalOp`.
+//! UNTIL as a `Family` of `TemporalOp`, over a window with an end or without
+//! one (a window without an end from 0 has no sweep).
 //!
 //! A key is the alpha's tuple; a beta is stored under the columns it shares
 //! with the alpha (`rhs_key`) and emits for its own tuple. A time message
@@ -86,6 +87,9 @@ impl Family for Until {
     }
 
     fn band(&self, m: &TimeMessage, obs: &mut ObservationSequence) -> Option<Range<usize>> {
+        if self.interval.is_infinite() && self.interval.get_start() == 0 {
+            return None;
+        }
         until_message_selector(m, self.interval, obs)
     }
 
@@ -153,6 +157,21 @@ impl Family for Until {
             let emitted = state.flush_parked(cx.obs);
             cx.put_all(emitted);
         });
+    }
+
+    /// The lowest gap over the keys at `tp` (`settled_gap`): a key with a
+    /// smaller gap can still produce verdicts above it, so only the minimum is
+    /// safe. A key that stores no alpha has its last gap at `tp`, which is
+    /// settled with everything below it, and with no keyed state at all,
+    /// nothing below `tp` can be satisfied anymore. `None` while a key has no
+    /// gap yet.
+    fn settled_gap(&self, store: &mut KeyedStore<Valuation, Self::State>, tp: usize) -> Option<usize> {
+        let mut lowest: Option<usize> = None;
+        for (_, state) in store.iter_mut() {
+            let gap = state.settled_gap(tp)?;
+            lowest = Some(lowest.map_or(gap, |l| l.min(gap)));
+        }
+        lowest.or(Some(tp))
     }
 }
 

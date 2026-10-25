@@ -6,6 +6,7 @@ use timely::dataflow::operators::{Capability, CapabilitySet, InputCapability};
 use timely::progress::frontier::AntichainRef;
 
 use super::family::Clocks;
+use crate::building_blocks::progress_data_structures::tp_notifier::StampNotifier;
 use crate::core::run::Run;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::future_temporal::future_shared_functionalities::release_cut_off;
@@ -16,11 +17,17 @@ use crate::progress::output::OutputStage;
 use crate::progress::owed::{OwedSet, RuleFloor};
 use crate::progress::settled::TimedView;
 use crate::timeunits::TimeInterval;
-use crate::types::{TDataTime, TransmissionType};
+use crate::types::{HeldCapabilityAdvance, TDataTime, TransmissionType};
 
 pub(crate) trait Progress {
+    /// A time message named time points up to `hi`.
+    fn on_time(&mut self, _hi: usize) {}
     /// A data message arrived on `port`.
     fn on_message(&mut self, _port: Port, _message: &InputCapability<TDataTime>) {}
+    /// After the flush and before the end of the stream: a held capability
+    /// advances as far as the settled set and the keys allow (`gap`, the
+    /// family's `settled_gap` at a time point).
+    fn advance(&mut self, _view: &TimedView, _gap: impl FnMut(usize) -> Option<usize>) {}
     /// The staged verdicts go out under the held capabilities.
     fn flush(&self, stage: &mut OutputStage, give: impl FnMut(&Capability<TDataTime>, &mut Vec<TransmissionType>));
     /// Last in an activation: the capabilities go down to what is still owed.
@@ -147,15 +154,86 @@ impl Progress for HullsProgress {
 /// (`min_stamp_clamped`), and lets it go once every input is at the top.
 pub(crate) struct HeldProgress {
     caps: CapabilitySet<TDataTime>,
+    /// For an operator that advances its capability (`advancing`).
+    advance: Option<HeldAdvance>,
+}
+
+/// How far a held capability may advance: the notifications say which time
+/// points are settled, the keys' gaps read at the highest of them say how far
+/// nothing more can be emitted, and the settled floor clamps the advance in
+/// every activation (`HeldCapabilityAdvance`).
+#[derive(Default)]
+struct HeldAdvance {
+    /// A notification at each time message's highest time point and at each
+    /// data message's lowest, delivered once no input frontier holds it.
+    notifier: StampNotifier,
+    /// The highest time point a delivered notification named, and the last
+    /// time point the keys' gaps were read at.
+    notified: Option<usize>,
+    gaps_read: Option<usize>,
+    held: HeldCapabilityAdvance,
 }
 
 impl HeldProgress {
+    /// Holds `capability` until every input is at the top.
     pub(crate) fn new(capability: Capability<TDataTime>) -> Self {
-        HeldProgress { caps: CapabilitySet::from_elem(capability) }
+        HeldProgress { caps: CapabilitySet::from_elem(capability), advance: None }
+    }
+
+    /// Holds `capability` and advances it as the settled set and the keys'
+    /// gaps allow (`Progress::advance`).
+    pub(crate) fn advancing(capability: Capability<TDataTime>) -> Self {
+        HeldProgress { caps: CapabilitySet::from_elem(capability), advance: Some(HeldAdvance::default()) }
     }
 }
 
 impl Progress for HeldProgress {
+    fn on_time(&mut self, hi: usize) {
+        if let Some(advance) = self.advance.as_mut() {
+            advance.notifier.notify_at(&TDataTime::TimePoint(hi));
+        }
+    }
+
+    fn on_message(&mut self, _port: Port, message: &InputCapability<TDataTime>) {
+        if let (Some(advance), Some((lo, _))) = (self.advance.as_mut(), message.time().bounds()) {
+            advance.notifier.notify_at(&TDataTime::TimePoint(lo));
+        }
+    }
+
+    /// A notified time is not a prefix boundary: a time point below it can
+    /// still be live, and a gap read above a live time point is not final (a
+    /// beta still to come there derives verdicts below it). So the gaps are
+    /// read at the highest notified time point, or at the last time point
+    /// below the lowest live one when that lies lower, once per activation in
+    /// which that read point has risen: a notification read below its own
+    /// time point is read again as the floor rises. Every time point up to
+    /// the read point is settled. A later key can report a lower gap, so the
+    /// capability never moves backwards, and the advance is clamped to the
+    /// settled floor in every activation.
+    fn advance(&mut self, view: &TimedView, mut gap: impl FnMut(usize) -> Option<usize>) {
+        let Some(HeldAdvance { notifier, notified, gaps_read, held }) = self.advance.as_mut() else {
+            return;
+        };
+        let settled = view.floor();
+        notifier.for_each(view, |lo| *notified = (*notified).max(Some(lo)));
+        let read = match (*notified, settled) {
+            (None, _) | (_, Some(0)) => None,
+            (Some(notified), Some(floor)) => Some(notified.min(floor - 1)),
+            (Some(notified), None) => Some(notified),
+        };
+        if let Some(tp) = read.filter(|tp| gaps_read.is_none_or(|last| *tp > last)) {
+            *gaps_read = Some(tp);
+            if let Some(min_gap) = gap(tp) {
+                held.notified(min_gap);
+            }
+        }
+        let mut cap = self.caps.iter().next().cloned();
+        held.apply(cap.as_mut(), settled);
+        if let Some(cap) = cap {
+            self.caps = CapabilitySet::from_elem(cap);
+        }
+    }
+
     /// Min-stamped emission under the held capability; once it is gone,
     /// nothing goes out.
     fn flush(&self, stage: &mut OutputStage, give: impl FnMut(&Capability<TDataTime>, &mut Vec<TransmissionType>)) {
@@ -193,10 +271,24 @@ pub(crate) enum FutureProgress {
 }
 
 impl Progress for FutureProgress {
+    fn on_time(&mut self, hi: usize) {
+        match self {
+            FutureProgress::Floor(p) => p.on_time(hi),
+            FutureProgress::Held(p) => p.on_time(hi),
+        }
+    }
+
     fn on_message(&mut self, port: Port, message: &InputCapability<TDataTime>) {
         match self {
             FutureProgress::Floor(p) => p.on_message(port, message),
             FutureProgress::Held(p) => p.on_message(port, message),
+        }
+    }
+
+    fn advance(&mut self, view: &TimedView, gap: impl FnMut(usize) -> Option<usize>) {
+        match self {
+            FutureProgress::Floor(p) => p.advance(view, gap),
+            FutureProgress::Held(p) => p.advance(view, gap),
         }
     }
 

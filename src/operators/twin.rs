@@ -93,6 +93,10 @@ pub(crate) enum TwinOperator {
     CrossProduct,
     /// `x AND y` on a LETPAST cycle, wired off a loop.
     CrossProductLetPast,
+    /// `x UNTIL interval x`, either window: the alpha and the beta port.
+    Until(TimeInterval),
+    /// The closure the unbounded arm of `until` replaced.
+    UntilInfinite(TimeInterval),
     /// `x UNTIL interval x`, bounded: the alpha and the beta port.
     UntilFinite(TimeInterval),
 }
@@ -119,6 +123,8 @@ impl TwinOperator {
             | TwinOperator::AntiJoinEqualLetPast
             | TwinOperator::CrossProduct
             | TwinOperator::CrossProductLetPast
+            | TwinOperator::Until(_)
+            | TwinOperator::UntilInfinite(_)
             | TwinOperator::UntilFinite(_)
             => {
                 &[Port::Alpha, Port::Beta]
@@ -278,6 +284,20 @@ pub(crate) fn run_twin(op: TwinOperator, script: &[(TwinStep, usize)], workers: 
                     TwinOperator::CrossProductLetPast => {
                         let (alpha, beta) = (alpha_stream.partition_hashing(25), beta_stream.partition_hashing(25));
                         alpha.cross_product_let_past(beta, time_stream.broadcast(), &attrs, &vec!["y".to_string()]).1
+                    }
+                    TwinOperator::Until(interval) => {
+                        let alpha =
+                            alpha_stream.distribute(LHS, Temporal, DistributeOperatorType::Other, &attrs, &attrs);
+                        let beta =
+                            beta_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &attrs, &attrs);
+                        alpha.until(beta, time_stream.broadcast(), &attrs, &attrs, interval, default_options()).1
+                    }
+                    TwinOperator::UntilInfinite(interval) => {
+                        let alpha =
+                            alpha_stream.distribute(LHS, Temporal, DistributeOperatorType::Other, &attrs, &attrs);
+                        let beta =
+                            beta_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &attrs, &attrs);
+                        alpha.until_infinite(beta, time_stream.broadcast(), &attrs, &attrs, interval, default_options()).1
                     }
                     TwinOperator::UntilFinite(interval) => {
                         let alpha =
@@ -610,6 +630,20 @@ mod tests {
         for a in [0, 2] {
             let interval = TimeInterval::new(a, TS::INFINITY);
             assert_twins(TwinOperator::Eventually(interval), TwinOperator::EventuallyInfinite(interval), 40);
+        }
+    }
+
+    /// `until` against the operators it replaces: the bounded arm built apart,
+    /// and the closure of a window without an end.
+    #[test]
+    fn until_matches_its_arms() {
+        for (a, b) in [(0, 0), (0, 2), (1, 3), (2, 5)] {
+            let interval = TimeInterval::new(a, TS::new(b));
+            assert_twins(TwinOperator::Until(interval), TwinOperator::UntilFinite(interval), 40);
+        }
+        for a in [0, 1, 2] {
+            let interval = TimeInterval::new(a, TS::INFINITY);
+            assert_twins(TwinOperator::Until(interval), TwinOperator::UntilInfinite(interval), 40);
         }
     }
 

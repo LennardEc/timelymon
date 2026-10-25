@@ -43,6 +43,17 @@ use crate::state::store::{Entry, KeyedStore};
 use crate::timeunits::TimeInterval;
 
 pub trait FutureOperators<'scope, T: Timestamp> {
+    fn until(
+        self,
+        rhs_stream: MonitorStream<'scope, T>,
+        time_stream: TimeStream<'scope, T>,
+        lhs_attrs: &Vec<String>,
+        rhs_attrs: &Vec<String>,
+        interval: TimeInterval,
+        options: OperatorOptions,
+    ) -> MonitorReturn<'scope, T>;
+
+    #[cfg(test)]
     fn until_finite(
         self,
         rhs_stream: MonitorStream<'scope, T>,
@@ -53,6 +64,7 @@ pub trait FutureOperators<'scope, T: Timestamp> {
         options: OperatorOptions,
     ) -> MonitorReturn<'scope, T>;
 
+    #[cfg(test)]
     fn until_infinite(
         self,
         rhs_stream: MonitorStream<'scope, T>,
@@ -171,6 +183,84 @@ pub trait FutureOperators<'scope, T: Timestamp> {
 }
 
 impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTime> {
+    /// UNTIL over `interval`, bounded or not.
+    ///
+    /// A bounded window releases by its rule floor. Under tp = ts the
+    /// per-time-message sweep and the agenda that steers it are skipped (see
+    /// `skipped_sweep`); test builds still run the sweep and check that it
+    /// would not have changed a key. A timestamp is filed with the due windows
+    /// after the sweep.
+    ///
+    /// A window without an end holds its capability and advances it as far as
+    /// the settled set and the keys' gaps allow (`HeldProgress::advancing`).
+    /// Every key is swept at every time message from a start above 0, without
+    /// an agenda; a timestamp is filed with the due windows before the sweep.
+    ///
+    /// Either way the due visit's conversions go out with the activation, and
+    /// at the end of the stream the parked betas left are converted before the
+    /// downgrade, under what the operator held.
+    fn until(
+        self,
+        rhs_stream: MonitorStream<'scope, TDataTime>,
+        time_stream: TimeStream<'scope, TDataTime>,
+        lhs_attrs: &Vec<String>,
+        rhs_attrs: &Vec<String>,
+        interval: TimeInterval,
+        options: OperatorOptions,
+    ) -> MonitorReturn<'scope, TDataTime> {
+        let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
+        let rhs_key = Projection::new(rhs_index_location, rhs_attrs.len(), OutOfRange::Skip);
+        let bounded = !interval.is_infinite();
+        let sweep = if options.tp_eq_ts() { SweepMode::Identity { check: cfg!(test) } } else { SweepMode::Sweep };
+        let path = if bounded {
+            TimePath { dated: DatedOrder::AfterWalk, sweep, walk: WalkRule::FullAtZero, agenda: !options.tp_eq_ts() }
+        } else {
+            TimePath { dated: DatedOrder::BeforeWalk, sweep, walk: WalkRule::FullAlways, agenda: false }
+        };
+        let end = EndPath { cut_at_ceiling: false, visit: VisitOrder::BeforeFlush, eos: EosGate::WhileHeld };
+        let obs = ObservationSequence::new(options.lookup());
+
+        let output_stream = self.future_ternary_frontier(
+            rhs_stream,
+            time_stream,
+            Pipeline,
+            Pipeline,
+            Pipeline,
+            "Until",
+            move |capability, _| {
+                let family = Until::new(interval, rhs_key, true);
+                let due = family.due();
+                let progress = if bounded {
+                    FutureProgress::Floor(RuleFloorProgress::new(capability, interval, Eos::Time, Entitlement::CutOff))
+                } else {
+                    FutureProgress::Held(HeldProgress::advancing(capability))
+                };
+                let mut op = TemporalOp::new("until", family, due, path, end, obs, Verdicts, progress);
+                move |(time_input, time_frontier), (lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
+                    time_input.for_each_time(|time, data| {
+                        op.on_time(time.time(), TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))));
+                    });
+                    lhs_input.for_each_time(|time, data| {
+                        op.on_data(Port::Alpha, &time, data.flat_map(|d| d.drain(..)));
+                    });
+                    rhs_input.for_each_time(|time, data| {
+                        op.on_data(Port::Beta, &time, data.flat_map(|d| d.drain(..)));
+                    });
+                    op.end_activation(
+                        time_frontier.frontier(),
+                        &[lhs_frontier.frontier(), rhs_frontier.frontier()],
+                        |cap, part| output.session(cap).give_container(part),
+                    );
+                }
+            },
+        );
+
+        (rhs_attrs.clone(), output_stream)
+    }
+
+    /// The bounded arm of `until` as it was built apart, kept as its twin
+    /// (`operators::twin`).
+    #[cfg(test)]
     fn until_finite(
         self,
         rhs_stream: MonitorStream<'scope, TDataTime>,
@@ -228,6 +318,9 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         (rhs_attrs.clone(), output_stream)
     }
 
+    /// The closure the unbounded arm of `until` replaced, kept as its twin
+    /// (`operators::twin`).
+    #[cfg(test)]
     fn until_infinite(
         self,
         rhs_stream: MonitorStream<'scope, TDataTime>,

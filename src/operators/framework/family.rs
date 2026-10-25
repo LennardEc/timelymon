@@ -173,6 +173,14 @@ pub(crate) trait Family {
     /// The end of the stream, while the operator still holds capabilities
     /// (`EosGate::WhileHeld`): what the keys still owe.
     fn on_eos<K: Sink>(&self, _store: &mut KeyedStore<Valuation, Self::State>, _cx: &mut Cx<'_, Self::Due, K>) {}
+
+    /// For a progress that holds its capability and advances it
+    /// (`HeldProgress::advancing`): the lowest time point at or above which
+    /// the keys can still emit, read at `tp`, below which everything is
+    /// settled; `None` when a key cannot tell yet.
+    fn settled_gap(&self, _store: &mut KeyedStore<Valuation, Self::State>, tp: usize) -> Option<usize> {
+        Some(tp)
+    }
 }
 
 /// A family's due windows, as the operator drives them: every message's time,

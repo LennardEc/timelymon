@@ -984,27 +984,16 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                     self.create_stream_from_evaluation_plan(*e1.clone(), options.clone(), let_map);
                 let (sig, at1, rhs) =
                     self.create_stream_from_evaluation_plan(*e2.clone(), options.clone(), let_map);
-                let (attrs, stream) = if interval.is_infinite() {
-                    lhs.distribute(LHS, Temporal, DistributeOperatorType::Other, &at, &at1)
-                        .until_infinite(
-                            rhs.distribute(RHS, Temporal, DistributeOperatorType::Other, &at, &at1),
-                            self.broadcast_time_stream(),
-                            &at,
-                            &at1,
-                            interval,
-                            options,
-                        )
-                } else {
-                    lhs.distribute(LHS, Temporal, DistributeOperatorType::Other, &at, &at1)
-                        .until_finite(
-                            rhs.distribute(RHS, Temporal, DistributeOperatorType::Other, &at, &at1),
-                            self.broadcast_time_stream(),
-                            &at,
-                            &at1,
-                            interval,
-                            options,
-                        )
-                };
+                let (attrs, stream) = lhs
+                    .distribute(LHS, Temporal, DistributeOperatorType::Other, &at, &at1)
+                    .until(
+                        rhs.distribute(RHS, Temporal, DistributeOperatorType::Other, &at, &at1),
+                        self.broadcast_time_stream(),
+                        &at,
+                        &at1,
+                        interval,
+                        options,
+                    );
                 (sig, attrs, stream)
             }
             NegSince(e1, e2, interval) => {

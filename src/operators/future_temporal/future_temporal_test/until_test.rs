@@ -1006,7 +1006,7 @@ mod test {
                         &lhs_attrs,
                         &rhs_attrs,
                     )
-                    .until_finite(
+                    .until(
                         rhs_stream.distribute(
                             RHS,
                             Temporal,
@@ -1169,7 +1169,7 @@ mod test {
                         &lhs_attrs,
                         &rhs_attrs,
                     )
-                    .until_finite(
+                    .until(
                         rhs_stream.distribute(
                             RHS,
                             Temporal,

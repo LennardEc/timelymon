@@ -62,10 +62,10 @@ mod test {
                     let rhs_stream = rhs_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs);
                     let time_stream = time_stream.broadcast();
                     let output = match op {
-                        Op::Until if interval.is_infinite() => lhs_stream.until_infinite(
+                        Op::Until if interval.is_infinite() => lhs_stream.until(
                             rhs_stream, time_stream, &lhs_attrs, &rhs_attrs, interval, default_options(),
                         ),
-                        Op::Until => lhs_stream.until_finite(
+                        Op::Until => lhs_stream.until(
                             rhs_stream, time_stream, &lhs_attrs, &rhs_attrs, interval, default_options(),
                         ),
                         Op::NegUntil => lhs_stream.neg_until(
