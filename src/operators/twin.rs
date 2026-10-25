@@ -57,14 +57,6 @@ pub(crate) enum TwinOperator {
     Once(TimeInterval),
     /// `x SINCE interval x`, either window: the alpha and the beta port.
     Since(TimeInterval),
-    /// `ONCE interval x`: one data port (alpha).
-    OnceFinite(TimeInterval),
-    /// `ONCE interval x` with an unbounded interval.
-    OnceInfinite(TimeInterval),
-    /// `x SINCE interval x`: the alpha and the beta port.
-    SinceFinite(TimeInterval),
-    /// `x SINCE interval x` with an unbounded interval.
-    SinceInfinite(TimeInterval),
     /// `(NOT x) SINCE interval x`: the alpha and the beta port.
     NotSince(TimeInterval),
     /// `(NOT x) UNTIL interval x`, bounded: the alpha and the beta port.
@@ -106,15 +98,11 @@ impl TwinOperator {
     pub(crate) fn ports(self) -> &'static [Port] {
         match self {
             TwinOperator::Once(_)
-            | TwinOperator::OnceFinite(_)
-            | TwinOperator::OnceInfinite(_)
             | TwinOperator::OnceAgg(..)
             | TwinOperator::EventuallyAgg(..)
             | TwinOperator::EventuallyAggClosure(..)
             => &[Port::Alpha],
             TwinOperator::Since(_)
-            | TwinOperator::SinceFinite(_)
-            | TwinOperator::SinceInfinite(_)
             | TwinOperator::NotSince(_)
             | TwinOperator::NotUntil(_)
             | TwinOperator::NotUntilClosure(_)
@@ -180,33 +168,6 @@ pub(crate) fn run_twin(op: TwinOperator, script: &[(TwinStep, usize)], workers: 
                         let beta =
                             beta_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &attrs, &attrs);
                         alpha.since(beta, time_stream.broadcast(), &attrs, &attrs, interval, default_options()).1
-                    }
-                    TwinOperator::OnceFinite(interval) => {
-                        let alpha =
-                            alpha_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &vec![], &attrs);
-                        // The beta input is not read; it only closes.
-                        drop(beta_stream);
-                        alpha.once_finite(time_stream.broadcast(), &attrs, interval, default_options()).1
-                    }
-                    TwinOperator::OnceInfinite(interval) => {
-                        let alpha =
-                            alpha_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &vec![], &attrs);
-                        drop(beta_stream);
-                        alpha.once_infinite(time_stream.broadcast(), &attrs, interval, default_options()).1
-                    }
-                    TwinOperator::SinceFinite(interval) => {
-                        let alpha =
-                            alpha_stream.distribute(LHS, Temporal, DistributeOperatorType::Other, &attrs, &attrs);
-                        let beta =
-                            beta_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &attrs, &attrs);
-                        alpha.since_finite(beta, time_stream.broadcast(), &attrs, &attrs, interval, default_options()).1
-                    }
-                    TwinOperator::SinceInfinite(interval) => {
-                        let alpha =
-                            alpha_stream.distribute(LHS, Temporal, DistributeOperatorType::Other, &attrs, &attrs);
-                        let beta =
-                            beta_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &attrs, &attrs);
-                        alpha.since_infinite(beta, time_stream.broadcast(), &attrs, &attrs, interval, default_options()).1
                     }
                     TwinOperator::NotSince(interval) => {
                         let alpha =
@@ -529,11 +490,11 @@ mod tests {
     fn operators() -> Vec<TwinOperator> {
         let bounded = TimeInterval::new(1, TS::new(3));
         vec![
-            TwinOperator::OnceFinite(TimeInterval::new(0, TS::new(2))),
-            TwinOperator::OnceFinite(bounded),
-            TwinOperator::OnceInfinite(TimeInterval::new(2, TS::INFINITY)),
-            TwinOperator::SinceFinite(TimeInterval::new(0, TS::new(3))),
-            TwinOperator::SinceInfinite(TimeInterval::new(2, TS::INFINITY)),
+            TwinOperator::Once(TimeInterval::new(0, TS::new(2))),
+            TwinOperator::Once(bounded),
+            TwinOperator::Once(TimeInterval::new(2, TS::INFINITY)),
+            TwinOperator::Since(TimeInterval::new(0, TS::new(3))),
+            TwinOperator::Since(TimeInterval::new(2, TS::INFINITY)),
             TwinOperator::NotSince(bounded),
             TwinOperator::NotUntil(bounded),
             TwinOperator::EventuallyFinite(bounded),
@@ -621,22 +582,6 @@ mod tests {
         }
     }
 
-    /// `once` and `since` against the arms each was built from apart, on
-    /// bounded windows from 0 and above and on unbounded ones.
-    #[test]
-    fn once_and_since_match_their_arms() {
-        for (a, b) in [(0, 0), (0, 2), (1, 3), (2, 5)] {
-            let interval = TimeInterval::new(a, TS::new(b));
-            assert_twins(TwinOperator::Once(interval), TwinOperator::OnceFinite(interval), 40);
-            assert_twins(TwinOperator::Since(interval), TwinOperator::SinceFinite(interval), 40);
-        }
-        for a in [0, 2] {
-            let interval = TimeInterval::new(a, TS::INFINITY);
-            assert_twins(TwinOperator::Once(interval), TwinOperator::OnceInfinite(interval), 40);
-            assert_twins(TwinOperator::Since(interval), TwinOperator::SinceInfinite(interval), 40);
-        }
-    }
-
     /// A trace with the verdicts of the tuple (1) dropped from every message.
     fn without_one(trace: &Trace) -> Trace {
         let mut out = trace.clone();
@@ -652,7 +597,7 @@ mod tests {
     /// takes its script down to a time point, a fact and the completion.
     #[test]
     fn an_injected_difference_is_found_and_shrunk() {
-        let op = TwinOperator::OnceFinite(TimeInterval::new(0, TS::new(2)));
+        let op = TwinOperator::Once(TimeInterval::new(0, TS::new(2)));
         let fails = |script: &[(TwinStep, usize)]| {
             let trace = run_twin(op, script, 1).unwrap();
             first_difference(&trace, &without_one(&trace)).is_some()

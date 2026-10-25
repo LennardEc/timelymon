@@ -416,28 +416,6 @@ pub trait PastOperators<'scope, T: Timestamp> {
         options: OperatorOptions,
     ) -> MonitorReturn<'scope, T>;
 
-    #[cfg(test)]
-    fn since_finite(
-        self,
-        rhs_stream: MonitorStream<'scope, T>,
-        time_stream: TimeStream<'scope, T>,
-        lhs_attrs: &Vec<String>,
-        rhs_attrs: &Vec<String>,
-        interval: TimeInterval,
-        options: OperatorOptions,
-    ) -> MonitorReturn<'scope, T>;
-
-    #[cfg(test)]
-    fn since_infinite(
-        self,
-        rhs_stream: MonitorStream<'scope, T>,
-        time_stream: TimeStream<'scope, T>,
-        lhs_attrs: &Vec<String>,
-        rhs_attrs: &Vec<String>,
-        interval: TimeInterval,
-        options: OperatorOptions,
-    ) -> MonitorReturn<'scope, T>;
-
     fn since_agg(
         self,
         rhs_stream: MonitorStream<'scope, T>,
@@ -476,24 +454,6 @@ pub trait PastOperators<'scope, T: Timestamp> {
 
 
     fn once(
-        self,
-        time_stream: TimeStream<'scope, T>,
-        attrs: &Vec<String>,
-        interval: TimeInterval,
-        options: OperatorOptions,
-    ) -> MonitorReturn<'scope, T>;
-
-    #[cfg(test)]
-    fn once_finite(
-        self,
-        time_stream: TimeStream<'scope, T>,
-        attrs: &Vec<String>,
-        interval: TimeInterval,
-        options: OperatorOptions,
-    ) -> MonitorReturn<'scope, T>;
-
-    #[cfg(test)]
-    fn once_infinite(
         self,
         time_stream: TimeStream<'scope, T>,
         attrs: &Vec<String>,
@@ -585,142 +545,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                 let family = Since::new(interval, rhs_key);
                 let due = SinceDue::new(interval);
                 let mut op = TemporalOp::new("since", family, due, path, end, obs, Verdicts, progress);
-                move |(time_input, time_frontier), (lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
-                    time_input.for_each_time(|time, data| {
-                        op.on_time(time.time(), TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))));
-                    });
-                    lhs_input.for_each_time(|time, data| {
-                        op.on_data(Port::Alpha, &time, data.flat_map(|d| d.drain(..)));
-                    });
-                    rhs_input.for_each_time(|time, data| {
-                        op.on_data(Port::Beta, &time, data.flat_map(|d| d.drain(..)));
-                    });
-                    op.end_activation(
-                        time_frontier.frontier(),
-                        &[lhs_frontier.frontier(), rhs_frontier.frontier()],
-                        |cap, part| output.session(cap).give_container(part),
-                    );
-                }
-            },
-        );
-
-        (rhs_attrs.clone(), output_stream)
-    }
-
-    /// The bounded arm of `since` as it was built apart, kept as its twin
-    /// (`operators::twin`).
-    #[cfg(test)]
-    fn since_finite(
-        self,
-        rhs_stream: MonitorStream<'scope, TDataTime>,
-        time_stream: TimeStream<'scope, TDataTime>,
-        lhs_attrs: &Vec<String>,
-        rhs_attrs: &Vec<String>,
-        interval: TimeInterval,
-        options: OperatorOptions,
-    ) -> MonitorReturn<'scope, TDataTime> {
-        let rhs_index_location = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone()).1;
-        let rhs_key = Projection::new(rhs_index_location, rhs_attrs.len(), OutOfRange::Skip);
-        // tp = ts: the per-time-message sweep and the agenda that steers it is skipped (see
-        // `skipped_sweep`); test builds still run it and check that it would
-        // not have changed a key. A timestamp is filed with the due windows
-        // after the sweep.
-        let sweep = if options.tp_eq_ts() { SweepMode::Identity { check: cfg!(test) } } else { SweepMode::Sweep };
-        let path = TimePath { dated: DatedOrder::AfterWalk, sweep, walk: WalkRule::FullAtZero, agenda: !options.tp_eq_ts() };
-        let end = EndPath { cut_at_ceiling: false, visit: VisitOrder::AfterFlush, eos: EosGate::Never };
-        let obs = ObservationSequence::new(options.lookup());
-        // The summary of each input and the role of each port, from where the
-        // plan puts the LETPAST feedback; see the note on `once`. Either
-        // operand can read the feedback; a right operand that does joins the
-        // owed set through its bounded elements only, and its arrivals mint.
-        let cycle = CycleInputs::new(
-            CycleOperator::Since { starts_at_zero: interval.get_start() == 0 },
-            InputSet::ALL,
-            options.cycle_ports(),
-        );
-        let summaries = cycle.summaries();
-
-        let output_stream = self.past_ternary_frontier(
-            rhs_stream,
-            time_stream,
-            Pipeline,
-            Pipeline,
-            Pipeline,
-            "Since finite",
-            summaries,
-            move |capability, _| {
-                let progress = HullsProgress::new(past_window_capability(capability, interval), interval, cycle, &[Port::Beta], PastHulls::default());
-                let family = Since::new(interval, rhs_key);
-                let due = SinceDue::new(interval);
-                let mut op = TemporalOp::new("since_finite", family, due, path, end, obs, Verdicts, progress);
-                move |(time_input, time_frontier), (lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
-                    time_input.for_each_time(|time, data| {
-                        op.on_time(time.time(), TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))));
-                    });
-                    lhs_input.for_each_time(|time, data| {
-                        op.on_data(Port::Alpha, &time, data.flat_map(|d| d.drain(..)));
-                    });
-                    rhs_input.for_each_time(|time, data| {
-                        op.on_data(Port::Beta, &time, data.flat_map(|d| d.drain(..)));
-                    });
-                    op.end_activation(
-                        time_frontier.frontier(),
-                        &[lhs_frontier.frontier(), rhs_frontier.frontier()],
-                        |cap, part| output.session(cap).give_container(part),
-                    );
-                }
-            },
-        );
-
-        (rhs_attrs.clone(), output_stream)
-    }
-
-    /// The unbounded arm of `since` as it was built apart, kept as its twin
-    /// (`operators::twin`).
-    #[cfg(test)]
-    fn since_infinite(
-        self,
-        rhs_stream: MonitorStream<'scope, TDataTime>,
-        time_stream: TimeStream<'scope, TDataTime>,
-        lhs_attrs: &Vec<String>,
-        rhs_attrs: &Vec<String>,
-        interval: TimeInterval,
-        options: OperatorOptions,
-    ) -> MonitorReturn<'scope, TDataTime> {
-        let rhs_index_location = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone()).1;
-        let rhs_key = Projection::new(rhs_index_location, rhs_attrs.len(), OutOfRange::Skip);
-        // tp = ts: the per-time-message sweep is skipped (see
-        // `skipped_sweep`); test builds still run it and check that it would
-        // not have changed a key. A timestamp is filed with the due windows
-        // after the sweep.
-        let sweep = if options.tp_eq_ts() { SweepMode::Identity { check: cfg!(test) } } else { SweepMode::Sweep };
-        let path = TimePath { dated: DatedOrder::AfterWalk, sweep, walk: WalkRule::FullAlways, agenda: false };
-        let end = EndPath { cut_at_ceiling: false, visit: VisitOrder::AfterFlush, eos: EosGate::Never };
-        let obs = ObservationSequence::new(options.lookup());
-        // The summary of each input and the role of each port, from where the
-        // plan puts the LETPAST feedback; see the note on `once`. Either
-        // operand can read the feedback; a right operand that does joins the
-        // owed set through its bounded elements only, and its arrivals mint.
-        let cycle = CycleInputs::new(
-            CycleOperator::Since { starts_at_zero: interval.get_start() == 0 },
-            InputSet::ALL,
-            options.cycle_ports(),
-        );
-        let summaries = cycle.summaries();
-
-        let output_stream = self.past_ternary_frontier(
-            rhs_stream,
-            time_stream,
-            Pipeline,
-            Pipeline,
-            Pipeline,
-            "Since infinite",
-            summaries,
-            move |capability, _| {
-                let progress = HullsProgress::new(past_window_capability(capability, interval), interval, cycle, &[Port::Beta], PastHulls::default());
-                let family = Since::new(interval, rhs_key);
-                let due = SinceDue::new(interval);
-                let mut op = TemporalOp::new("since_infinite", family, due, path, end, obs, Verdicts, progress);
                 move |(time_input, time_frontier), (lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
                     time_input.for_each_time(|time, data| {
                         op.on_time(time.time(), TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))));
@@ -1357,6 +1181,52 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         (attrs.clone(), output)
     }
 
+    // EXPIRY AGENDA FOR AN UNBOUNDED WINDOW: PERMANENTLY EXCLUDED (Wave 3). Not deferred -- no skip
+    // predicate can ever help here, because the per-tp per-key work IS the
+    // output. The cost is emission/transmission-protocol-bound, not
+    // selection-bound. Four reasons, in order of decisiveness:
+    //
+    // 1. Every live key legitimately emits, every tp. update_variant_0_inf
+    //    advances max_tp to the new tp and pushes `highest + 1 .. max + 1`
+    //    whenever max > highest, so EVERY initialized key returns a NON-EMPTY
+    //    range at EVERY time event. A skip predicate must mean "this key emits
+    //    nothing now"; that proposition is identically FALSE here. The
+    //    Theta(#satisfied keys) per-tp cost is the OUTPUT SIZE, not stale
+    //    rescanning. Contrast the finite variants, whose empty/fast-reject
+    //    prefix is exactly what band_rejects factors out
+    //    (past_once/shared_functionalities.rs).
+    //
+    // 2. [a,inf) cannot even host a predicate. update_variant_a_inf's FIRST
+    //    statement is `betas.set_max_tp(relevant_tp.end)`, ahead of the
+    //    `if !betas.initialized { return res; }` bail. Every landed agenda
+    //    depends on a skipped key being byte-unchanged; here no predicate can
+    //    be positioned before an unconditional write. And `init` is a monotone
+    //    latch, so the non-emitting population shrinks to zero -- no
+    //    steady-state benefit even if it were safe.
+    //
+    // 3. Structural corroboration. This operator constructs no state cleaner
+    //    at all, its sweep is unconditional (`tp..tp`, no relevant_range
+    //    guard), the *Inf variants keep no band of their own (filed at
+    //    the top slot, they never reject: `unbanded`), and their
+    //    clean_up is an unconditional Keep. Nothing is ever expirable, so
+    //    there is no band to reject against and no GC cadence to preserve.
+    //
+    // 4. The real fix is an EMISSION redesign, already realised elsewhere, and
+    //    it does not transfer. BetaSatisfaction0InfLazyJoin (in
+    //    merged_relational_operators/operator_interfaces/past_ops.rs) removes
+    //    this sweep entirely: update_time returns vec![] unconditionally,
+    //    coverage is carried as the OPEN range Multiple(new_beta, usize::MAX),
+    //    and it is materialised lazily by join_wrapper's probe. It is
+    //    admissible ONLY because its consumer PROBES; the routing predicate's
+    //    note (merged_operators/shared_functions.rs) records that union and
+    //    anti-join keep the eager impls precisely because they emit directly
+    //    as verdicts. once_infinite is in exactly that class: it stages
+    //    materialised ranges in its `OutputStage` (`push_ranges`). Going lazy
+    //    here requires the DOWNSTREAM TRANSMISSION PROTOCOL to accept an
+    //    open-ended "[lo, inf) until revoked" verdict -- a protocol redesign,
+    //    outside the agenda programme, needing its own sponsor. Note also that
+    //    [a,*) has no lazy analogue at all (BetaSatisfactionAInf is still
+    //    eager on the merged path).
     /// ONCE over `interval`, bounded or not: the window decides the time path.
     ///
     /// A bounded window: a timestamp is filed with the due windows before the
@@ -1376,7 +1246,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
     ///
     /// An unbounded window: every key emits at every time message, so every
     /// key is swept, the store keeps no agenda, and nothing is ever expirable,
-    /// so there are no due windows (the note on the expiry agenda below). Its
+    /// so there are no due windows (the note on the expiry agenda above). Its
     /// state's clock moves with every time message (`Once`'s clock bump), and
     /// it reads its timestamps in the trace.
     fn once(
@@ -1427,174 +1297,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                 let progress = HullsProgress::new(past_window_capability(capability, interval), interval, cycle, &[Port::Alpha], PastHulls::default());
                 let due = bounded.then(|| OnceDue::new(interval));
                 let mut op = TemporalOp::new("once", Once::new(interval, !bounded), due, path, end, obs, Verdicts, progress);
-                move |(time_input, time_frontier), (data_input, data_frontier), output| {
-                    time_input.for_each_time(|time, data| {
-                        op.on_time(time.time(), TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))));
-                    });
-                    data_input.for_each_time(|time, data| {
-                        op.on_data(Port::Alpha, &time, data.flat_map(|d| d.drain(..)));
-                    });
-                    op.end_activation(time_frontier.frontier(), &[data_frontier.frontier()], |cap, part| {
-                        output.session(cap).give_container(part)
-                    });
-                }
-            });
-
-        (attrs.clone(), output_stream)
-    }
-
-    /// The bounded arm of `once` as it was built apart, kept as its twin
-    /// (`operators::twin`).
-    #[cfg(test)]
-    fn once_finite(
-        self,
-        time_stream: TimeStream<'scope, TDataTime>,
-        attrs: &Vec<String>,
-        interval: TimeInterval,
-        options: OperatorOptions,
-    ) -> MonitorReturn<'scope, TDataTime> {
-        // tp = ts: a beta's whole window is known when it arrives and is emitted
-        // then, so a time event cannot add to any key (no window is incomplete,
-        // no beta waits for its timestamp). The per-time-event sweep and the
-        // agenda that steers it are skipped; the time path keeps the
-        // clock, the clean-up registration and the owed-hull bookkeeping (the
-        // downgrade reads the frontiers, not the sweep). Test builds still run
-        // the sweep and check that it would not have changed a key.
-        let sweep = if options.tp_eq_ts() { SweepMode::Identity { check: cfg!(test) } } else { SweepMode::Sweep };
-        // A timestamp is filed with the due windows before the sweep; a band
-        // from 0 visits every key, one from above 0 the keys the agenda files
-        // in it (keyed at `AgendaSlot::slot`, a time point, never a timestamp:
-        // a later time message can carry a lower timestamp).
-        let path = TimePath { dated: DatedOrder::BeforeWalk, sweep, walk: WalkRule::FullAtZero, agenda: !options.tp_eq_ts() };
-        // A bounded ONCE that answers by arithmetic (tp = ts under a domain
-        // cut) answers for the time points after the trace too; its consumer
-        // discards those, and the owed set, cut at the ceiling, holds no
-        // capability for them.
-        let end = EndPath { cut_at_ceiling: true, visit: VisitOrder::AfterFlush, eos: EosGate::Never };
-        let obs = ObservationSequence::new(options.lookup());
-        // The summary of each input, and how the data port is covered.
-        //
-        // A window starting at 1 or later: an input at time point t can cause
-        // output at t+1 and, for a large enough window, arbitrarily far above
-        // it, so `By(1)` is the tightest sound static summary, and it maps a
-        // pending `TimePoint(p)` to `open(p+1)`, which leaves nothing settled
-        // downstream. Off the LETPAST cycle the summary is not needed at all:
-        // a message only ever arrives at a time that was live at the previous
-        // downgrade and the owed set is computed from the input frontiers, so
-        // the capability set alone declares what this operator may emit, and
-        // `Never` (resolving to `Top`, which constrains no frontier) leaves the
-        // whole job to it. On the cycle the owed tail leaves out a port that
-        // reads the feedback, so what is still pending on that port is not
-        // covered by the owed set and its arrival mints must carry it,
-        // through `By(1)`.
-        // The cycle also needs a strictly advancing summary to terminate, and
-        // the feedback edge itself is the identity (`By(0)`, whose timestamps
-        // must not be rewritten), so the advance lives at the strict-past
-        // guards. A port on the cycle that is read at the output time point
-        // itself takes `Onward` instead. See `CycleInputs`.
-        let cycle = CycleInputs::new(
-            CycleOperator::Once { starts_at_zero: interval.get_start() == 0 },
-            InputSet::TIME.union(InputSet::ALPHA),
-            options.cycle_ports(),
-        );
-        let summary = cycle.summary(Input::Data(Port::Alpha));
-
-        let output_stream =
-            self.past_binary_frontier(time_stream, Pipeline, Pipeline, "Once finite", summary, move |capability, _info| {
-                let progress = HullsProgress::new(past_window_capability(capability, interval), interval, cycle, &[Port::Alpha], PastHulls::default());
-                let due = Some(OnceDue::new(interval));
-                let mut op = TemporalOp::new("once_finite", Once::new(interval, false), due, path, end, obs, Verdicts, progress);
-                move |(time_input, time_frontier), (data_input, data_frontier), output| {
-                    time_input.for_each_time(|time, data| {
-                        op.on_time(time.time(), TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))));
-                    });
-                    data_input.for_each_time(|time, data| {
-                        op.on_data(Port::Alpha, &time, data.flat_map(|d| d.drain(..)));
-                    });
-                    op.end_activation(time_frontier.frontier(), &[data_frontier.frontier()], |cap, part| {
-                        output.session(cap).give_container(part)
-                    });
-                }
-            });
-
-        (attrs.clone(), output_stream)
-    }
-
-    // EXPIRY AGENDA: PERMANENTLY EXCLUDED (Wave 3). Not deferred -- no skip
-    // predicate can ever help here, because the per-tp per-key work IS the
-    // output. The cost is emission/transmission-protocol-bound, not
-    // selection-bound. Four reasons, in order of decisiveness:
-    //
-    // 1. Every live key legitimately emits, every tp. update_variant_0_inf
-    //    advances max_tp to the new tp and pushes `highest + 1 .. max + 1`
-    //    whenever max > highest, so EVERY initialized key returns a NON-EMPTY
-    //    range at EVERY time event. A skip predicate must mean "this key emits
-    //    nothing now"; that proposition is identically FALSE here. The
-    //    Theta(#satisfied keys) per-tp cost is the OUTPUT SIZE, not stale
-    //    rescanning. Contrast the finite variants, whose empty/fast-reject
-    //    prefix is exactly what band_rejects factors out
-    //    (past_once/shared_functionalities.rs).
-    //
-    // 2. [a,inf) cannot even host a predicate. update_variant_a_inf's FIRST
-    //    statement is `betas.set_max_tp(relevant_tp.end)`, ahead of the
-    //    `if !betas.initialized { return res; }` bail. Every landed agenda
-    //    depends on a skipped key being byte-unchanged; here no predicate can
-    //    be positioned before an unconditional write. And `init` is a monotone
-    //    latch, so the non-emitting population shrinks to zero -- no
-    //    steady-state benefit even if it were safe.
-    //
-    // 3. Structural corroboration. This operator constructs no state cleaner
-    //    at all, its sweep is unconditional (`tp..tp`, no relevant_range
-    //    guard), the *Inf variants keep no band of their own (filed at
-    //    the top slot, they never reject: `unbanded`), and their
-    //    clean_up is an unconditional Keep. Nothing is ever expirable, so
-    //    there is no band to reject against and no GC cadence to preserve.
-    //
-    // 4. The real fix is an EMISSION redesign, already realised elsewhere, and
-    //    it does not transfer. BetaSatisfaction0InfLazyJoin (in
-    //    merged_relational_operators/operator_interfaces/past_ops.rs) removes
-    //    this sweep entirely: update_time returns vec![] unconditionally,
-    //    coverage is carried as the OPEN range Multiple(new_beta, usize::MAX),
-    //    and it is materialised lazily by join_wrapper's probe. It is
-    //    admissible ONLY because its consumer PROBES; the routing predicate's
-    //    note (merged_operators/shared_functions.rs) records that union and
-    //    anti-join keep the eager impls precisely because they emit directly
-    //    as verdicts. once_infinite is in exactly that class: it stages
-    //    materialised ranges in its `OutputStage` (`push_ranges`). Going lazy
-    //    here requires the DOWNSTREAM TRANSMISSION PROTOCOL to accept an
-    //    open-ended "[lo, inf) until revoked" verdict -- a protocol redesign,
-    //    outside the agenda programme, needing its own sponsor. Note also that
-    //    [a,*) has no lazy analogue at all (BetaSatisfactionAInf is still
-    //    eager on the merged path).
-    /// The unbounded arm of `once` as it was built apart, kept as its twin
-    /// (`operators::twin`).
-    #[cfg(test)]
-    fn once_infinite(
-        self,
-        time_stream: TimeStream<'scope, TDataTime>,
-        attrs: &Vec<String>,
-        interval: TimeInterval,
-        options: OperatorOptions,
-    ) -> MonitorReturn<'scope, TDataTime> {
-        // Every key emits at every time message (the note above), so every key
-        // is swept and the store keeps no agenda; nothing is ever expirable,
-        // so there are no due windows.
-        let path = TimePath { dated: DatedOrder::BeforeWalk, sweep: SweepMode::Sweep, walk: WalkRule::FullAlways, agenda: false };
-        let end = EndPath { cut_at_ceiling: false, visit: VisitOrder::AfterFlush, eos: EosGate::Never };
-        let obs = ObservationSequence::new(options.lookup().in_trace());
-        // The summary of each input and the role of the data port; see
-        // `once`.
-        let cycle = CycleInputs::new(
-            CycleOperator::Once { starts_at_zero: interval.get_start() == 0 },
-            InputSet::TIME.union(InputSet::ALPHA),
-            options.cycle_ports(),
-        );
-        let summary = cycle.summary(Input::Data(Port::Alpha));
-
-        let output_stream =
-            self.past_binary_frontier(time_stream, Pipeline, Pipeline, "Once infinite", summary, move |capability, _info| {
-                let progress = HullsProgress::new(past_window_capability(capability, interval), interval, cycle, &[Port::Alpha], PastHulls::default());
-                let mut op = TemporalOp::new("once_infinite", Once::new(interval, true), None, path, end, obs, Verdicts, progress);
                 move |(time_input, time_frontier), (data_input, data_frontier), output| {
                     time_input.for_each_time(|time, data| {
                         op.on_time(time.time(), TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))));

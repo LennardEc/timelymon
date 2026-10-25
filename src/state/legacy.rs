@@ -12,7 +12,7 @@
 //! until_finite and eventually_finite skip every key whose state rejects the
 //! band; the four aggregations skip one only while `agenda_on`, which also
 //! decides whether the walk refiles. Their copies differ otherwise in the
-//! visit alone (once_finite, eventually_finite and eventually_agg hand the
+//! visit alone (the bounded ONCE, eventually_finite and eventually_agg hand the
 //! visit's verdicts on after the refile, which neither reads) and in the
 //! message of the debug audit, which `KeyAgenda::check_superset` replaces and
 //! the copies here leave out. NOT SINCE and NOT UNTIL walk their agenda in

@@ -138,7 +138,7 @@ macro_rules! sequence_family {
 }
 
 // ONCE: a window without an end raises the key's highest time point to the
-// highest named one first (once_infinite).
+// highest named one first (once over such a window).
 sequence_family!(Once, OverlapFreeSequencesPast, init_overlap_free_past_once,
     beta: |key, obs, tp, highest, interval| {
         if interval.is_infinite() {
