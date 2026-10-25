@@ -108,6 +108,14 @@ pub(crate) enum TwinOperator {
     AntiJoinEqualLetPast,
     /// The closure `anti_join_equal_attrs_let_past` replaced.
     AntiJoinEqualLetPastLegacy,
+    /// `x AND y`, no shared variable: the alpha and the beta port.
+    CrossProduct,
+    /// The closure `cross_product` replaced.
+    CrossProductLegacy,
+    /// `x AND y` on a LETPAST cycle, wired off a loop.
+    CrossProductLetPast,
+    /// The closure `cross_product_let_past` replaced.
+    CrossProductLetPastLegacy,
     /// `x UNTIL interval x`, bounded: the alpha and the beta port.
     UntilFinite(TimeInterval),
     /// The closure `until_finite` replaced.
@@ -145,6 +153,10 @@ impl TwinOperator {
             | TwinOperator::AntiJoinLetPastLegacy
             | TwinOperator::AntiJoinEqualLetPast
             | TwinOperator::AntiJoinEqualLetPastLegacy
+            | TwinOperator::CrossProduct
+            | TwinOperator::CrossProductLegacy
+            | TwinOperator::CrossProductLetPast
+            | TwinOperator::CrossProductLetPastLegacy
             | TwinOperator::UntilFinite(_)
             | TwinOperator::UntilFiniteLegacy(_) => {
                 &[Port::Alpha, Port::Beta]
@@ -374,6 +386,26 @@ pub(crate) fn run_twin(op: TwinOperator, script: &[(TwinStep, usize)], workers: 
                         let beta =
                             beta_stream.distribute(RHS, Relational, DistributeOperatorType::AntiJoin, &attrs, &attrs);
                         alpha.anti_join_equal_attrs_let_past_legacy(beta, time_stream.broadcast(), &attrs, default_options()).1
+                    }
+                    TwinOperator::CrossProduct => {
+                        let (alpha, beta) = (alpha_stream.partition_hashing(25), beta_stream.partition_hashing(25));
+                        // The time input is not read; it only closes.
+                        drop(time_stream);
+                        alpha.cross_product(beta, &attrs, &vec!["y".to_string()]).1
+                    }
+                    TwinOperator::CrossProductLegacy => {
+                        let (alpha, beta) = (alpha_stream.partition_hashing(25), beta_stream.partition_hashing(25));
+                        // The time input is not read; it only closes.
+                        drop(time_stream);
+                        alpha.cross_product_legacy(beta, &attrs, &vec!["y".to_string()]).1
+                    }
+                    TwinOperator::CrossProductLetPast => {
+                        let (alpha, beta) = (alpha_stream.partition_hashing(25), beta_stream.partition_hashing(25));
+                        alpha.cross_product_let_past(beta, time_stream.broadcast(), &attrs, &vec!["y".to_string()]).1
+                    }
+                    TwinOperator::CrossProductLetPastLegacy => {
+                        let (alpha, beta) = (alpha_stream.partition_hashing(25), beta_stream.partition_hashing(25));
+                        alpha.cross_product_let_past_legacy(beta, time_stream.broadcast(), &attrs, &vec!["y".to_string()]).1
                     }
                     TwinOperator::UntilFinite(interval) => {
                         let alpha =
@@ -772,6 +804,16 @@ mod tests {
     #[test]
     fn anti_join_equal_attrs_let_past_matches_its_twin() {
         assert_twins(TwinOperator::AntiJoinEqualLetPast, TwinOperator::AntiJoinEqualLetPastLegacy, 60);
+    }
+
+    #[test]
+    fn cross_product_matches_its_twin() {
+        assert_twins(TwinOperator::CrossProduct, TwinOperator::CrossProductLegacy, 60);
+    }
+
+    #[test]
+    fn cross_product_let_past_matches_its_twin() {
+        assert_twins(TwinOperator::CrossProductLetPast, TwinOperator::CrossProductLetPastLegacy, 60);
     }
 
     /// A trace with the verdicts of the tuple (1) dropped from every message.

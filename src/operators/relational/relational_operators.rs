@@ -7,6 +7,7 @@ use crate::types::Intervals;
 use crate::types::Intervals::{Interval, Literal};
 use crate::building_blocks::state_cleaner_data_structures::relational_state_cleaner::RelationalStateCleaner;
 use crate::dataflow_constructor::dataflow_constructor::{MonitorStream, TimeStream};
+#[cfg(test)]
 use crate::operators::operator_templates::past_operators_template::PastOperatorsTemplate;
 use crate::operators::data_structures::satisfaction_sequence::anti_satisfaction_sequence::{
     init_anti_satisfaction_sequence_alpha, init_anti_satisfaction_sequence_beta,
@@ -20,6 +21,7 @@ use crate::operators::data_structures::satisfaction_sequence::types::BetaFrontie
     AllElapsed, ElapsedUpTo, NoneElapsed,
 };
 use crate::operators::data_structures::types::CleanUp;
+use crate::operators::relational::cross_product::{cross_product_let_past_stream, cross_product_stream};
 use crate::operators::relational::anti_join::{anti_join_let_past_stream, anti_join_stream, KeyedHalves, PairedHalves};
 use crate::operators::relational::parked_alphas::ParkedAlphas;
 use crate::operators::relational::relational_operators::JoinWithSide::{Lhs, Rhs};
@@ -31,20 +33,21 @@ use std::collections::hash_map::Entry;
 use crate::building_blocks::fast_hash::FastMap as HashMap;
 #[cfg(test)]
 use crate::building_blocks::progress_data_structures::tp_notifier::StampNotifier;
-use crate::core::high_water::{EmittedHighs, HighWater, TimeInput};
 #[cfg(test)]
-use crate::core::high_water::StampLows;
+use crate::core::high_water::{EmittedHighs, HighWater, StampLows, TimeInput};
 use crate::core::projection::{KeySplit, OutOfRange, Projection};
+#[cfg(test)]
 use crate::core::tp_stash::TpStash;
 use crate::core::run::{Run, RunSet};
 #[cfg(test)]
 use crate::progress::cycle::{published_floor, CycleInputs, CycleOperator};
-use crate::progress::frontiers::time_domain_ceiling;
 #[cfg(test)]
-use crate::progress::frontiers::{Frontiers, InputSet, Port};
+use crate::progress::frontiers::{time_domain_ceiling, Frontiers, InputSet, Port};
+#[cfg(test)]
 use crate::progress::output::OutputStage;
 use crate::progress::owed::OwedSet;
 use crate::progress::settled::{SettledView, TopRule};
+#[cfg(test)]
 use crate::progress::time_message::TimeMessage;
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::Operator;
@@ -160,9 +163,26 @@ pub trait RelationalOperators<'scope, T: Timestamp> {
         rhs_attrs: &Vec<String>,
     ) -> (Vec<String>, MonitorStream<'scope, T>);
 
+    #[cfg(test)]
+    fn cross_product_legacy(
+        self,
+        rhs_stream: MonitorStream<'scope, T>,
+        lhs_attrs: &Vec<String>,
+        rhs_attrs: &Vec<String>,
+    ) -> (Vec<String>, MonitorStream<'scope, T>);
+
     /// LETPAST twin; see `anti_join_let_past`. A cross product parks nothing,
     /// so the domain bound is the whole of what it needs.
     fn cross_product_let_past(
+        self,
+        rhs_stream: MonitorStream<'scope, T>,
+        time_stream: TimeStream<'scope, T>,
+        lhs_attrs: &Vec<String>,
+        rhs_attrs: &Vec<String>,
+    ) -> (Vec<String>, MonitorStream<'scope, T>);
+
+    #[cfg(test)]
+    fn cross_product_let_past_legacy(
         self,
         rhs_stream: MonitorStream<'scope, T>,
         time_stream: TimeStream<'scope, T>,
@@ -1299,6 +1319,20 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
     ) -> (Vec<String>, MonitorStream<'scope, TDataTime>) {
         let mut new_attrs = lhs_attrs.clone();
         new_attrs.append(&mut rhs_attrs.clone());
+        (new_attrs, cross_product_stream(self, rhs_stream))
+    }
+
+    /// The closure `cross_product` replaced, kept as its twin
+    /// (`operators::twin`).
+    #[cfg(test)]
+    fn cross_product_legacy(
+        self,
+        rhs_stream: MonitorStream<'scope, TDataTime>,
+        lhs_attrs: &Vec<String>,
+        rhs_attrs: &Vec<String>,
+    ) -> (Vec<String>, MonitorStream<'scope, TDataTime>) {
+        let mut new_attrs = lhs_attrs.clone();
+        new_attrs.append(&mut rhs_attrs.clone());
 
         let mut lhs_stash: TpStash<Valuation> = TpStash::new(0);
         let mut rhs_stash: TpStash<Valuation> = TpStash::new(0);
@@ -1410,11 +1444,22 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
 
         (new_attrs, output_stream)
     }
-    /// LETPAST twin of `cross_product`; see `anti_join_let_past`. The only
-    /// difference is the time input and the domain bound it carries: a cross
-    /// product parks nothing, so the bound is the whole of what it needs to
-    /// stop the owed-tail ratchet.
     fn cross_product_let_past(
+        self,
+        rhs_stream: MonitorStream<'scope, TDataTime>,
+        time_stream: TimeStream<'scope, TDataTime>,
+        lhs_attrs: &Vec<String>,
+        rhs_attrs: &Vec<String>,
+    ) -> (Vec<String>, MonitorStream<'scope, TDataTime>) {
+        let mut new_attrs = lhs_attrs.clone();
+        new_attrs.append(&mut rhs_attrs.clone());
+        (new_attrs, cross_product_let_past_stream(self, rhs_stream, time_stream))
+    }
+
+    /// The closure `cross_product_let_past` replaced, kept as its twin
+    /// (`operators::twin`).
+    #[cfg(test)]
+    fn cross_product_let_past_legacy(
         self,
         rhs_stream: MonitorStream<'scope, TDataTime>,
         time_stream: TimeStream<'scope, TDataTime>,
@@ -2394,7 +2439,7 @@ fn join_with_stash(
 /// carries nothing more and bounds nothing, so the other's frontier alone
 /// does, and once both have drained every entry is dead (`usize::MAX`).
 /// `None` while a frontier holds only `Top`.
-fn cross_stash_bound(
+pub(crate) fn cross_stash_bound(
     lhs: timely::progress::frontier::AntichainRef<'_, TDataTime>,
     rhs: timely::progress::frontier::AntichainRef<'_, TDataTime>,
 ) -> Option<usize> {
