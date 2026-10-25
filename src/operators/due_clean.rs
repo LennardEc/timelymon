@@ -127,6 +127,7 @@
 // The family ports file their keys through this module.
 #![allow(dead_code)]
 
+use std::rc::Rc;
 use crate::building_blocks::fast_hash::FastMap as HashMap;
 use crate::building_blocks::state_cleaner_data_structures::due_index::{DueIndex, DueWindow, Finish};
 use crate::operators::data_structures::observation_sequence::{
@@ -490,7 +491,8 @@ pub(crate) struct DueClean {
     /// instead of half a window.
     swept: bool,
     /// Key -> id: a later change of a key's state lowers its window (`lower`).
-    key_ids: HashMap<Vec<Constant>, u32>,
+    /// The key is the index's, shared.
+    key_ids: HashMap<Rc<Vec<Constant>>, u32>,
     /// Key id -> the pacing floor of its window: the end of the stretch it
     /// waits for after its last visit (`Finish::At(0)` before the first).
     floor: Vec<Finish>,
@@ -561,7 +563,8 @@ impl DueClean {
     /// File a new key whose state a visit would remove first has the due
     /// window `window` (`None`: it holds none yet).
     pub(crate) fn file(&mut self, key: Vec<Constant>, window: Option<DueWindow>) {
-        let id = self.index.file_new(key.clone(), window, window.map_or(0, |w| w.start));
+        let key = Rc::new(key);
+        let id = self.index.file_new(Rc::clone(&key), window, window.map_or(0, |w| w.start));
         let i = id as usize;
         if self.floor.len() <= i {
             self.floor.resize(i + 1, Finish::At(0));

@@ -26,6 +26,8 @@
 //! window only decides when a key is looked at: a late one keeps dead ranges
 //! longer, an early one costs a visit; neither changes a verdict.
 
+use std::rc::Rc;
+
 use crate::building_blocks::fast_hash::FastMap as HashMap;
 use crate::building_blocks::state_cleaner_data_structures::due_index::{DueIndex, DueWindow, Finish};
 use crate::operators::data_structures::types::CleanUp;
@@ -47,7 +49,8 @@ pub(crate) enum Visit {
 pub(crate) struct RelDue {
     index: DueIndex,
     ids: Vec<u32>,
-    id_of: HashMap<Valuation, u32>,
+    /// Key -> id; the key is the index's, shared.
+    id_of: HashMap<Rc<Valuation>, u32>,
 }
 
 impl RelDue {
@@ -63,7 +66,8 @@ impl RelDue {
     /// returns its id.
     pub(crate) fn file(&mut self, key: Valuation, window: Option<DueWindow>) -> u32 {
         let since = window.map_or(0, |w| w.start);
-        let id = self.index.file_new(key.clone(), window, since);
+        let key = Rc::new(key);
+        let id = self.index.file_new(Rc::clone(&key), window, since);
         self.id_of.insert(key, id);
         id
     }

@@ -49,6 +49,7 @@ use crate::parser::formula_syntax_tree::Constant;
 use crate::progress::settled::{SettledCut, SettledView};
 use crate::types::TDataTime;
 use std::collections::BTreeSet;
+use std::rc::Rc;
 
 /// Where a due window ends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -190,8 +191,9 @@ pub struct DueIndex {
     /// Keys filed under a blocker since the last pass, which may be settled
     /// already.
     fresh: Vec<u32>,
-    /// Key id -> key; `None` marks a free id.
-    keys: Vec<Option<Vec<Constant>>>,
+    /// Key id -> key, shared with the operator's map from key to id; `None`
+    /// marks a free id.
+    keys: Vec<Option<Rc<Vec<Constant>>>>,
     /// Key id -> its window; `None` when it holds nothing a window protects.
     window: Vec<Option<DueWindow>>,
     /// Key id -> its blocker (`blocked`), its wake (`awaiting`), `READY` or `OUT`.
@@ -316,7 +318,8 @@ impl DueIndex {
 
     /// File a new key under `window`. `since` is the time point its pacing
     /// counts from.
-    pub fn file_new(&mut self, key: Vec<Constant>, window: Option<DueWindow>, since: usize) -> u32 {
+    pub fn file_new(&mut self, key: impl Into<Rc<Vec<Constant>>>, window: Option<DueWindow>, since: usize) -> u32 {
+        let key = key.into();
         let id = match self.free.pop() {
             Some(id) => {
                 self.keys[id as usize] = Some(key);
@@ -513,11 +516,11 @@ impl DueIndex {
 
     /// The key filed under `id`, or `None` when the id is free.
     pub fn try_key(&self, id: u32) -> Option<&Vec<Constant>> {
-        self.keys.get(id as usize).and_then(|k| k.as_ref())
+        self.keys.get(id as usize).and_then(|k| k.as_deref())
     }
 
     /// Drop a key that is out (the operator removed it), handing back the key.
-    pub fn release(&mut self, id: u32) -> Vec<Constant> {
+    pub fn release(&mut self, id: u32) -> Rc<Vec<Constant>> {
         debug_assert_eq!(self.filed[id as usize], OUT, "due index: release of a filed key");
         let key = self.keys[id as usize].take().expect("due index: stale key id");
         self.set_window(id, None);
@@ -750,7 +753,7 @@ mod due_index_tests {
         let mut d = DueIndex::new();
         let a = d.file_new(vec![Int(1)], Some(DueWindow::new(0, 5)), 0);
         assert_eq!(pass(&mut d, &[open(6)]), vec![a]);
-        assert_eq!(d.release(a), vec![Int(1)]);
+        assert_eq!(*d.release(a), vec![Int(1)]);
         assert_eq!(d.len(), 0);
         let b = d.file_new(vec![Int(7)], Some(DueWindow::new(8, 8)), 8);
         assert_eq!(a, b);
