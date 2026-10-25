@@ -4,9 +4,10 @@
 //! A [`Projection`] reads the columns at a list of positions, in the list's
 //! order. A position past the tuple follows the projection's [`OutOfRange`]
 //! rule, which is the rule of the site it serves: some sites leave such a
-//! column out, others panic. Debug and checks builds check, when the
-//! projection is built, that every position lies below the number of
-//! columns of the tuples it reads.
+//! column out, others panic. Every build checks, when the projection is
+//! built with the plan, that every position lies below the number of columns
+//! of the tuples it reads, so a plan that reads past them is refused before
+//! a tuple flows.
 //!
 //! A projection hashes the columns it reads without building the key
 //! (`fast_hash_columns`), to the value `fast_hash` gives the key, so a
@@ -36,15 +37,12 @@ pub struct Projection {
 
 impl Projection {
     /// The projection onto the positions `idx`, in that order, of tuples of
-    /// `arity` columns. Debug and checks builds panic when a position lies at
-    /// or past `arity`.
+    /// `arity` columns. Panics when a position lies at or past `arity`.
     pub fn new(idx: Vec<usize>, arity: usize, oob: OutOfRange) -> Self {
-        if cfg!(any(debug_assertions, feature = "checks")) {
-            assert!(
-                idx.iter().all(|&i| i < arity),
-                "a projection onto the positions {idx:?} reads past the {arity} columns of its tuples"
-            );
-        }
+        assert!(
+            idx.iter().all(|&i| i < arity),
+            "a projection onto the positions {idx:?} reads past the {arity} columns of its tuples"
+        );
         Projection { idx: idx.into_boxed_slice(), oob }
     }
 
@@ -464,9 +462,8 @@ mod tests {
         assert!(all > 0 && one > 0);
     }
 
-    /// Debug and checks builds refuse a position at or past the arity.
+    /// Every build refuses a position at or past the arity.
     #[test]
-    #[cfg(any(debug_assertions, feature = "checks"))]
     fn a_position_at_or_past_the_arity_panics() {
         assert!(outcome(|| Projection::new(vec![2, 0, 1], 3, OutOfRange::Skip)).is_some());
         for idx in [vec![3], vec![0, 3], vec![1, 7, 0]] {
