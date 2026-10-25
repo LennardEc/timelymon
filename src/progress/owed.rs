@@ -125,7 +125,12 @@ impl OwedSet {
                 self.guaranteed.iter().find(|el| clip_to_held(&current, el).is_none()).unwrap()
             );
         }
-        caps.downgrade(&self.target);
+        // An owed set the capabilities already hold, element for element,
+        // leaves them as they are: re-minting it would retire and mint the same
+        // times, which changes nothing but costs a pointstamp exchange.
+        if self.target != current {
+            caps.downgrade(&self.target);
+        }
         self.current = current;
         self.clear();
     }
