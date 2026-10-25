@@ -10,9 +10,10 @@
 //! (`AntiStash`): the alphas and betas in maps of their own, keyed apart
 //! (`KeyedHalves`), or both halves of a key in one entry when the attributes
 //! match (`PairedHalves`). Where the operator sits is the other (`Place`):
-//! off the LETPAST cycle it releases through the park index and owes what
-//! `relational_owed` gives; on it, it also reads the time input, walks every
-//! key at an advance, and owes what `downgrade_letpast_relational` gives.
+//! off the LETPAST cycle it owes what `relational_owed` gives; on it, it also
+//! reads the time input and owes what `downgrade_letpast_relational` gives.
+//! In both places an advance of the negated side visits, through the park
+//! index, only the keys it releases.
 
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{Capability, CapabilitySet, Operator};
@@ -367,15 +368,14 @@ pub(crate) fn anti_join_let_past_stream<'scope, St: AntiStash + 'static>(
 
 /// Where an anti-join sits, off the LETPAST cycle or on it.
 enum Place {
-    /// Off the cycle: the parked alphas are filed by their intervals, and the
-    /// operator owes what `relational_owed` gives, with the time points it
-    /// holds parked alphas at where the inputs have settled (`parked_at`).
+    /// Off the cycle: the operator owes what `relational_owed` gives, with the
+    /// time points it holds parked alphas at where the inputs have settled
+    /// (`parked_at`).
     Off { parked_at: RunSet },
-    /// On the cycle: an advance of the negated side walks every key, and the
-    /// operator owes what `downgrade_letpast_relational` gives, which ends the
-    /// stream once the alpha side is off the cycle and drained with nothing
-    /// parked (`cycle`), or at the time domain's bound (`named`, the highest
-    /// time point the time input delivered).
+    /// On the cycle: the operator owes what `downgrade_letpast_relational`
+    /// gives, which ends the stream once the alpha side is off the cycle and
+    /// drained with nothing parked (`cycle`), or at the time domain's bound
+    /// (`named`, the highest time point the time input delivered).
     On {
         cycle: CycleInputs,
         named: HighWater<TimeInput>,
@@ -389,9 +389,8 @@ enum Place {
 pub(crate) struct AntiJoin<St: AntiStash> {
     stash: St,
     place: Place,
-    /// Off the cycle, the keys with parked alphas by their parked intervals,
-    /// so an advance of the negated side visits only the keys it releases;
-    /// on it, nothing is filed, and the advance and release are the same.
+    /// The keys with parked alphas by their parked intervals, so an advance
+    /// of the negated side visits only the keys it releases.
     parked: ParkedAlphas,
     /// Release against the negated side's settled set rather than its
     /// prefix (the option `settled_set_release`).
@@ -478,16 +477,14 @@ impl<St: AntiStash> AntiJoin<St> {
 
     /// The alphas of a message at `time`, each anti-joined.
     pub(crate) fn on_alpha(&mut self, time: &TDataTime, facts: impl Iterator<Item = TransmissionType>) {
-        let AntiJoin { stash, place, parked, set_release, cleaners, notifier, beta_settled, beta_scalar, verdicts, .. } =
-            self;
+        let AntiJoin { stash, parked, set_release, cleaners, notifier, beta_settled, beta_scalar, verdicts, .. } = self;
         let frontier = if *set_release {
             BetaFrontierInfo::Elapsed(beta_settled.as_slice())
         } else {
             beta_frontier_to_info(beta_scalar.clone())
         };
-        let filed = matches!(place, Place::Off { .. });
         for (tuple, ranges) in facts {
-            let joined = stash.insert_alpha(&tuple, ranges, filed.then_some(&mut *parked), frontier, &mut cleaners[0]);
+            let joined = stash.insert_alpha(&tuple, ranges, Some(&mut *parked), frontier, &mut cleaners[0]);
             if !joined.is_empty() {
                 verdicts.push((tuple, joined));
             }
@@ -522,15 +519,11 @@ impl<St: AntiStash> AntiJoin<St> {
         data.reread([alpha, beta]);
         let settled = beta_settled.as_slice();
         if parked.advance(settled, beta_scalar.clone()) {
-            let send = |key: Valuation, joined: Vec<TransmissionRange>| verdicts.push((key, joined));
-            match place {
-                // Only the keys with an alpha parked inside a region the change
-                // newly settles have anything to release, plus the keys parked
-                // lower in the same unsettled stretch (see `released_ranges`); a
-                // live stretch of its own is never taken.
-                Place::Off { .. } => stash.release_parked(parked, settled, send),
-                Place::On { .. } => stash.unpark_all(parked.release_info(settled), send),
-            }
+            // Only the keys with an alpha parked inside a region the change
+            // newly settles have anything to release, plus the keys parked
+            // lower in the same unsettled stretch (see `released_ranges`); a
+            // live stretch of its own is never taken.
+            stash.release_parked(parked, settled, |key, joined| verdicts.push((key, joined)));
         }
         let cuts = [
             cleaners[0].highest_tp_to_clean_up(data.prefix(TopRule::Block)),
