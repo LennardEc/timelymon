@@ -44,6 +44,8 @@ pub(crate) struct Dates {
     tp_ts: BTreeMap<usize, usize>,
     /// timestamp -> the highest time point with it
     ts_tp: BTreeMap<usize, usize>,
+    /// timestamp -> the lowest time point with it
+    ts_first: BTreeMap<usize, usize>,
 }
 
 impl Dates {
@@ -53,6 +55,25 @@ impl Dates {
         if *highest < tp {
             *highest = tp;
         }
+        let lowest = self.ts_first.entry(ts).or_insert(tp);
+        if *lowest > tp {
+            *lowest = tp;
+        }
+    }
+
+    /// The lowest dated time point with a timestamp of at least `ts`.
+    pub(crate) fn first_dated_at_least(&self, ts: usize) -> Option<usize> {
+        self.ts_first.range(ts..).next().map(|(_, &tp)| tp)
+    }
+
+    /// The highest dated time point below `tp`.
+    pub(crate) fn last_dated_before(&self, tp: usize) -> Option<usize> {
+        self.tp_ts.range(..tp).next_back().map(|(&dated, _)| dated)
+    }
+
+    /// The lowest dated time point above `tp`.
+    pub(crate) fn first_dated_after(&self, tp: usize) -> Option<usize> {
+        self.tp_ts.range(tp + 1..).next().map(|(&dated, _)| dated)
     }
 
     /// The least timestamp `tp` can have: its own, or its dated predecessor's.
@@ -94,6 +115,9 @@ impl Dates {
         };
         self.tp_ts = self.tp_ts.split_off(&kept);
         self.ts_tp = self.ts_tp.split_off(&kept_ts);
+        self.ts_first = self.ts_first.split_off(&kept_ts);
+        // the kept time point is now the lowest one with its timestamp
+        self.ts_first.insert(kept_ts, kept);
     }
 }
 

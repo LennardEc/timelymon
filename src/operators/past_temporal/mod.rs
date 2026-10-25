@@ -1,4 +1,6 @@
 pub mod lazy_neg_since_join;
+pub mod neg_since_agg;
+pub(crate) mod neg_since_changes;
 pub mod neg_since_state;
 pub(crate) mod not_since_family;
 pub(crate) mod once_due;

@@ -18,7 +18,12 @@
 //!   plain LET over `since_agg`, and the recursive one
 //!   (regression_replays.sh:257) negates its SINCE, which is never fused. So
 //!   `saggl-3` is written for it, the one formula no source has: oaggl-2's
-//!   with SINCE for ONCE.
+//!   with SINCE for ONCE;
+//! - no existing formula over an existing signature aggregates over a negated
+//!   SINCE (D19 does, over the Wikimedia inputs, and has no entry): the
+//!   `nsagg` entries put the NOT SINCE entries' windows under the
+//!   aggregations of development's neg_since_agg_test.rs, over the repo
+//!   signature.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -55,6 +60,7 @@ pub enum Builder {
     SinceAggLetPast,
     NegSince,
     LazyNegSinceJoin,
+    NegSinceAgg,
     UntilFinite,
     UntilInfinite,
     UntilAgg,
@@ -88,6 +94,7 @@ impl Builder {
         Builder::SinceAggLetPast,
         Builder::NegSince,
         Builder::LazyNegSinceJoin,
+        Builder::NegSinceAgg,
         Builder::UntilFinite,
         Builder::UntilInfinite,
         Builder::UntilAgg,
@@ -121,6 +128,7 @@ impl Builder {
             Builder::SinceAggLetPast => "since_agg_let_past",
             Builder::NegSince => "neg_since",
             Builder::LazyNegSinceJoin => "lazy_neg_since_join",
+            Builder::NegSinceAgg => "neg_since_agg",
             Builder::UntilFinite => "until_finite",
             Builder::UntilInfinite => "until_infinite",
             Builder::UntilAgg => "until_agg",
@@ -373,6 +381,11 @@ pub const MATRIX: &[MatrixEntry] = &[
     repo("nsince-1", &[NegSince], "(NOT A(x0,x1)) SINCE [0,7] B(x0,x1)", S, LogRef::Repo("data/OpenBugs/t12_min.csv"), "regression_replays.sh:66"),
     repo("nsince-2", &[NegSince], "(NOT A(x0,x1)) SINCE [0,7] B(x0,x1)", S, T11, "regression_replays.sh:70"),
     repo("nsince-3", &[NegSince], "(NOT A(x0,x1)) SINCE [2,*) B(x0,x1)", S, T11, "tp_eq_ts_equivalence_test.rs:228"),
+    // the aggregation over a negated SINCE: the nsince windows aggregated as in
+    // development's neg_since_agg_test.rs (see the module doc)
+    repo("nsagg-1", &[NegSinceAgg], "c <- CNT x1; x0 ((NOT A(x0,x1)) SINCE [0,7] B(x0,x1))", S, T11, "neg_since_agg_test.rs:22 over nsince-2"),
+    repo("nsagg-2", &[NegSinceAgg], "s <- SUM x1; x0 ((NOT A(x0,x1)) SINCE [2,*) B(x0,x1))", S, T11, "neg_since_agg_test.rs:55 over nsince-3"),
+    repo("nsagg-3", &[NegSinceAgg], "s <- MAX x0; x1 ((NOT A(x0,x1)) SINCE [1,4] B(x0,x1))", S, T11, "neg_since_agg_test.rs:59 over since-2's window"),
     MatrixEntry {
         flag_sets: EAGER,
         ..repo("nsince-eager", &[NegSince, Join], "B(x0,x1) AND ((NOT A(x0,x1)) SINCE [0,1] C(x0,x1))", S, T11, "tests/lazy_neg_since_undated.rs:15")
@@ -549,10 +562,26 @@ impl MatrixEntry {
 /// plan: finite vs unbounded from the interval; `*LetPast` for a node inside
 /// a LETPAST definition; a lazy negated SINCE join for a join of the shape
 /// `lazy_neg_since_shape` accepts (when the flags keep it lazy and it is not
-/// inside a LETPAST definition); a cross product for a join whose operands
-/// share no free variable.
+/// inside a LETPAST definition); the aggregation over a negated SINCE, for a
+/// grouped aggregation directly over one whose C binds A's variables, the
+/// term and the group (lazy, without `--tp-eq-ts`, outside LETPAST
+/// definitions); a cross product for a join whose operands share no free
+/// variable.
 pub fn plan_builders(plan: &Expr, flags: &MonitorFlags) -> BTreeSet<Builder> {
-    fn walk(e: &Expr, lazy: bool, in_let_past: bool, out: &mut BTreeSet<Builder>) {
+    fn walk(e: &Expr, lazy: bool, tp_eq_ts: bool, in_let_past: bool, out: &mut BTreeSet<Builder>) {
+        if let Expr::Aggregation(_, _, term, group_by, sub) = e {
+            if let (true, false, false, Expr::NegSince(alpha, beta, _)) = (lazy, tp_eq_ts, in_let_past, sub.as_ref()) {
+                let beta_vars: BTreeSet<String> = variable_ordering(*beta.clone()).into_iter().collect();
+                let among = |vars: &[String]| vars.iter().all(|v| beta_vars.contains(v));
+                if !group_by.is_empty() && among(&variable_ordering(*alpha.clone())) && among(group_by) && beta_vars.contains(term) {
+                    out.insert(NegSinceAgg);
+                    for child in [alpha, beta] {
+                        walk(child, lazy, tp_eq_ts, in_let_past, out);
+                    }
+                    return;
+                }
+            }
+        }
         let mut add = |plain: Builder, let_past: Builder| {
             out.insert(if in_let_past { let_past } else { plain });
         };
@@ -594,7 +623,7 @@ pub fn plan_builders(plan: &Expr, flags: &MonitorFlags) -> BTreeSet<Builder> {
                     if let Some((b_plan, alpha, beta, _, _)) = lazy_neg_since_shape(a, b) {
                         out.insert(LazyNegSinceJoin);
                         for child in [b_plan, alpha, beta] {
-                            walk(child, lazy, in_let_past, out);
+                            walk(child, lazy, tp_eq_ts, in_let_past, out);
                         }
                         return;
                     }
@@ -611,18 +640,18 @@ pub fn plan_builders(plan: &Expr, flags: &MonitorFlags) -> BTreeSet<Builder> {
         }
         match e {
             Expr::LetPast(_, _, alpha, beta) => {
-                walk(alpha, lazy, true, out);
-                walk(beta, lazy, in_let_past, out);
+                walk(alpha, lazy, tp_eq_ts, true, out);
+                walk(beta, lazy, tp_eq_ts, in_let_past, out);
             }
             _ => {
                 for child in e.children() {
-                    walk(child, lazy, in_let_past, out);
+                    walk(child, lazy, tp_eq_ts, in_let_past, out);
                 }
             }
         }
     }
     let mut out = BTreeSet::new();
-    walk(plan, !flags.eager_neg_since, false, &mut out);
+    walk(plan, !flags.eager_neg_since, flags.tp_eq_ts, false, &mut out);
     out
 }
 
