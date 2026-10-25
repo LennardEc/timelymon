@@ -69,6 +69,11 @@ pub(crate) enum TwinOperator {
     Eventually(TimeInterval),
     /// `AGG x; (x SINCE interval x)`: the alpha and the beta port.
     SinceAgg(TimeInterval, AggFunc),
+    /// `AGG x; (x SINCE interval x)` inside a LETPAST definition, the ports
+    /// given marked as reading the feedback.
+    SinceAggLetPast(TimeInterval, AggFunc, &'static [Port]),
+    /// Its twin, the closure it replaces.
+    SinceAggLetPastClosure(TimeInterval, AggFunc, &'static [Port]),
     /// `AGG x; ONCE interval x`: one data port (alpha).
     OnceAgg(TimeInterval, AggFunc),
     /// `AGG x; ONCE interval x` inside a LETPAST definition, the data port
@@ -110,6 +115,8 @@ impl TwinOperator {
             | TwinOperator::NotSince(_)
             | TwinOperator::NotUntil(_)
             | TwinOperator::SinceAgg(..)
+            | TwinOperator::SinceAggLetPast(..)
+            | TwinOperator::SinceAggLetPastClosure(..)
             | TwinOperator::UntilAgg(..)
             | TwinOperator::AntiJoin
             | TwinOperator::AntiJoinEqual
@@ -209,6 +216,21 @@ pub(crate) fn run_twin(op: TwinOperator, script: &[(TwinStep, usize)], workers: 
                         alpha
                             .since_agg(beta, time_stream.broadcast(), &attrs, &attrs, interval, default_options(), agg, r, x, vec![])
                             .1
+                    }
+                    TwinOperator::SinceAggLetPast(interval, agg, ports) | TwinOperator::SinceAggLetPastClosure(interval, agg, ports) => {
+                        let (handle, feedback) = scope.feedback(TpOffset::By(1));
+                        let alpha = if ports.contains(&Port::Alpha) { alpha_stream.concat(feedback.clone()) } else { alpha_stream };
+                        let beta = if ports.contains(&Port::Beta) { beta_stream.concat(feedback) } else { beta_stream };
+                        let alpha = alpha.distribute_agg(LHS, &attrs, &attrs, &vec![]);
+                        let beta = beta.distribute_agg(RHS, &attrs, &attrs, &vec![]);
+                        let (r, x) = ("r".to_string(), "x".to_string());
+                        let (options, time) = (on_the_cycle(ports), time_stream.broadcast());
+                        let out = if let TwinOperator::SinceAggLetPast(..) = op {
+                            alpha.since_agg_let_past(beta, time, &attrs, &attrs, interval, options, agg, r, x, vec![]).1
+                        } else {
+                            alpha.since_agg_let_past_closure(beta, time, &attrs, &attrs, interval, options, agg, r, x, vec![]).1
+                        };
+                        closed_on_itself(out, handle)
                     }
                     TwinOperator::OnceAgg(interval, agg) => {
                         let alpha = alpha_stream.distribute_agg(RHS, &vec![], &attrs, &vec![]);
@@ -515,6 +537,7 @@ mod tests {
             TwinOperator::Until(bounded),
             TwinOperator::Until(unbounded),
             TwinOperator::SinceAgg(bounded, AggFunc::Sum),
+            TwinOperator::SinceAggLetPast(bounded, AggFunc::Sum, &[Port::Beta]),
             TwinOperator::OnceAgg(bounded, AggFunc::Sum),
             TwinOperator::OnceAggLetPast(bounded, AggFunc::Sum),
             TwinOperator::UntilAgg(bounded, AggFunc::Sum),
@@ -553,6 +576,24 @@ mod tests {
         for interval in [TimeInterval::new(0, TS::new(2)), TimeInterval::new(1, TS::new(3)), TimeInterval::new(2, TS::INFINITY)] {
             for agg in [AggFunc::Sum, AggFunc::Cnt] {
                 assert_twins(TwinOperator::OnceAggLetPast(interval, agg), TwinOperator::OnceAggLetPastClosure(interval, agg), 24);
+            }
+        }
+        let windows = [
+            TimeInterval::new(0, TS::new(3)),
+            TimeInterval::new(1, TS::new(3)),
+            TimeInterval::new(0, TS::INFINITY),
+            TimeInterval::new(2, TS::INFINITY),
+        ];
+        let feedback: [&'static [Port]; 3] = [&[Port::Beta], &[Port::Alpha], &[Port::Alpha, Port::Beta]];
+        for interval in windows {
+            for ports in feedback {
+                for agg in [AggFunc::Sum, AggFunc::Cnt] {
+                    assert_twins(
+                        TwinOperator::SinceAggLetPast(interval, agg, ports),
+                        TwinOperator::SinceAggLetPastClosure(interval, agg, ports),
+                        16,
+                    );
+                }
             }
         }
     }

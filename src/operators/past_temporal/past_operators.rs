@@ -2,6 +2,7 @@
 use std::cmp::max;
 use std::ops::Range;
 
+#[cfg(test)]
 use crate::building_blocks::progress_data_structures::frontiered_notificator_with_state::NotificatorWithMemory;
 use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleaner::TemporalStateCleanerSpecial;
 use crate::dataflow_constructor::dataflow_constructor::{MonitorReturn, MonitorStream, TimeStream};
@@ -17,10 +18,13 @@ use timely::progress::frontier::AntichainRef;
 use timely::progress::Timestamp;
 
 use crate::operators::aggregation::aggregation::{get_group_by_indices, get_term_index};
-use crate::operators::aggregation::table::{AggregationTable, Erosion};
+use crate::operators::aggregation::table::Erosion;
+#[cfg(test)]
+use crate::operators::aggregation::table::AggregationTable;
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 #[cfg(test)]
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn;
+#[cfg(test)]
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::{init_overlap_free_partial_since, OverlapFreePartialSequencesPast};
 use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::{init_overlap_free_past_prev, OverlapFreeSequencesPast};
 #[cfg(test)]
@@ -37,23 +41,32 @@ use crate::operators::past_temporal::once_due::OnceDue;
 use crate::operators::past_temporal::once_family::Once;
 use crate::operators::past_temporal::not_since_family::NotSince;
 use crate::operators::past_temporal::since_family::Since;
+#[cfg(test)]
 use crate::operators::due_windows::reach::moved_down;
 use crate::operators::past_temporal::since_due::SinceDue;
-use crate::operators::past_temporal::past_shared_functionalities::since_message_selector;
 #[cfg(test)]
-use crate::operators::past_temporal::past_shared_functionalities::once_message_selector_in_letpast;
+use crate::operators::past_temporal::past_shared_functionalities::{once_message_selector_in_letpast, since_message_selector};
 use crate::operators::temporal_shared_functions::step_selector;
 use crate::core::high_water::{HighWater, TimeInput};
 use crate::core::projection::{OutOfRange, Projection};
 use crate::core::run::Run;
-use crate::progress::cycle::{published_floor, CycleInputs, CycleOperator, CyclePorts};
+use crate::progress::cycle::{CycleInputs, CycleOperator, CyclePorts};
+#[cfg(test)]
+use crate::progress::cycle::published_floor;
 use crate::progress::frontiers::{time_domain_ceiling, Frontiers, Input, InputSet, Port};
-use crate::progress::output::{OutputStage, EMISSION_CHECKS};
+use crate::progress::output::OutputStage;
+#[cfg(test)]
+use crate::progress::output::EMISSION_CHECKS;
 use crate::progress::owed::OwedSet;
-use crate::progress::settled::{SettledView, TimedView, TopRule, EOS_UNBOUNDED};
+use crate::progress::settled::{SettledView, TimedView, TopRule};
+#[cfg(test)]
+use crate::progress::settled::EOS_UNBOUNDED;
 use crate::progress::time_message::TimeMessage;
+#[cfg(test)]
 use crate::state::agenda::Stale;
-use crate::state::store::{Entry, KeyedStore};
+use crate::state::store::KeyedStore;
+#[cfg(test)]
+use crate::state::store::Entry;
 
 /// The resolved timestamp of `tp`: Some(ts) iff the timestamp of `tp` has
 /// been delivered (an exact `Literal` segment). The tp-indexed queries are
@@ -454,6 +467,21 @@ pub trait PastOperators<'scope, T: Timestamp> {
         group_by: Vec<String>,
     ) -> MonitorReturn<'scope, T>;
 
+    #[cfg(test)]
+    fn since_agg_let_past_closure(
+        self,
+        rhs_stream: MonitorStream<'scope, T>,
+        time_stream: TimeStream<'scope, T>,
+        lhs_attrs: &Vec<String>,
+        rhs_attrs: &Vec<String>,
+        interval: TimeInterval,
+        options: OperatorOptions,
+        agg_f: AggFunc,
+        result_var: String,
+        term: String,
+        group_by: Vec<String>,
+    ) -> MonitorReturn<'scope, T>;
+
     fn prev(
         self,
         time_stream: TimeStream<'scope, T>,
@@ -686,7 +714,88 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         (new_attrs, output_stream)
     }
 
+    /// The SINCE aggregation inside a LETPAST definition, either of whose
+    /// operands can read the loop's feedback: SINCE's family on the LETPAST
+    /// progress (`LetPastProgress`), its terms merged as they come. As in
+    /// `since_agg`, a band from 0 visits every key, one above it the keys the
+    /// agenda files there, and SUM and AVG every key in the map's order; there
+    /// is no tp = ts skip.
     fn since_agg_let_past(
+        self,
+        rhs_stream: MonitorStream<'scope, TDataTime>,
+        time_stream: TimeStream<'scope, TDataTime>,
+        lhs_attrs: &Vec<String>,
+        rhs_attrs: &Vec<String>,
+        interval: TimeInterval,
+        options: OperatorOptions,
+        agg_f: AggFunc,
+        result_var: String,
+        term: String,
+        group_by: Vec<String>,
+    ) -> MonitorReturn<'scope, TDataTime> {
+        let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
+        let rhs_key = Projection::new(rhs_index_location, rhs_attrs.len(), OutOfRange::Skip);
+        let path = TimePath { dated: DatedOrder::AfterWalk, sweep: SweepMode::Sweep, walk: WalkRule::FullAtZero, agenda: !interval.is_infinite() };
+        let end = EndPath { cut_at_ceiling: false, visit: VisitOrder::AfterFlush, eos: EosGate::Never };
+        let obs = ObservationSequence::new(options.lookup().in_trace());
+
+        let group_by_indices = get_group_by_indices(&rhs_attrs, &group_by);
+        let term_index = get_term_index(&rhs_attrs, term.clone()).unwrap();
+        let mut new_attrs = split_keys(rhs_attrs.clone(), &group_by_indices).0;
+        new_attrs.insert(0, result_var);
+        // The group of a tuple: its group-by columns, in the order of
+        // `group_by`; a position past the tuple panics.
+        let group_key = Projection::new(group_by_indices, rhs_attrs.len(), OutOfRange::Panic);
+
+        // The deadlock-safe inputs and those on the cycle, the summary of each
+        // input and the role of each port: either operand can read the
+        // feedback.
+        let cycle = CycleInputs::new(
+            CycleOperator::SinceAggregation { starts_at_zero: interval.get_start() == 0 },
+            InputSet::ALL,
+            options.cycle_ports(),
+        );
+        let summaries = cycle.summaries();
+
+        let output_stream = self.past_ternary_frontier(
+            rhs_stream,
+            time_stream,
+            Pipeline,
+            Pipeline,
+            Pipeline,
+            "Since Aggregation",
+            summaries,
+            move |capability, _| {
+                let progress = LetPastProgress::new("since_agg_let_past", past_window_capability(capability, interval), cycle);
+                let family = Since::new(interval, rhs_key);
+                let due = SinceDue::new(interval);
+                let sink = Aggregate::new(agg_f, group_key, term_index, AggregateWindow::Cycle, false, None);
+                let mut op = TemporalOp::new("since_agg_let_past", family, due, path, end, obs, sink, progress);
+                move |(time_input, time_frontier), (lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
+                    time_input.for_each_time(|time, data| {
+                        op.on_time(time.time(), TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))));
+                    });
+                    lhs_input.for_each_time(|time, data| {
+                        op.on_data(Port::Alpha, &time, data.flat_map(|d| d.drain(..)));
+                    });
+                    rhs_input.for_each_time(|time, data| {
+                        op.on_data(Port::Beta, &time, data.flat_map(|d| d.drain(..)));
+                    });
+                    op.end_activation(
+                        time_frontier.frontier(),
+                        &[lhs_frontier.frontier(), rhs_frontier.frontier()],
+                        |cap, part| output.session(cap).give_container(part),
+                    );
+                }
+            },
+        );
+
+        (new_attrs, output_stream)
+    }
+
+    /// The twin of `since_agg_let_past`: the closure it replaces.
+    #[cfg(test)]
+    fn since_agg_let_past_closure(
         self,
         rhs_stream: MonitorStream<'scope, TDataTime>,
         time_stream: TimeStream<'scope, TDataTime>,
