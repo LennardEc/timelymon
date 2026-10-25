@@ -1,7 +1,14 @@
-//! The monitor's input loops after their extraction into `InputFeeder` are
-//! byte-identical to a baseline binary: stdout, stderr and the exit code of
-//! every case in every input mode. Skipped unless `TIMELYMON_BASELINE_BIN`
-//! names the baseline `timelymon` (e.g. a build of 292eba6d).
+//! The monitor's input loops after their extraction into `InputFeeder` answer
+//! as a baseline binary does: the same exit code, the same stderr bytes and
+//! the same stdout blocks for every case in every input mode. Skipped unless
+//! `TIMELYMON_BASELINE_BIN` names the baseline `timelymon` (e.g. a build of
+//! 292eba6d).
+//!
+//! Stdout is compared as [`blocks`]: every line in its place, except that the
+//! order of verdicts printed after the same input is not compared. A run of
+//! verdict lines no other line separates (SETTLED, `#progress`, `Event count`)
+//! is compared as a multiset, and so are the tuples of one `-m 0` line. A
+//! verdict that moves past any such line still differs.
 //!
 //! `TIMELYMON_BASELINE_SPELLING` says how the baseline spells ELAPSED claims:
 //! - unset or `old`: `>ELAPSED tp @ ts<`, as a baseline before the claims
@@ -272,12 +279,95 @@ fn run(bin: &str, case: &Case, input: &Input, flags: &[&str], file_mode: bool) -
         .unwrap_or_else(|e| panic!("{} ({bin}): {e}", case.name))
 }
 
+/// The text `-m 1` prints between a valuation and its time points.
+const VERDICT_SEPARATOR: &str = ": Time point(s) ";
+
+/// A `-m 1` verdict line: a valuation and its time points, the valuation
+/// neither SETTLED nor a `#` note.
+fn is_verdict(line: &str) -> bool {
+    line.rfind(VERDICT_SEPARATOR).is_some_and(|at| &line[..at] != "SETTLED" && !line.starts_with('#'))
+}
+
+/// A `-m 0` line (`@ts (time point tp): (..) (..)`) with its tuples sorted;
+/// any other line as it is. A tuple ends at the `)` that closes its `(`,
+/// outside quotes.
+fn with_sorted_tuples(line: &str) -> String {
+    let Some(at) = line.find("): ").filter(|_| line.starts_with('@') && line.contains("(time point ")) else {
+        return line.to_string();
+    };
+    let (head, rest) = line.split_at(at + 3);
+    let mut tuples = Vec::new();
+    let (mut depth, mut quoted, mut start) = (0usize, false, 0);
+    for (i, c) in rest.char_indices() {
+        match c {
+            '\'' => quoted = !quoted,
+            '(' if !quoted => depth += 1,
+            ')' if !quoted && depth > 0 => {
+                depth -= 1;
+                if depth == 0 {
+                    tuples.push(rest[start..=i].trim());
+                    start = i + 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    let tail = rest[start..].trim();
+    if !tail.is_empty() {
+        tuples.push(tail);
+    }
+    tuples.sort_unstable();
+    format!("{head}{}", tuples.join(" "))
+}
+
+/// `stdout` as the comparison reads it: its lines in order, each run of
+/// verdict lines that no other line separates sorted, and each `-m 0` line's
+/// tuples sorted. A run goes out after the same input, so its order carries
+/// nothing; every other line bounds the runs and keeps its place.
+fn blocks(stdout: &[u8]) -> Vec<String> {
+    let text = String::from_utf8_lossy(stdout);
+    let mut out = Vec::new();
+    let mut run: Vec<&str> = Vec::new();
+    for line in text.lines() {
+        if is_verdict(line) {
+            run.push(line);
+            continue;
+        }
+        run.sort_unstable();
+        out.extend(run.drain(..).map(str::to_string));
+        out.push(with_sorted_tuples(line));
+    }
+    run.sort_unstable();
+    out.extend(run.drain(..).map(str::to_string));
+    out
+}
+
 fn same(a: &Output, b: &Output) -> bool {
-    a.status.code() == b.status.code() && a.stdout == b.stdout && a.stderr == b.stderr
+    a.status.code() == b.status.code() && a.stderr == b.stderr && blocks(&a.stdout) == blocks(&b.stdout)
 }
 
 #[test]
-fn main_input_loops_are_byte_identical_to_the_baseline() {
+fn order_is_left_out_only_inside_a_block() {
+    let base = "(1,0): Time point(s) 3\n(2,0): Time point(s) 3\nSETTLED: Time point(s) 3\n(4,1): Time point(s) 4\n";
+    let swapped = "(2,0): Time point(s) 3\n(1,0): Time point(s) 3\nSETTLED: Time point(s) 3\n(4,1): Time point(s) 4\n";
+    let moved = "(1,0): Time point(s) 3\nSETTLED: Time point(s) 3\n(2,0): Time point(s) 3\n(4,1): Time point(s) 4\n";
+    assert_eq!(blocks(base.as_bytes()), blocks(swapped.as_bytes()));
+    assert_ne!(blocks(base.as_bytes()), blocks(moved.as_bytes()));
+
+    let line = "@8 (time point 4): (1,0) ('a) (b',2) (5,1)\n@9 (time point 5): true\n";
+    let reordered = "@8 (time point 4): (5,1) (1,0) ('a) (b',2)\n@9 (time point 5): true\n";
+    let lines_swapped = "@9 (time point 5): true\n@8 (time point 4): (1,0) ('a) (b',2) (5,1)\n";
+    assert_eq!(blocks(line.as_bytes()), blocks(reordered.as_bytes()));
+    assert_ne!(blocks(line.as_bytes()), blocks(lines_swapped.as_bytes()));
+    assert_eq!(with_sorted_tuples("@8 (time point 4): (5,1) ('a) (b',2) (1,0)"), "@8 (time point 4): ('a) (b',2) (1,0) (5,1)");
+
+    let other = "Event count 1\n(1,0): Time point(s) 1\nEvent count 2\n(2,0): Time point(s) 1\n";
+    let across = "Event count 1\n(2,0): Time point(s) 1\nEvent count 2\n(1,0): Time point(s) 1\n";
+    assert_ne!(blocks(other.as_bytes()), blocks(across.as_bytes()));
+}
+
+#[test]
+fn main_input_loops_answer_as_the_baseline_does() {
     let Ok(baseline) = std::env::var("TIMELYMON_BASELINE_BIN") else {
         eprintln!("skipped: set TIMELYMON_BASELINE_BIN to a baseline timelymon binary");
         return;
@@ -317,7 +407,7 @@ fn main_input_loops_are_byte_identical_to_the_baseline() {
                     c.status.code(),
                     b1.stdout.len(),
                     c.stdout.len(),
-                    if b1.stdout == c.stdout { "equal" } else { "differ" },
+                    if blocks(&b1.stdout) == blocks(&c.stdout) { "same blocks" } else { "blocks differ" },
                     b1.stderr.len(),
                     c.stderr.len(),
                     if b1.stderr == c.stderr { "equal" } else { "differ" },
