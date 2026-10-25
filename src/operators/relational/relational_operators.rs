@@ -1,6 +1,7 @@
 use crate::types::FrontierScalar;
 #[cfg(test)]
 use timely::progress::frontier::AntichainRef;
+#[cfg(test)]
 use crate::types::Intervals;
 #[cfg(test)]
 use crate::types::Intervals::{Interval, Literal};
@@ -19,7 +20,7 @@ use crate::operators::data_structures::satisfaction_sequence::types::BetaFrontie
     AllElapsed, ElapsedUpTo, NoneElapsed,
 };
 use crate::operators::data_structures::types::CleanUp;
-use crate::operators::relational::anti_join::{anti_join_stream, KeyedHalves, PairedHalves};
+use crate::operators::relational::anti_join::{anti_join_let_past_stream, anti_join_stream, KeyedHalves, PairedHalves};
 use crate::operators::relational::parked_alphas::ParkedAlphas;
 use crate::operators::relational::relational_operators::JoinWithSide::{Lhs, Rhs};
 use crate::parser::formula_syntax_tree::Constant;
@@ -28,13 +29,19 @@ use crate::types::{OperatorOptions, TDataTime, TransmissionRange, Valuation};
 use std::cmp::min;
 use std::collections::hash_map::Entry;
 use crate::building_blocks::fast_hash::FastMap as HashMap;
+#[cfg(test)]
 use crate::building_blocks::progress_data_structures::tp_notifier::StampNotifier;
-use crate::core::high_water::{EmittedHighs, HighWater, StampLows, TimeInput};
+use crate::core::high_water::{EmittedHighs, HighWater, TimeInput};
+#[cfg(test)]
+use crate::core::high_water::StampLows;
 use crate::core::projection::{KeySplit, OutOfRange, Projection};
 use crate::core::tp_stash::TpStash;
 use crate::core::run::{Run, RunSet};
+#[cfg(test)]
 use crate::progress::cycle::{published_floor, CycleInputs, CycleOperator};
-use crate::progress::frontiers::{time_domain_ceiling, Frontiers, InputSet, Port};
+use crate::progress::frontiers::time_domain_ceiling;
+#[cfg(test)]
+use crate::progress::frontiers::{Frontiers, InputSet, Port};
 use crate::progress::output::OutputStage;
 use crate::progress::owed::OwedSet;
 use crate::progress::settled::{SettledView, TopRule};
@@ -118,8 +125,27 @@ pub trait RelationalOperators<'scope, T: Timestamp> {
         option: OperatorOptions,
     ) -> (Vec<String>, MonitorStream<'scope, T>);
 
+    #[cfg(test)]
+    fn anti_join_let_past_legacy(
+        self,
+        rhs_stream: MonitorStream<'scope, T>,
+        time_stream: TimeStream<'scope, T>,
+        lhs_attrs: &Vec<String>,
+        rhs_attrs: &Vec<String>,
+        option: OperatorOptions,
+    ) -> (Vec<String>, MonitorStream<'scope, T>);
+
     /// LETPAST twin; see `anti_join_let_past`.
     fn anti_join_equal_attrs_let_past(
+        self,
+        rhs_stream: MonitorStream<'scope, T>,
+        time_stream: TimeStream<'scope, T>,
+        attrs: &Vec<String>,
+        option: OperatorOptions,
+    ) -> (Vec<String>, MonitorStream<'scope, T>);
+
+    #[cfg(test)]
+    fn anti_join_equal_attrs_let_past_legacy(
         self,
         rhs_stream: MonitorStream<'scope, T>,
         time_stream: TimeStream<'scope, T>,
@@ -1549,6 +1575,28 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
     ) -> (Vec<String>, MonitorStream<'scope, TDataTime>) {
         let (_, lhs_key_indices, rhs_key_indices) =
             common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
+        // An alpha's key in the beta map (see `KeyedHalves`).
+        let splitter = KeySplit::new(
+            Projection::new(lhs_key_indices, lhs_attrs.len(), OutOfRange::Skip),
+            rhs_key_indices,
+        );
+        let stash = KeyedHalves::new(splitter);
+        (lhs_attrs.clone(), anti_join_let_past_stream(self, rhs_stream, time_stream, stash, option))
+    }
+
+    /// The closure `anti_join_let_past` replaced, kept as its twin
+    /// (`operators::twin`).
+    #[cfg(test)]
+    fn anti_join_let_past_legacy(
+        self,
+        rhs_stream: MonitorStream<'scope, TDataTime>,
+        time_stream: TimeStream<'scope, TDataTime>,
+        lhs_attrs: &Vec<String>,
+        rhs_attrs: &Vec<String>,
+        option: OperatorOptions,
+    ) -> (Vec<String>, MonitorStream<'scope, TDataTime>) {
+        let (_, lhs_key_indices, rhs_key_indices) =
+            common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
         // See `anti_join`.
         let splitter = KeySplit::new(
             Projection::new(lhs_key_indices, lhs_attrs.len(), OutOfRange::Skip),
@@ -1835,6 +1883,19 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
 
 
     fn anti_join_equal_attrs_let_past(
+        self,
+        rhs_stream: MonitorStream<'scope, TDataTime>,
+        time_stream: TimeStream<'scope, TDataTime>,
+        attrs: &Vec<String>,
+        option: OperatorOptions,
+    ) -> (Vec<String>, MonitorStream<'scope, TDataTime>) {
+        (attrs.clone(), anti_join_let_past_stream(self, rhs_stream, time_stream, PairedHalves::new(), option))
+    }
+
+    /// The closure `anti_join_equal_attrs_let_past` replaced, kept as its
+    /// twin (`operators::twin`).
+    #[cfg(test)]
+    fn anti_join_equal_attrs_let_past_legacy(
         self,
         rhs_stream: MonitorStream<'scope, TDataTime>,
         time_stream: TimeStream<'scope, TDataTime>,

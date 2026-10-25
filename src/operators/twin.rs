@@ -100,6 +100,14 @@ pub(crate) enum TwinOperator {
     AntiJoinEqual,
     /// The closure `anti_join_equal_attrs` replaced.
     AntiJoinEqualLegacy,
+    /// `x AND NOT x` on a LETPAST cycle, the keyed store, wired off a loop.
+    AntiJoinLetPast,
+    /// The closure `anti_join_let_past` replaced.
+    AntiJoinLetPastLegacy,
+    /// `x AND NOT x` on a LETPAST cycle, the paired store, wired off a loop.
+    AntiJoinEqualLetPast,
+    /// The closure `anti_join_equal_attrs_let_past` replaced.
+    AntiJoinEqualLetPastLegacy,
     /// `x UNTIL interval x`, bounded: the alpha and the beta port.
     UntilFinite(TimeInterval),
     /// The closure `until_finite` replaced.
@@ -133,6 +141,10 @@ impl TwinOperator {
             | TwinOperator::AntiJoinLegacy
             | TwinOperator::AntiJoinEqual
             | TwinOperator::AntiJoinEqualLegacy
+            | TwinOperator::AntiJoinLetPast
+            | TwinOperator::AntiJoinLetPastLegacy
+            | TwinOperator::AntiJoinEqualLetPast
+            | TwinOperator::AntiJoinEqualLetPastLegacy
             | TwinOperator::UntilFinite(_)
             | TwinOperator::UntilFiniteLegacy(_) => {
                 &[Port::Alpha, Port::Beta]
@@ -334,6 +346,34 @@ pub(crate) fn run_twin(op: TwinOperator, script: &[(TwinStep, usize)], workers: 
                         // The time input is not read; it only closes.
                         drop(time_stream);
                         alpha.anti_join_equal_attrs_legacy(beta, &attrs, default_options()).1
+                    }
+                    TwinOperator::AntiJoinLetPast => {
+                        let alpha =
+                            alpha_stream.distribute(LHS, Relational, DistributeOperatorType::AntiJoin, &attrs, &attrs);
+                        let beta =
+                            beta_stream.distribute(RHS, Relational, DistributeOperatorType::AntiJoin, &attrs, &attrs);
+                        alpha.anti_join_let_past(beta, time_stream.broadcast(), &attrs, &attrs, default_options()).1
+                    }
+                    TwinOperator::AntiJoinLetPastLegacy => {
+                        let alpha =
+                            alpha_stream.distribute(LHS, Relational, DistributeOperatorType::AntiJoin, &attrs, &attrs);
+                        let beta =
+                            beta_stream.distribute(RHS, Relational, DistributeOperatorType::AntiJoin, &attrs, &attrs);
+                        alpha.anti_join_let_past_legacy(beta, time_stream.broadcast(), &attrs, &attrs, default_options()).1
+                    }
+                    TwinOperator::AntiJoinEqualLetPast => {
+                        let alpha =
+                            alpha_stream.distribute(LHS, Relational, DistributeOperatorType::AntiJoin, &attrs, &attrs);
+                        let beta =
+                            beta_stream.distribute(RHS, Relational, DistributeOperatorType::AntiJoin, &attrs, &attrs);
+                        alpha.anti_join_equal_attrs_let_past(beta, time_stream.broadcast(), &attrs, default_options()).1
+                    }
+                    TwinOperator::AntiJoinEqualLetPastLegacy => {
+                        let alpha =
+                            alpha_stream.distribute(LHS, Relational, DistributeOperatorType::AntiJoin, &attrs, &attrs);
+                        let beta =
+                            beta_stream.distribute(RHS, Relational, DistributeOperatorType::AntiJoin, &attrs, &attrs);
+                        alpha.anti_join_equal_attrs_let_past_legacy(beta, time_stream.broadcast(), &attrs, default_options()).1
                     }
                     TwinOperator::UntilFinite(interval) => {
                         let alpha =
@@ -722,6 +762,16 @@ mod tests {
     #[test]
     fn anti_join_equal_attrs_matches_its_twin() {
         assert_twins(TwinOperator::AntiJoinEqual, TwinOperator::AntiJoinEqualLegacy, 60);
+    }
+
+    #[test]
+    fn anti_join_let_past_matches_its_twin() {
+        assert_twins(TwinOperator::AntiJoinLetPast, TwinOperator::AntiJoinLetPastLegacy, 60);
+    }
+
+    #[test]
+    fn anti_join_equal_attrs_let_past_matches_its_twin() {
+        assert_twins(TwinOperator::AntiJoinEqualLetPast, TwinOperator::AntiJoinEqualLetPastLegacy, 60);
     }
 
     /// A trace with the verdicts of the tuple (1) dropped from every message.
