@@ -119,11 +119,30 @@ mod tests {
         (FORMULAS[8], "(NOT A2(x0,x1)) SINCE [0,*) C2(x0,x1)"),
     ];
 
+    /// The formulas whose negated SINCE has a window starting above 0.
+    const STARTS_ABOVE_0: [&str; 4] = [FORMULAS[3], FORMULAS[4], FORMULAS[6], FORMULAS[12]];
+
+    /// The plain plan's verdicts against the lazy join's on a trace with time
+    /// points that never get a timestamp: equal, but where the window starts
+    /// above 0. There a C waits in the plain plan for its own time point's
+    /// timestamp, which never comes, while the lazy join answers from the
+    /// timestamp's bounds what they make certain: it misses nothing of the
+    /// plain plan.
+    fn assert_lazy_answers(policy: &str, plain: &Verdicts, lazy: &Verdicts, what: &str) {
+        let (missed, added): (Vec<_>, Vec<_>) =
+            (plain.difference(lazy).collect(), lazy.difference(plain).collect());
+        if STARTS_ABOVE_0.contains(&policy) {
+            assert!(missed.is_empty(), "`{policy}`, {what}: lazy misses {missed:?}");
+        } else {
+            assert!(missed.is_empty() && added.is_empty(), "`{policy}`, {what}: lazy misses {missed:?}, adds {added:?}");
+        }
+    }
+
     /// Time points without a timestamp: the lazy join must give the same
     /// verdicts at one and two workers, and with the time points (timestamps
-    /// included) in a random order, those of the plain SINCE alone joined
-    /// with B where the formula is a plain shape, and those of the plain plan
-    /// at one and at two workers.
+    /// included) in a random order, and those of the plain SINCE alone joined
+    /// with B where the formula is a plain shape and of the plain plan at one
+    /// and at two workers as `assert_lazy_answers` says.
     fn check_missing_timestamps(policy: &str, rounds: &[Round], seed: u64) {
         let feed = Feed::MissingTimestamps(seed);
         let worker_counts: &[usize] = if policy == ONE_WORKER_ONLY { &[1] } else { &[1, 2] };
@@ -155,22 +174,11 @@ mod tests {
         }
         if let Some((_, since)) = SINCE_ALONE.iter().find(|(f, _)| *f == policy) {
             let expected = joined_with_b(rounds, &run(since, rounds, 1, feed, false, false));
-            assert_eq!(
-                expected, lazy,
-                "`{policy}`, seed {seed}, {feed:?}: against `{since}` joined with B, \
-                 lazy misses {:?}, adds {:?}",
-                expected.difference(&lazy).collect::<Vec<_>>(),
-                lazy.difference(&expected).collect::<Vec<_>>()
-            );
+            assert_lazy_answers(policy, &expected, &lazy, &format!("seed {seed}, {feed:?}: against `{since}` joined with B"));
         }
         for &workers in worker_counts {
             let plain = run(policy, rounds, workers, feed, false, false);
-            assert_eq!(
-                plain, lazy,
-                "`{policy}`, seed {seed}, {workers} worker(s), {feed:?}: against the plain plan, lazy misses {:?}, adds {:?}",
-                plain.difference(&lazy).collect::<Vec<_>>(),
-                lazy.difference(&plain).collect::<Vec<_>>()
-            );
+            assert_lazy_answers(policy, &plain, &lazy, &format!("seed {seed}, {workers} worker(s), {feed:?}: against the plain plan"));
         }
     }
 

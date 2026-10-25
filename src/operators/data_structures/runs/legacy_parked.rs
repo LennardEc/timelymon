@@ -1585,6 +1585,11 @@ pub mod seqs {
                     if b.tp >= cut.scan_end() {
                         break;
                     }
+                    // A beta waits for its own time point's timestamp, as the
+                    // live walk's has since that rule came in.
+                    if crate::operators::past_temporal::past_operators::resolved_ts(obs_seq, b.tp).is_none() {
+                        continue;
+                    }
                     let Some(intervals) = alpha_sats.past_from_to(b.tp + 1, cut.bound_from(b.tp + 1))
                     else {
                         continue;

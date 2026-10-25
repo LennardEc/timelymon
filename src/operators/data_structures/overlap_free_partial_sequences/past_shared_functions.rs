@@ -18,6 +18,7 @@ use crate::operators::data_structures::runs::fold::{fold_extend, insert_run, Pen
 use crate::operators::data_structures::runs::parked::{one_by_one, Probe, StretchBound};
 use crate::operators::data_structures::runs::rules::{NotSince, Since};
 use crate::progress::settled::SettledCut;
+use crate::operators::past_temporal::past_operators::resolved_ts;
 
 /// A beta of a NOT SINCE subscriber whose window starts at 0 holds the
 /// record of its own position; the negations keep no alpha stretch in their
@@ -157,12 +158,18 @@ where
     for (tuple, beta) in subscribers.iter_mut() {
         // The parked betas whose window the alphas after them place leave the
         // list, ascending; inserting their runs only touches
-        // beta.satisfactions, so they go in after the scan.
+        // beta.satisfactions, so they go in after the scan. A beta waits for
+        // its own time point's timestamp: its run's first output is computed
+        // from it once, and later passes only extend the run upwards, so a
+        // start computed from the timestamp's bounds would stay too late.
         let below_scan_end = cut.scan_end().checked_sub(1).and_then(|last| beta.parked.within(0, last));
         let placed = below_scan_end.map_or_else(Vec::new, |members| {
             beta.parked.release(
                 members,
                 one_by_one(|tp, bound: &mut StretchBound| {
+                    if resolved_ts(obs_seq, tp).is_none() {
+                        return Probe::Waiting;
+                    }
                     let Some(intervals) = alpha_sats.past_from_to(tp + 1, cut.bound_from(tp + 1)) else {
                         return Probe::Waiting;
                     };
