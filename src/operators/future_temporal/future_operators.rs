@@ -5,13 +5,16 @@ use timely::dataflow::operators::{FrontierNotificator, Operator};
 use timely::progress::Timestamp;
 use crate::building_blocks::progress_data_structures::frontiered_notificator_with_state::NotificatorWithMemory;
 use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleaner::TemporalStateCleanerSpecial;
-use crate::operators::future_temporal::until_due::{dedup_window, file_or_lower_alpha, file_or_lower_beta};
+use crate::operators::future_temporal::until_due::{file_or_lower_alpha, file_or_lower_beta};
+#[cfg(test)]
+use crate::operators::future_temporal::until_due::dedup_window;
 use crate::dataflow_constructor::dataflow_constructor::{MonitorReturn, MonitorStream, TimeStream};
 use crate::operators::aggregation::aggregation::{get_group_by_indices, get_term_index};
 use crate::operators::aggregation::table::{AggregationTable, Erosion};
 use crate::types::{OperatorOptions, Valuation, TDataTime, TransmissionRange, get_last_elem};
 use crate::types::TDataTime::TimePoint;
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
+#[cfg(test)]
 use crate::operators::data_structures::overlap_free_partial_sequences::future_neg_until::overlap_free_anti_partial_sequence::init_overlap_free_future_neg_until;
 use crate::operators::data_structures::overlap_free_partial_sequences::future_until::overlap_free_partial_sequence::{init_overlap_free_partial_future, OverlapFreePartialSequencesFuture};
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::{init_overlap_free_future_eventually, init_overlap_free_future_next, OverlapFreeSequencesFuture};
@@ -29,7 +32,7 @@ use crate::core::high_water::{DataInputs, HighWater, TimeInput};
 use crate::core::projection::{OutOfRange, Projection};
 use crate::core::run::Run;
 use crate::progress::frontiers::{Frontiers, InputSet, Port};
-use crate::operators::framework::{Aggregate, AggregateWindow, DatedOrder, EndPath, Entitlement, Eos, EosGate, FromStart, FutureProgress, HeldProgress, RuleFloorProgress, SweepMode, TemporalOp, TimePath, Verdicts, VisitOrder, WalkRule};
+use crate::operators::framework::{Aggregate, AggregateWindow, DatedOrder, EndPath, Entitlement, Eos, EosGate, FromStart, FutureProgress, HeldProgress, HeldRead, RuleFloorProgress, SweepMode, TemporalOp, TimePath, Verdicts, VisitOrder, WalkRule};
 use crate::operators::future_temporal::until_family::Until;
 use crate::operators::future_temporal::eventually_family::Eventually;
 use crate::operators::future_temporal::not_until_family::NotUntil;
@@ -171,6 +174,7 @@ pub trait FutureOperators<'scope, T: Timestamp> {
         options: OperatorOptions,
     ) -> MonitorReturn<'scope, T>;
 
+    #[cfg(test)]
     fn neg_until_closure(
         self,
         rhs_stream: MonitorStream<'scope, T>,
@@ -233,7 +237,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                 let progress = if bounded {
                     FutureProgress::Floor(RuleFloorProgress::new(capability, interval, Eos::Time, Entitlement::CutOff))
                 } else {
-                    FutureProgress::Held(HeldProgress::advancing(capability))
+                    FutureProgress::Held(HeldProgress::advancing(capability, HeldRead::Notified))
                 };
                 let mut op = TemporalOp::new("until", family, due, path, end, obs, Verdicts, progress);
                 move |(time_input, time_frontier), (lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
@@ -1876,11 +1880,6 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         interval: TimeInterval,
         options: OperatorOptions,
     ) -> MonitorReturn<'scope, TDataTime> {
-        // An unbounded window holds a min-stamped capability, not an owed set
-        // (see `neg_until_closure`).
-        if interval.is_infinite() {
-            return self.neg_until_closure(rhs_stream, time_stream, lhs_attrs, rhs_attrs, interval, options);
-        }
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
         let rhs_key = Projection::new(rhs_index_location, rhs_attrs.len(), OutOfRange::Skip);
         // No sweep: the pending betas are resolved after every activation's
@@ -1902,13 +1901,19 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
             move |capability, _| {
                 let family = NotUntil::new(interval, rhs_key);
                 let due = family.due();
-                // The rule floor over the three-plane cut, eos fed by the data
-                // records. The resolve admits a record when its position is
-                // settled on the alpha plane, and a position inside a stretch
-                // settled on all three planes is so a fortiori, so everything
-                // the entitlement releases was emitted in this activation or
-                // earlier.
-                let progress = RuleFloorProgress::new(capability, interval, Eos::Data, Entitlement::CutOff);
+                // A bounded window: the rule floor over the three-plane cut, eos
+                // fed by the data records. The resolve admits a record when its
+                // position is settled on the alpha plane, and a position inside a
+                // stretch settled on all three planes is so a fortiori, so
+                // everything the entitlement releases was emitted in this
+                // activation or earlier. An unbounded window can be discharged by
+                // a witness arbitrarily far ahead, so it holds its capability,
+                // and advances it once the right input can deliver no more betas.
+                let progress = if interval.is_infinite() {
+                    FutureProgress::Held(HeldProgress::advancing(capability, HeldRead::BetasDrained))
+                } else {
+                    FutureProgress::Floor(RuleFloorProgress::new(capability, interval, Eos::Data, Entitlement::CutOff))
+                };
                 let mut op = TemporalOp::new("neg_until", family, due, path, end, obs, FromStart::new(), progress);
                 move |(time_input, time_frontier), (lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
                     time_input.for_each_time(|time, data| {
@@ -1932,8 +1937,9 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         (rhs_attrs.clone(), output_stream)
     }
 
-    /// NOT UNTIL as one closure for both windows: the operator of an unbounded
-    /// window, and the twin (`operators::twin`) of the bounded one.
+    /// NOT UNTIL as one closure for both windows, kept as the twin of
+    /// `neg_until` (`operators::twin`).
+    #[cfg(test)]
     fn neg_until_closure(
         self,
         rhs_stream: MonitorStream<'scope, TDataTime>,

@@ -196,8 +196,8 @@ impl<F: Family, K: Sink, P: Progress> TemporalOp<F, K, P> {
         // A held capability advances before the end of the stream, whose
         // flush goes out under it.
         {
-            let TemporalOp { family, store, progress, view, .. } = self;
-            progress.advance(view, |tp| family.settled_gap(store, tp));
+            let TemporalOp { family, store, progress, view, ports, .. } = self;
+            progress.advance(view, ports, |tp| family.settled_gap(store, tp));
         }
         // The end of the stream: what the keys still owe goes out under the
         // capabilities the previous activation's owed set left, before the

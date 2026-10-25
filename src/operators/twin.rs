@@ -597,6 +597,10 @@ mod tests {
             let interval = TimeInterval::new(a, TS::new(b));
             assert_twins(TwinOperator::NotUntil(interval), TwinOperator::NotUntilClosure(interval), 40);
         }
+        for a in [0, 1, 2] {
+            let interval = TimeInterval::new(a, TS::INFINITY);
+            assert_twins(TwinOperator::NotUntil(interval), TwinOperator::NotUntilClosure(interval), 40);
+        }
     }
 
     #[test]

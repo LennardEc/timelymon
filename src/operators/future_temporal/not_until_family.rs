@@ -1,4 +1,5 @@
-//! Bounded NOT UNTIL as a `Family` of `TemporalOp`.
+//! NOT UNTIL as a `Family` of `TemporalOp`, over a window with an end or
+//! without one.
 //!
 //! A key is the alpha's tuple; a beta is stored under the columns it shares
 //! with the alpha (`rhs_key`) and emits for its own tuple. A time message
@@ -8,7 +9,8 @@
 //! is the highest time point the data records hold. An alpha changes no
 //! subscriber, so it cannot move its key's slot. A later beta can re-derive a
 //! position an earlier one already gave, so every verdict passes the key's
-//! dedup records first (`NotUntilDue`).
+//! dedup records first (`NotUntilDue`); an unbounded window re-derives
+//! positions back to the key's last alpha and keeps its records.
 
 use std::borrow::Cow;
 use std::ops::Range;
@@ -27,7 +29,7 @@ use crate::operators::quantifiers::dedup_store::{AmortisedWalk, DedupStore};
 use crate::operators::skipped_sweep::SweepState;
 use crate::progress::frontiers::{InputSet, Port};
 use crate::progress::settled::TimedView;
-use crate::state::agenda::{Banded, Stale};
+use crate::state::agenda::{AgendaSlot, Banded, Stale};
 use crate::state::store::{Entry, KeyedStore};
 use crate::timeunits::TimeInterval;
 use crate::types::{TDataTime, TransmissionRange, Valuation};
@@ -41,18 +43,17 @@ pub(crate) struct NotUntil {
 
 impl NotUntil {
     pub(crate) fn new(interval: TimeInterval, rhs_key: Projection) -> Self {
-        debug_assert!(!interval.is_infinite(), "NotUntil: an unbounded window holds its capability");
         NotUntil { interval, rhs_key }
     }
 
-    /// The due windows of a bounded NOT UNTIL, paced by one timestamp (the
-    /// operator resolves its pending betas at every activation, so dead state
-    /// costs time), with its dedup records.
+    /// The due windows of NOT UNTIL, paced by one timestamp (the operator
+    /// resolves its pending betas at every activation, so dead state costs
+    /// time), with its dedup records.
     pub(crate) fn due(&self) -> NotUntilDue {
         NotUntilDue {
             windows: DueWindows::new(DueClean::new(self.interval).swept(), HistoryCut::new(self.interval)),
             emitted: DedupStore::with_policy(AmortisedWalk::default()),
-            b: self.interval.get_raw_end(),
+            b: (!self.interval.is_infinite()).then(|| self.interval.get_raw_end()),
         }
     }
 }
@@ -65,8 +66,8 @@ impl NotUntil {
 pub(crate) struct NotUntilDue {
     windows: DueWindows<Option<HistoryCut>>,
     emitted: DedupStore<AmortisedWalk>,
-    /// The window's end.
-    b: usize,
+    /// The window's end; an unbounded window keeps its records.
+    b: Option<usize>,
 }
 
 impl NotUntilDue {
@@ -168,6 +169,23 @@ impl Family for NotUntil {
             }
         });
     }
+
+    /// An unbounded window, once the right input can deliver no more betas
+    /// (`HeldRead::BetasDrained`): only the stored betas derive verdicts, none
+    /// at or below the last alpha of its key up to `read`, up to which
+    /// everything is settled, so that alpha is final. A key that stores a
+    /// beta and no alpha up to `read` holds the capability where it is
+    /// (`None`); a key that stores none holds back nothing.
+    fn settled_gap(&self, store: &mut KeyedStore<Valuation, Self::State>, read: usize) -> Option<usize> {
+        let mut bound = Some(read + 1);
+        for (_, state) in store.iter_mut().filter(|(_, state)| state.slot().is_some()) {
+            bound = bound.zip(state.has_gap(read)).map(|(bound, gap)| bound.min(gap));
+            if bound.is_none() {
+                break;
+            }
+        }
+        bound
+    }
 }
 
 impl DueVisits<NotUntilState> for NotUntilDue {
@@ -187,8 +205,7 @@ impl DueVisits<NotUntilState> for NotUntilDue {
     fn clean(&mut self, view: &TimedView, store: &mut KeyedStore<Valuation, NotUntilState>, obs: &mut ObservationSequence)
         -> Emitted {
         if let Some(cut) = self.windows.clean(view, store, obs) {
-            if self.emitted.walk_due() {
-                let b = self.b;
+            if let Some(b) = self.b.filter(|_| self.emitted.walk_due()) {
                 let pruned_below = self.windows.history().as_ref().map_or(0, |p| p.pruned_below);
                 self.emitted
                     .walk(|first, last| last >= pruned_below && !dedup_window(obs, first, last, b).settled_in(&cut));
