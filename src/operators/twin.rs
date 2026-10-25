@@ -61,26 +61,16 @@ pub(crate) enum TwinOperator {
     NotSince(TimeInterval),
     /// `(NOT x) UNTIL interval x`, bounded: the alpha and the beta port.
     NotUntil(TimeInterval),
-    /// The closure the bounded `neg_until` replaced.
-    NotUntilClosure(TimeInterval),
     /// `EVENTUALLY interval x`, either window: one data port (alpha).
     Eventually(TimeInterval),
-    /// The closure the unbounded arm of `eventually` replaced.
-    EventuallyInfinite(TimeInterval),
-    /// `EVENTUALLY interval x`, bounded: one data port (alpha).
-    EventuallyFinite(TimeInterval),
     /// `AGG x; (x SINCE interval x)`: the alpha and the beta port.
     SinceAgg(TimeInterval, AggFunc),
     /// `AGG x; ONCE interval x`: one data port (alpha).
     OnceAgg(TimeInterval, AggFunc),
     /// `AGG x; (x UNTIL interval x)`: the alpha and the beta port.
     UntilAgg(TimeInterval, AggFunc),
-    /// The closure the bounded `until_agg` replaced.
-    UntilAggClosure(TimeInterval, AggFunc),
     /// `AGG x; EVENTUALLY interval x`: one data port (alpha).
     EventuallyAgg(TimeInterval, AggFunc),
-    /// The closure the bounded `eventually_agg` replaced.
-    EventuallyAggClosure(TimeInterval, AggFunc),
     /// `x AND NOT x`, the keyed store: the alpha and the beta port.
     AntiJoin,
     /// `x AND NOT x`, both halves of a key in one entry.
@@ -95,10 +85,6 @@ pub(crate) enum TwinOperator {
     CrossProductLetPast,
     /// `x UNTIL interval x`, either window: the alpha and the beta port.
     Until(TimeInterval),
-    /// The closure the unbounded arm of `until` replaced.
-    UntilInfinite(TimeInterval),
-    /// `x UNTIL interval x`, bounded: the alpha and the beta port.
-    UntilFinite(TimeInterval),
 }
 
 impl TwinOperator {
@@ -108,15 +94,12 @@ impl TwinOperator {
             TwinOperator::Once(_)
             | TwinOperator::OnceAgg(..)
             | TwinOperator::EventuallyAgg(..)
-            | TwinOperator::EventuallyAggClosure(..)
             => &[Port::Alpha],
             TwinOperator::Since(_)
             | TwinOperator::NotSince(_)
             | TwinOperator::NotUntil(_)
-            | TwinOperator::NotUntilClosure(_)
             | TwinOperator::SinceAgg(..)
             | TwinOperator::UntilAgg(..)
-            | TwinOperator::UntilAggClosure(..)
             | TwinOperator::AntiJoin
             | TwinOperator::AntiJoinEqual
             | TwinOperator::AntiJoinLetPast
@@ -124,13 +107,10 @@ impl TwinOperator {
             | TwinOperator::CrossProduct
             | TwinOperator::CrossProductLetPast
             | TwinOperator::Until(_)
-            | TwinOperator::UntilInfinite(_)
-            | TwinOperator::UntilFinite(_)
             => {
                 &[Port::Alpha, Port::Beta]
             }
-            TwinOperator::Eventually(_) | TwinOperator::EventuallyInfinite(_) => &[Port::Alpha],
-            TwinOperator::EventuallyFinite(_) => &[Port::Alpha],
+            TwinOperator::Eventually(_) => &[Port::Alpha],
         }
     }
 }
@@ -194,13 +174,6 @@ pub(crate) fn run_twin(op: TwinOperator, script: &[(TwinStep, usize)], workers: 
                             beta_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &attrs, &attrs);
                         alpha.neg_until(beta, time_stream.broadcast(), &attrs, &attrs, interval, default_options()).1
                     }
-                    TwinOperator::NotUntilClosure(interval) => {
-                        let alpha =
-                            alpha_stream.distribute(LHS, Temporal, DistributeOperatorType::Other, &attrs, &attrs);
-                        let beta =
-                            beta_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &attrs, &attrs);
-                        alpha.neg_until_closure(beta, time_stream.broadcast(), &attrs, &attrs, interval, default_options()).1
-                    }
                     TwinOperator::SinceAgg(interval, agg) => {
                         let alpha = alpha_stream.distribute_agg(LHS, &attrs, &attrs, &vec![]);
                         let beta = beta_stream.distribute_agg(RHS, &attrs, &attrs, &vec![]);
@@ -223,25 +196,11 @@ pub(crate) fn run_twin(op: TwinOperator, script: &[(TwinStep, usize)], workers: 
                             .until_agg(beta, time_stream.broadcast(), &attrs, &attrs, interval, default_options(), agg, r, x, vec![])
                             .1
                     }
-                    TwinOperator::UntilAggClosure(interval, agg) => {
-                        let alpha = alpha_stream.distribute_agg(LHS, &attrs, &attrs, &vec![]);
-                        let beta = beta_stream.distribute_agg(RHS, &attrs, &attrs, &vec![]);
-                        let (r, x) = ("r".to_string(), "x".to_string());
-                        alpha
-                            .until_agg_closure(beta, time_stream.broadcast(), &attrs, &attrs, interval, default_options(), agg, r, x, vec![])
-                            .1
-                    }
                     TwinOperator::EventuallyAgg(interval, agg) => {
                         let alpha = alpha_stream.distribute_agg(RHS, &vec![], &attrs, &vec![]);
                         drop(beta_stream);
                         let (r, x) = ("r".to_string(), "x".to_string());
                         alpha.eventually_agg(time_stream.broadcast(), &attrs, interval, default_options(), agg, r, x, vec![]).1
-                    }
-                    TwinOperator::EventuallyAggClosure(interval, agg) => {
-                        let alpha = alpha_stream.distribute_agg(RHS, &vec![], &attrs, &vec![]);
-                        drop(beta_stream);
-                        let (r, x) = ("r".to_string(), "x".to_string());
-                        alpha.eventually_agg_closure(time_stream.broadcast(), &attrs, interval, default_options(), agg, r, x, vec![]).1
                     }
                     TwinOperator::AntiJoin => {
                         let alpha =
@@ -292,37 +251,11 @@ pub(crate) fn run_twin(op: TwinOperator, script: &[(TwinStep, usize)], workers: 
                             beta_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &attrs, &attrs);
                         alpha.until(beta, time_stream.broadcast(), &attrs, &attrs, interval, default_options()).1
                     }
-                    TwinOperator::UntilInfinite(interval) => {
-                        let alpha =
-                            alpha_stream.distribute(LHS, Temporal, DistributeOperatorType::Other, &attrs, &attrs);
-                        let beta =
-                            beta_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &attrs, &attrs);
-                        alpha.until_infinite(beta, time_stream.broadcast(), &attrs, &attrs, interval, default_options()).1
-                    }
-                    TwinOperator::UntilFinite(interval) => {
-                        let alpha =
-                            alpha_stream.distribute(LHS, Temporal, DistributeOperatorType::Other, &attrs, &attrs);
-                        let beta =
-                            beta_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &attrs, &attrs);
-                        alpha.until_finite(beta, time_stream.broadcast(), &attrs, &attrs, interval, default_options()).1
-                    }
                     TwinOperator::Eventually(interval) => {
                         let alpha =
                             alpha_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &vec![], &attrs);
                         drop(beta_stream);
                         alpha.eventually(time_stream.broadcast(), &attrs, interval, default_options()).1
-                    }
-                    TwinOperator::EventuallyInfinite(interval) => {
-                        let alpha =
-                            alpha_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &vec![], &attrs);
-                        drop(beta_stream);
-                        alpha.eventually_infinite(time_stream.broadcast(), &attrs, interval, default_options()).1
-                    }
-                    TwinOperator::EventuallyFinite(interval) => {
-                        let alpha =
-                            alpha_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &vec![], &attrs);
-                        drop(beta_stream);
-                        alpha.eventually_finite(time_stream.broadcast(), &attrs, interval, default_options()).1
                     }
                 };
                 let (probe, _out) =
@@ -526,6 +459,7 @@ mod tests {
     /// Every operator the harness drives, each with one window.
     fn operators() -> Vec<TwinOperator> {
         let bounded = TimeInterval::new(1, TS::new(3));
+        let unbounded = TimeInterval::new(1, TS::INFINITY);
         vec![
             TwinOperator::Once(TimeInterval::new(0, TS::new(2))),
             TwinOperator::Once(bounded),
@@ -534,12 +468,17 @@ mod tests {
             TwinOperator::Since(TimeInterval::new(2, TS::INFINITY)),
             TwinOperator::NotSince(bounded),
             TwinOperator::NotUntil(bounded),
-            TwinOperator::EventuallyFinite(bounded),
-            TwinOperator::UntilFinite(bounded),
+            TwinOperator::NotUntil(unbounded),
+            TwinOperator::Eventually(bounded),
+            TwinOperator::Eventually(unbounded),
+            TwinOperator::Until(bounded),
+            TwinOperator::Until(unbounded),
             TwinOperator::SinceAgg(bounded, AggFunc::Sum),
             TwinOperator::OnceAgg(bounded, AggFunc::Sum),
             TwinOperator::UntilAgg(bounded, AggFunc::Sum),
+            TwinOperator::UntilAgg(unbounded, AggFunc::Sum),
             TwinOperator::EventuallyAgg(bounded, AggFunc::Sum),
+            TwinOperator::EventuallyAgg(unbounded, AggFunc::Sum),
             TwinOperator::AntiJoin,
             TwinOperator::AntiJoinEqual,
             TwinOperator::AntiJoinLetPast,
@@ -589,78 +528,6 @@ mod tests {
         }
         // The scripts must reach the operator's verdicts, not only its silence.
         assert!(4 * seen >= scripts as usize, "{new:?}: the scripts gave {seen} verdicts");
-    }
-
-    #[test]
-    fn neg_until_matches_its_twin() {
-        for (a, b) in [(0, 0), (0, 2), (1, 3), (2, 5)] {
-            let interval = TimeInterval::new(a, TS::new(b));
-            assert_twins(TwinOperator::NotUntil(interval), TwinOperator::NotUntilClosure(interval), 40);
-        }
-        for a in [0, 1, 2] {
-            let interval = TimeInterval::new(a, TS::INFINITY);
-            assert_twins(TwinOperator::NotUntil(interval), TwinOperator::NotUntilClosure(interval), 40);
-        }
-    }
-
-    #[test]
-    fn until_agg_matches_its_twin() {
-        for (a, b) in [(0, 2), (1, 3), (2, 5)] {
-            let interval = TimeInterval::new(a, TS::new(b));
-            for agg in [AggFunc::Cnt, AggFunc::Sum, AggFunc::Max] {
-                assert_twins(TwinOperator::UntilAgg(interval, agg), TwinOperator::UntilAggClosure(interval, agg), 30);
-            }
-        }
-        for a in [0, 1, 2] {
-            let interval = TimeInterval::new(a, TS::INFINITY);
-            for agg in [AggFunc::Cnt, AggFunc::Sum, AggFunc::Max] {
-                assert_twins(TwinOperator::UntilAgg(interval, agg), TwinOperator::UntilAggClosure(interval, agg), 30);
-            }
-        }
-    }
-
-    #[test]
-    fn eventually_agg_matches_its_twin() {
-        for (a, b) in [(0, 2), (1, 3), (2, 5)] {
-            let interval = TimeInterval::new(a, TS::new(b));
-            for agg in [AggFunc::Cnt, AggFunc::Sum, AggFunc::Max] {
-                assert_twins(TwinOperator::EventuallyAgg(interval, agg), TwinOperator::EventuallyAggClosure(interval, agg), 30);
-            }
-        }
-        for a in [0, 2] {
-            let interval = TimeInterval::new(a, TS::INFINITY);
-            for agg in [AggFunc::Cnt, AggFunc::Sum, AggFunc::Max] {
-                assert_twins(TwinOperator::EventuallyAgg(interval, agg), TwinOperator::EventuallyAggClosure(interval, agg), 30);
-            }
-        }
-    }
-
-    /// `eventually` against the operators it replaces: the bounded arm built
-    /// apart, and the closure of a window without an end.
-    #[test]
-    fn eventually_matches_its_arms() {
-        for (a, b) in [(0, 0), (0, 2), (1, 3), (2, 5)] {
-            let interval = TimeInterval::new(a, TS::new(b));
-            assert_twins(TwinOperator::Eventually(interval), TwinOperator::EventuallyFinite(interval), 40);
-        }
-        for a in [0, 2] {
-            let interval = TimeInterval::new(a, TS::INFINITY);
-            assert_twins(TwinOperator::Eventually(interval), TwinOperator::EventuallyInfinite(interval), 40);
-        }
-    }
-
-    /// `until` against the operators it replaces: the bounded arm built apart,
-    /// and the closure of a window without an end.
-    #[test]
-    fn until_matches_its_arms() {
-        for (a, b) in [(0, 0), (0, 2), (1, 3), (2, 5)] {
-            let interval = TimeInterval::new(a, TS::new(b));
-            assert_twins(TwinOperator::Until(interval), TwinOperator::UntilFinite(interval), 40);
-        }
-        for a in [0, 1, 2] {
-            let interval = TimeInterval::new(a, TS::INFINITY);
-            assert_twins(TwinOperator::Until(interval), TwinOperator::UntilInfinite(interval), 40);
-        }
     }
 
     /// A trace with the verdicts of the tuple (1) dropped from every message.
