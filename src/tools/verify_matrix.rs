@@ -12,10 +12,12 @@
 //!   non-temporal aggregation; the only one, `c <- CNT x; y P(x,y)` in
 //!   evaluation_plan_generator.rs, uses a predicate no signature declares;
 //!   `agg-1` covers the ungrouped one;
-//! - no existing formula reaches `since_agg_let_past` ([`GAPS`]): the SINCE
-//!   aggregations under LETPAST in the sources do not recurse, so the planner
-//!   makes them a plain LET over `since_agg`, and the recursive one
-//!   (regression_replays.sh:257) negates its SINCE, which is never fused.
+//! - no existing formula reaches `since_agg_let_past`: the SINCE aggregations
+//!   under LETPAST in the sources do not recurse, so the planner makes them a
+//!   plain LET over `since_agg`, and the recursive one
+//!   (regression_replays.sh:257) negates its SINCE, which is never fused. So
+//!   `saggl-3` is written for it, the one formula no source has: oaggl-2's
+//!   with SINCE for ONCE.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -158,8 +160,8 @@ impl Builder {
     }
 }
 
-/// Builders no existing source formula reaches (see the module doc).
-pub const GAPS: &[Builder] = &[Builder::SinceAggLetPast];
+/// Builders no entry reaches (see the module doc).
+pub const GAPS: &[Builder] = &[];
 
 /// Where an entry's formula comes from.
 #[derive(Clone, Copy, Debug)]
@@ -350,9 +352,18 @@ pub const MATRIX: &[MatrixEntry] = &[
     repo("sagg-2", &[SinceAgg], "z <- SUM x; y (B(x,y) SINCE [2,6] A(x,y))", S, SF, "regression_replays.sh:80 + DECISIONS.md:19 (KI1)"),
     repo("sagg-3", &[SinceAgg], "z <- SUM x; y (B(y,x) SINCE [2,6] A(x,y))", S, LogRef::Repo("data/Regression/since_agg_perm_lhs.csv"), "data/OpenBugs/README.md:272"),
     repo("sagg-4", &[SinceAgg, Projection], "z <- SUM y; x ((EXISTS w. B(w,y)) SINCE [2,6] A(x,y))", S, LogRef::Repo("data/Regression/since_agg_short_lhs.csv"), "data/OpenBugs/README.md:274"),
-    // Non-recursive, so planned as a LET over since_agg (see GAPS).
+    // Non-recursive, so planned as a LET over since_agg.
     repo("saggl-1", &[SinceAgg], "LETPAST rec(z,y) = (z <- SUM x; y (B(x,y) SINCE [2,6] A(x,y))) IN rec(z,y)", S, LPC, "regression_replays.sh:150"),
     repo("saggl-2", &[SinceAgg], "LETPAST rec(z,y) = (z <- MED x; y (B(x,y) SINCE [2,6] A(x,y))) IN rec(z,y)", S, LPC, "regression_replays.sh:158"),
+    // oaggl-2 with SINCE for ONCE: the one entry no source has (see the module doc).
+    repo(
+        "saggl-3",
+        &[SinceAggLetPast, AntiJoinLetPast, LetPast],
+        "LETPAST rec(z,y) = (z <- CNT x; y (B(x,y) SINCE [1,5] (A(x,y) AND (NOT rec(x,y))))) IN rec(z,y)",
+        S,
+        LPC,
+        "regression_replays.sh:218, ONCE made SINCE",
+    ),
     // negated SINCE
     repo("nsince-1", &[NegSince], "(NOT A(x0,x1)) SINCE [0,7] B(x0,x1)", S, LogRef::Repo("data/OpenBugs/t12_min.csv"), "regression_replays.sh:66"),
     repo("nsince-2", &[NegSince], "(NOT A(x0,x1)) SINCE [0,7] B(x0,x1)", S, T11, "regression_replays.sh:70"),
