@@ -317,9 +317,8 @@ pub(crate) fn check_parked_held<'a>(
 /// operator's own capability still coming back on the feedback input as
 /// something else still to come.
 ///
-/// It owes every time point that is not settled on both inputs (`settled`
-/// gives the settled stretches below the inputs' tail, ascending and maximal:
-/// the view of both inputs cut at the operator's end of stream) and every
+/// It owes every time point that is not settled on both inputs (`data`, the
+/// view of both inputs, cut at the operator's end of stream `eos`) and every
 /// time point at which it still holds a parked alpha (`parked`, the alpha
 /// halves of an anti-join; a cross product parks nothing). Never declare
 /// settled what is still parked: a parked alpha is emitted when the negated
@@ -334,7 +333,11 @@ pub(crate) fn check_parked_held<'a>(
 /// Each lies inside one element the set already holds, so the downgrade keeps
 /// it whole: the inputs' settled sets only grow, an alpha is parked only at a
 /// time point its input had not settled yet, and the previous activation
-/// claimed every maximal stretch of what was owed then.
+/// claimed every maximal stretch of what was owed then. Without a tail the
+/// settled stretches end at `eos`, which can lie below time points the set
+/// already gave up, so the open element can start below them and is clipped
+/// to the one held element that covers its top; what is owed above its start
+/// is then claimed apart (`letpast_owed_above`), as `relational_owed` does.
 ///
 /// Holding a parked time point cannot hold the loop for ever. When the
 /// negated side reads the feedback, every element the operator holds starts
@@ -348,7 +351,8 @@ pub(crate) fn check_parked_held<'a>(
 pub(crate) fn downgrade_letpast_relational<'a, P>(
     caps: &mut timely::dataflow::operators::CapabilitySet<TDataTime>,
     owed: &mut OwedSet,
-    settled: impl IntoIterator<Item = Run>,
+    data: &SettledView,
+    eos: usize,
     parked: P,
     ceiling: Option<usize>,
     finished: bool,
@@ -358,22 +362,41 @@ pub(crate) fn downgrade_letpast_relational<'a, P>(
     if finished || caps.is_empty() {
         owed.clear();
     } else {
-        letpast_owed(settled, parked.clone(), ceiling, owed);
+        let held: Vec<(usize, usize)> = caps.iter().filter_map(|c| c.time().bounds()).collect();
+        letpast_owed_set(data, eos, parked.clone(), ceiling, &held, owed);
     }
     owed.downgrade(caps);
     #[cfg(any(test, debug_assertions, feature = "checks"))]
     check_parked_held(caps, parked, "a LETPAST relational operator");
 }
 
-/// The owed set of [`downgrade_letpast_relational`], written into `owed`
-/// before the downgrade: the complement of what is declared settled, up to
-/// the time domain's `ceiling` (`OwedSet::set_complement`).
+/// The owed set of [`downgrade_letpast_relational`] against the capabilities
+/// it holds (`held`, their bounds), written into `owed` before the downgrade.
+fn letpast_owed_set<'a, P>(
+    data: &SettledView,
+    eos: usize,
+    parked: P,
+    ceiling: Option<usize>,
+    held: &[(usize, usize)],
+    owed: &mut OwedSet,
+) where
+    P: IntoIterator<Item = &'a dyn AntiSatisfactionSequenceAlpha> + Clone,
+{
+    let end = letpast_owed(data.cut(eos).settled_stretches(), parked.clone(), ceiling, owed);
+    if !data.has_tail() {
+        letpast_owed_above(data, end, parked, ceiling, held, owed);
+    }
+}
+
+/// The complement of what is declared settled, up to the time domain's
+/// `ceiling` (`OwedSet::set_complement`), written into `owed`. Returns where
+/// its open element starts.
 fn letpast_owed<'a>(
     settled: impl IntoIterator<Item = Run>,
     parked: impl IntoIterator<Item = &'a dyn AntiSatisfactionSequenceAlpha>,
     ceiling: Option<usize>,
     owed: &mut OwedSet,
-) {
+) -> usize {
     let mut declared = RunSet::new();
     declared.extend_sorted(settled);
     // Only a parked time point inside a settled stretch changes anything.
@@ -385,7 +408,51 @@ fn letpast_owed<'a>(
             settled.subtract_into(&held, &mut declared);
         }
     }
-    owed.set_complement(declared.as_slice().iter().copied(), ceiling, false);
+    owed.set_complement(declared.as_slice().iter().copied(), ceiling, false)
+}
+
+/// Without a tail, what is owed at or above `end`, where the open element of
+/// `letpast_owed` starts, up to the time domain's `ceiling`: each live
+/// stretch of `data` as an element of its own, and each parked stretch both
+/// inputs have settled cut along the capabilities `held` (`claim_under_held`).
+///
+/// The open element is clipped to the one held element that covers its top,
+/// so without these claims the downgrade gives up what lies below that
+/// element. Example (the twin harness, `x AND NOT x` on a LETPAST operator
+/// off a loop, four workers): the alpha input drained while the negated side
+/// still held 5, where an alpha was parked; with `eos` at 4 the settled
+/// stretches ended at 3, and `open(4)` on the held {5, open(7)} became
+/// {open(7)}. Each claim lies inside one held element, by the argument of
+/// `relational_owed`.
+fn letpast_owed_above<'a>(
+    data: &SettledView,
+    end: usize,
+    parked: impl IntoIterator<Item = &'a dyn AntiSatisfactionSequenceAlpha>,
+    ceiling: Option<usize>,
+    held: &[(usize, usize)],
+    owed: &mut OwedSet,
+) {
+    let top = ceiling.unwrap_or(usize::MAX - 1);
+    if end > top {
+        return;
+    }
+    let live = data.live_stretches();
+    for run in live.as_slice().iter().filter(|run| run.lo >= end && run.lo <= top) {
+        owed.push_guaranteed(TDataTime::covering(run.lo, run.hi.min(top)));
+    }
+    let mut stretches = RunSet::new();
+    collect_parked(parked, top, &mut stretches);
+    let mut outside = RunSet::new();
+    if end > 0 {
+        outside.insert(Run::new(0, end - 1));
+    }
+    outside.insert(Run::new(top + 1, usize::MAX));
+    let (mut inside, mut given_up) = (RunSet::new(), RunSet::new());
+    stretches.subtract_into(&outside, &mut inside);
+    inside.subtract_into(live, &mut given_up);
+    for run in given_up.as_slice() {
+        claim_under_held(*run, held, owed);
+    }
 }
 
 /// `out` becomes the union of the parked stretches of `alphas` that start at
@@ -1461,7 +1528,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     downgrade_letpast_relational(
                         &mut caps,
                         &mut owed,
-                        data.cut(cp_max_tp.eos()).settled_stretches(),
+                        &data,
+                        cp_max_tp.eos(),
                         std::iter::empty::<&dyn AntiSatisfactionSequenceAlpha>(),
                         ceiling,
                         drained,
@@ -1755,7 +1823,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     downgrade_letpast_relational(
                         &mut caps,
                         &mut owed,
-                        data.cut(rel_max_tp.eos()).settled_stretches(),
+                        &data,
+                        rel_max_tp.eos(),
                         alpha_stash.values().map(|a| &**a),
                         ceiling,
                         drained || quiescent,
@@ -2058,7 +2127,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     downgrade_letpast_relational(
                         &mut caps,
                         &mut owed,
-                        data.cut(rel_max_tp.eos()).settled_stretches(),
+                        &data,
+                        rel_max_tp.eos(),
                         stash.values().map(|(a, _)| &**a),
                         ceiling,
                         drained || quiescent,
@@ -2868,8 +2938,10 @@ mod relational_owed_set {
 mod letpast_owed_set {
     //! The owed set of the LETPAST relational operators: what is not settled
     //! on both inputs, and every time point at which an alpha is still parked.
-    use super::{downgrade_letpast_relational, letpast_owed};
+    use super::{downgrade_letpast_relational, letpast_owed, letpast_owed_set};
     use crate::core::run::Run;
+    use crate::progress::settled::SettledView;
+    use timely::progress::Antichain;
     use crate::operators::data_structures::satisfaction_sequence::anti_satisfaction_sequence::{
         init_anti_satisfaction_sequence_alpha, AntiSatisfactionSequenceAlpha,
     };
@@ -2949,7 +3021,9 @@ mod letpast_owed_set {
         let mut caps = CapabilitySet::<TDataTime>::new();
         let nothing_parked = std::iter::empty::<&dyn AntiSatisfactionSequenceAlpha>();
         let mut set = OwedSet::default();
-        downgrade_letpast_relational(&mut caps, &mut set, [Run::new(0, 30)], nothing_parked, Some(35), false);
+        let open = Antichain::from_elem(TDataTime::open(31));
+        let data = SettledView::read(&[open.borrow(), open.borrow()]);
+        downgrade_letpast_relational(&mut caps, &mut set, &data, 31, nothing_parked, Some(35), false);
         assert!(caps.is_empty(), "{caps:?}");
     }
 
@@ -3048,6 +3122,101 @@ mod letpast_owed_set {
         let (even, odd): (Vec<_>, Vec<_>) = runs.iter().enumerate().partition(|(i, _)| i % 2 == 0);
         let pick = |v: Vec<(usize, &(usize, usize))>| v.into_iter().map(|(_, r)| *r).collect::<Vec<_>>();
         vec![parked(&pick(even)), parked(&pick(odd))]
+    }
+
+    /// An input frontier holding the stretches of `bits`, and `open(tail)`.
+    fn frontier(bits: u32, tail: Option<usize>) -> Antichain<TDataTime> {
+        let mut elements = Antichain::new();
+        for (lo, hi) in stretches(bits) {
+            elements.insert(TDataTime::covering(lo, hi));
+        }
+        if let Some(tail) = tail {
+            elements.insert(TDataTime::open(tail));
+        }
+        elements
+    }
+
+    /// The times a LETPAST operator holding the capability times `current`
+    /// downgrades to, with its inputs at `lhs` and `rhs`, and how many owed
+    /// elements nothing held covers.
+    fn downgraded(
+        lhs: &Antichain<TDataTime>,
+        rhs: &Antichain<TDataTime>,
+        eos: usize,
+        alphas: &[Box<dyn AntiSatisfactionSequenceAlpha>],
+        ceiling: Option<usize>,
+        current: &[TDataTime],
+    ) -> (Vec<TDataTime>, usize) {
+        let data = SettledView::read(&[lhs.borrow(), rhs.borrow()]);
+        let held: Vec<(usize, usize)> = current.iter().filter_map(|c| c.bounds()).collect();
+        let mut set = OwedSet::default();
+        letpast_owed_set(&data, eos, alphas.iter().map(|a| &**a), ceiling, &held, &mut set);
+        let (target, lost) = set.target(current);
+        (target.to_vec(), lost)
+    }
+
+    fn holds(times: &[TDataTime], tp: usize) -> bool {
+        times.iter().any(|t| t.bounds().is_some_and(|(lo, hi)| lo <= tp && tp <= hi))
+    }
+
+    /// The traced activation (the twin harness, `x AND NOT x` on a LETPAST
+    /// operator off a loop, four workers): the alpha input drained while the
+    /// negated side still held 5, where an alpha was parked, with `eos` at 4
+    /// and the time domain closed at 6. The settled stretches ended at 3, and
+    /// `open(4)` on the held {5, open(7)} became {open(7)}: the time point of
+    /// the parked alpha was given up.
+    #[test]
+    fn a_parked_alpha_keeps_its_time_point_when_the_tail_goes() {
+        let current = [TimePoint(5), TDataTime::open(7)];
+        let (target, lost) =
+            downgraded(&Antichain::new(), &frontier(1 << 5, None), 4, &[parked(&[(5, 5)])], Some(6), &current);
+        assert_eq!(lost, 0, "{target:?}");
+        assert!(holds(&target, 5), "{target:?}");
+    }
+
+    /// The tail goes. One activation with both inputs' tails at N, then one
+    /// with the alpha input drained and the negated side down to islands:
+    /// every live set before and after (after within before and the two time
+    /// points above the tail), every parked set before and after (after
+    /// within before), the ends of stream rising, both ceilings. After the
+    /// second downgrade every time point up to the ceiling that is still live
+    /// or parked lies under a capability.
+    #[test]
+    fn what_is_live_or_parked_stays_held_when_the_tail_goes() {
+        const N: usize = 4;
+        let tail = Antichain::from_elem(TDataTime::open(N));
+        for live_before in 0u32..(1 << N) {
+            let unsettled = live_before | (0b11 << N);
+            let rhs_before = frontier(live_before, Some(N));
+            for parked_before in (0u32..(1 << (N + 2))).filter(|p| p & unsettled == *p) {
+                let alphas_before = split(parked_before);
+                for ceiling in [None, Some(N + 1)] {
+                    for eos_before in 0..=N {
+                        let start = [TDataTime::open(0)];
+                        let (current, _) = downgraded(&tail, &rhs_before, eos_before, &alphas_before, ceiling, &start);
+                        for live_after in (1u32..(1 << (N + 2))).filter(|l| l & unsettled == *l) {
+                            let rhs_after = frontier(live_after, None);
+                            for parked_after in (0u32..(1 << (N + 2))).filter(|p| p & parked_before == *p) {
+                                let alphas_after = split(parked_after);
+                                for eos_after in eos_before..=N + 1 {
+                                    let (target, _) =
+                                        downgraded(&Antichain::new(), &rhs_after, eos_after, &alphas_after, ceiling, &current);
+                                    for tp in (0..N + 2).filter(|tp| (live_after | parked_after) & (1 << tp) != 0) {
+                                        if ceiling.is_some_and(|c| tp > c) {
+                                            continue;
+                                        }
+                                        assert!(
+                                            holds(&target, tp),
+                                            "tp {tp}: live {live_before:b} -> {live_after:b}, parked {parked_before:b} -> {parked_after:b}, eos {eos_before} -> {eos_after}, ceiling {ceiling:?}: {current:?} -> {target:?}"
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
