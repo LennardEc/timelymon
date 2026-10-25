@@ -11,7 +11,10 @@
 //! A window without an end has no due windows and parks nothing. [a,*) with
 //! a > 0 sweeps every key at every time message (the band `0..0`); [0,*)
 //! neither sweeps nor, outside tp = ts, names its timestamps: its update is
-//! empty, and nothing reads them.
+//! empty, and nothing reads them. The aggregation's form
+//! (`Eventually::aggregating`) names every timestamp, sweeps an unbounded
+//! window by the message selector (none from 0), and takes an unbounded
+//! window's record by its last beta.
 
 use std::ops::Range;
 
@@ -29,7 +32,7 @@ use crate::progress::settled::TimedView;
 use crate::progress::time_message::TimeMessage;
 use crate::state::store::{Entry, KeyedStore};
 use crate::timeunits::TimeInterval;
-use crate::types::{TDataTime, TransmissionRange, Valuation};
+use crate::types::{get_last_elem, TDataTime, TransmissionRange, Valuation};
 
 pub(crate) struct Eventually {
     interval: TimeInterval,
@@ -37,6 +40,8 @@ pub(crate) struct Eventually {
     parks: bool,
     /// Whether a time message names its timestamps (`Family::reads_timestamps`).
     names: bool,
+    /// The aggregation's form (`aggregating`).
+    aggregates: bool,
 }
 
 impl Eventually {
@@ -47,7 +52,14 @@ impl Eventually {
             interval,
             parks: bounded && interval.get_start() > 0,
             names: bounded || interval.get_start() != 0 || tp_eq_ts,
+            aggregates: false,
         }
+    }
+
+    /// EVENTUALLY over `interval` under an aggregation.
+    pub(crate) fn aggregating(interval: TimeInterval) -> Self {
+        let bounded = !interval.is_infinite();
+        Eventually { interval, parks: bounded && interval.get_start() > 0, names: true, aggregates: true }
     }
 
     /// The due windows of a bounded EVENTUALLY; an unbounded one has none.
@@ -102,10 +114,11 @@ impl Family for Eventually {
     /// message's, whose betas can be placed now. A window without an end:
     /// every key above a start of 0, none from 0.
     fn band(&self, m: &TimeMessage, obs: &mut ObservationSequence) -> Option<Range<usize>> {
-        if self.interval.is_infinite() {
+        if self.interval.is_infinite() && !self.aggregates {
             return (self.interval.get_start() != 0).then_some(0..0);
         }
-        eventually_message_selector(m, self.interval, obs)
+        let selected = eventually_message_selector(m, self.interval, obs);
+        selected.filter(|_| !(self.interval.is_infinite() && self.interval.get_start() == 0))
     }
 
     /// An update can place a parked beta ahead of the key's first run: the key
@@ -146,7 +159,12 @@ impl Family for Eventually {
         cx: &mut Cx<'_, Self::Due, K>,
     ) {
         let marks = window_marks(state.as_ref());
-        let verdicts = state.insert_betas(&ranges, cx.obs);
+        // The aggregation takes an unbounded window's record by its last beta.
+        let verdicts = if self.aggregates && self.interval.is_infinite() {
+            state.insert_beta(get_last_elem(&ranges), cx.obs)
+        } else {
+            state.insert_betas(&ranges, cx.obs)
+        };
         self.refile(key, state, entry == Entry::New, marks, cx.due, cx.obs);
         cx.put(key.clone(), verdicts);
     }

@@ -31,6 +31,10 @@ pub(crate) enum AggregateWindow {
     /// the prefix pass releases strictly below `safe_cut_off(tp, b)` (a later
     /// beta with a tied timestamp still reaches its window's edge).
     Future { b: usize },
+    /// A future window without an end: a beta at any later time point can
+    /// still reach any position, so nothing is final before the end of the
+    /// stream.
+    Unbounded,
 }
 
 /// A verdict of tuple `t` at a time point puts `t`'s term into the aggregate of
@@ -135,11 +139,14 @@ impl Sink for Aggregate {
                 self.insert(&tuple, verdicts);
             }
         }
+        if let AggregateWindow::Unbounded = self.window {
+            return;
+        }
         match self.window {
             AggregateWindow::Past { erosion: Some(erosion) } => {
                 self.table.release_eroded(view.cut(EOS_UNBOUNDED).settled_stretches(), erosion, obs, stage, |_| {});
             }
-            AggregateWindow::Past { erosion: None } => {}
+            AggregateWindow::Past { erosion: None } | AggregateWindow::Unbounded => {}
             AggregateWindow::Future { b } => {
                 let released = &mut self.released;
                 let stretches = view.cut(clocks.time.eos()).settled_stretches();
@@ -154,6 +161,7 @@ impl Sink for Aggregate {
         };
         match self.window {
             AggregateWindow::Past { .. } => self.table.release(tp, stage),
+            AggregateWindow::Unbounded => {}
             AggregateWindow::Future { b } => {
                 if let Some(a) = safe_cut_off(tp, b, obs).filter(|a| *a > 0) {
                     self.table.release(a - 1, stage);

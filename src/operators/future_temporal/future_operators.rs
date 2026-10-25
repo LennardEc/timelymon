@@ -11,20 +11,29 @@ use crate::operators::future_temporal::until_due::dedup_window;
 use crate::dataflow_constructor::dataflow_constructor::{MonitorReturn, MonitorStream, TimeStream};
 use crate::operators::aggregation::aggregation::{get_group_by_indices, get_term_index};
 use crate::operators::aggregation::table::{AggregationTable, Erosion};
-use crate::types::{OperatorOptions, Valuation, TDataTime, TransmissionRange, get_last_elem};
+use crate::types::{OperatorOptions, Valuation, TDataTime, TransmissionRange};
+#[cfg(test)]
+use crate::types::get_last_elem;
 use crate::types::TDataTime::TimePoint;
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 #[cfg(test)]
 use crate::operators::data_structures::overlap_free_partial_sequences::future_neg_until::overlap_free_anti_partial_sequence::init_overlap_free_future_neg_until;
 use crate::operators::data_structures::overlap_free_partial_sequences::future_until::overlap_free_partial_sequence::{init_overlap_free_partial_future, OverlapFreePartialSequencesFuture};
-use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::{init_overlap_free_future_eventually, init_overlap_free_future_next, OverlapFreeSequencesFuture};
+use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::{init_overlap_free_future_next, OverlapFreeSequencesFuture};
+#[cfg(test)]
+use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::init_overlap_free_future_eventually;
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::non_temporal_shared_functions::{get_common_variables, split_keys};
 use crate::operators::operator_templates::future_operators_template::FutureOperatorTemplates;
 use crate::operators::due_clean::{DueClean, DueStates, HistoryCut};
-use crate::operators::due_windows::{DueWindows, OpenHistory};
+use crate::operators::due_windows::DueWindows;
+#[cfg(test)]
+use crate::operators::due_windows::OpenHistory;
+#[cfg(test)]
 use crate::operators::future_temporal::eventually_due::{file_or_lower, window_marks};
-use crate::operators::future_temporal::future_shared_functionalities::{eventually_message_selector, release_cut_off, safe_cut_off, until_message_selector};
+use crate::operators::future_temporal::future_shared_functionalities::{safe_cut_off, until_message_selector};
+#[cfg(test)]
+use crate::operators::future_temporal::future_shared_functionalities::{eventually_message_selector, release_cut_off};
 use crate::operators::skipped_sweep::check_skipped_sweep;
 use crate::operators::start_rule::StartRule;
 use crate::operators::temporal_shared_functions::step_selector;
@@ -152,6 +161,7 @@ pub trait FutureOperators<'scope, T: Timestamp> {
         group_by: Vec<String>,
     ) -> MonitorReturn<'scope, T>;
 
+    #[cfg(test)]
     fn eventually_agg_closure(
         self,
         time_stream: TimeStream<'scope, T>,
@@ -1452,11 +1462,9 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         group_by: Vec<String>,
     ) -> MonitorReturn<'scope, TDataTime> {
         // An unbounded window has no bounded downward reach (`safe_cut_off` is
-        // None for every time point), so it holds a min-stamped capability,
-        // not an owed set (see `eventually_agg_closure`).
-        if interval.is_infinite() {
-            return self.eventually_agg_closure(time_stream, attrs, interval, options, agg_f, result_var, term, group_by);
-        }
+        // None for every time point), so it holds its capability, and releases
+        // every aggregate at the end of the stream; it keeps no agenda.
+        let bounded = !interval.is_infinite();
         // tp = ts: the per-time-message sweep and the agenda that steers it
         // are skipped (see `skipped_sweep`; test builds still run the sweep and
         // check that it would not have changed a key), and a verdict below the
@@ -1465,7 +1473,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         // before the sweep. Many keys fold into one group's aggregate, so SUM
         // and AVG visit every key in the map's order.
         let sweep = if options.tp_eq_ts() { SweepMode::Identity { check: cfg!(test) } } else { SweepMode::Sweep };
-        let path = TimePath { dated: DatedOrder::BeforeWalk, sweep, walk: WalkRule::FullAtZero, agenda: !options.tp_eq_ts() };
+        let path = TimePath { dated: DatedOrder::BeforeWalk, sweep, walk: WalkRule::FullAtZero, agenda: bounded && !options.tp_eq_ts() };
         // The due visit runs after the release and before the flush; once
         // every input is at the top, every aggregate still held goes out.
         let end = EndPath { cut_at_ceiling: false, visit: VisitOrder::BeforeFlush, eos: EosGate::Always };
@@ -1480,15 +1488,19 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         let group_key = Projection::new(group_by_indices, attrs.len(), OutOfRange::Panic);
 
         let output_stream = self.future_binary_frontier(time_stream, Pipeline, Pipeline, "Eventually finite", move |capability, _info| {
-            let family = Eventually::new(interval, options.tp_eq_ts());
+            let family = Eventually::aggregating(interval);
             let due = family.due();
-            let window = AggregateWindow::Future { b: interval.get_raw_end() };
+            let window = if bounded { AggregateWindow::Future { b: interval.get_raw_end() } } else { AggregateWindow::Unbounded };
             let sink = Aggregate::new(agg_f, group_key, term_index, window, false, Some(StartRule::new()));
-            // The rule floor over the settled stretches, eos from the time
-            // input. It is published after the release, the islands emission
-            // and the drained flush have run, so what stays parked sits below a
-            // live stretch whose own bounded claim covers it.
-            let progress = RuleFloorProgress::new(capability, interval, Eos::Time, Entitlement::CutOff);
+            // A bounded window: the rule floor over the settled stretches, eos
+            // from the time input. It is published after the release, the
+            // islands emission and the drained flush have run, so what stays
+            // parked sits below a live stretch whose own bounded claim covers it.
+            let progress = if bounded {
+                FutureProgress::Floor(RuleFloorProgress::new(capability, interval, Eos::Time, Entitlement::CutOff))
+            } else {
+                FutureProgress::Held(HeldProgress::new(capability))
+            };
             let mut op = TemporalOp::new("eventually_agg", family, due, path, end, obs, sink, progress);
             move |(time_input, time_frontier), (data_input, data_frontier), output| {
                 time_input.for_each_time(|time, data| {
@@ -1506,9 +1518,9 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         (new_attrs, output_stream)
     }
 
-    /// The EVENTUALLY aggregation as one closure for both windows: the operator
-    /// of an unbounded window, and the twin (`operators::twin`) of the bounded
-    /// one.
+    /// The EVENTUALLY aggregation as one closure for both windows, kept as the
+    /// twin of `eventually_agg` (`operators::twin`).
+    #[cfg(test)]
     fn eventually_agg_closure(
         self,
         time_stream: TimeStream<'scope, TDataTime>,

@@ -621,6 +621,12 @@ mod tests {
                 assert_twins(TwinOperator::EventuallyAgg(interval, agg), TwinOperator::EventuallyAggClosure(interval, agg), 30);
             }
         }
+        for a in [0, 2] {
+            let interval = TimeInterval::new(a, TS::INFINITY);
+            for agg in [AggFunc::Cnt, AggFunc::Sum, AggFunc::Max] {
+                assert_twins(TwinOperator::EventuallyAgg(interval, agg), TwinOperator::EventuallyAggClosure(interval, agg), 30);
+            }
+        }
     }
 
     /// `eventually` against the operators it replaces: the bounded arm built
