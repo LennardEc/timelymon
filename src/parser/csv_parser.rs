@@ -17,6 +17,7 @@ use crate::parser::formula_syntax_tree::Constant::{Flt, Int, Str};
 use crate::parser::formula_syntax_tree::{Decimal, DecimalOrInf};
 use crate::parser::signature_parser::{PredSig, SigType};
 
+#[derive(Debug, PartialEq)]
 pub enum Segment {
     Epoch(i64),
     Seg(usize, Option<usize>, Vec<Formula>),
@@ -160,7 +161,10 @@ pub fn parse_file_to_segments(path: PathBuf) -> Result<Vec<Segment>, String> {
 /// numeric-looking values in STRING columns become strings again, numeric
 /// values in FLOAT columns become floats, and genuinely incompatible values
 /// or arities are hard errors instead of silently-empty joins. Predicates
-/// absent from the signature are left untouched.
+/// absent from the signature are left untouched. A segment whose every fact
+/// is dropped becomes a timestamp line of its time point when it carries a
+/// timestamp: the feed skips a segment without facts, and the time point keeps
+/// its timestamp, as one read from stdin keeps that of a dropped record.
 pub fn apply_signature_to_segments(segments: &mut [Segment], sig: &[PredSig]) {
     if sig.is_empty() {
         return;
@@ -170,8 +174,8 @@ pub fn apply_signature_to_segments(segments: &mut [Segment], sig: &[PredSig]) {
     const WARN_CAP: usize = 20;
     let mut dropped = 0usize;
     for seg in segments.iter_mut() {
-        if let Seg(tp, _, facts) = seg {
-            let tp_val = *tp;
+        if let Seg(tp, ts, facts) = seg {
+            let (tp_val, had_facts) = (*tp, !facts.is_empty());
             facts.retain_mut(|fact| match apply_signature_to_fact(fact, sig, tp_val) {
                 Ok(()) => true,
                 Err(reason) => {
@@ -187,6 +191,9 @@ pub fn apply_signature_to_segments(segments: &mut [Segment], sig: &[PredSig]) {
                     false
                 }
             });
+            if let (true, true, Some(ts)) = (had_facts, facts.is_empty(), *ts) {
+                *seg = Segment::Timestamp(tp_val, ts);
+            }
         }
     }
     if dropped > 0 {
@@ -1172,6 +1179,35 @@ mod tests {
         let r = apply_signature_to_fact(&mut f, &[("A".to_string(), vec![INT])], 0);
         assert!(r.is_err(), "expected Err, got {r:?}");
         assert!(r.unwrap_err().contains("incompatible"));
+    }
+
+    /// A segment the signature empties keeps its time point's timestamp as a
+    /// timestamp line; one that keeps a fact, one without a timestamp and an
+    /// empty carrier stay segments.
+    #[test]
+    fn a_segment_the_signature_empties_keeps_its_timestamp() {
+        use crate::parser::csv_parser::{apply_signature_to_segments, Segment, Segment::Seg};
+        use crate::parser::signature_parser::SigType::INT;
+        let good = || Fact("A".to_string(), vec![Cst(Int(1))]);
+        let bad = || Fact("A".to_string(), vec![Cst(Str("a".to_string()))]);
+        let mut segments = vec![
+            Seg(0, Some(0), vec![good()]),
+            Seg(1, Some(5), vec![bad(), good()]),
+            Seg(2, Some(6), vec![bad()]),
+            Seg(3, None, vec![bad()]),
+            Seg(3, Some(7), vec![]),
+        ];
+        apply_signature_to_segments(&mut segments, &[("A".to_string(), vec![INT])]);
+        assert_eq!(
+            segments,
+            vec![
+                Seg(0, Some(0), vec![good()]),
+                Seg(1, Some(5), vec![good()]),
+                Segment::Timestamp(2, 6),
+                Seg(3, None, vec![]),
+                Seg(3, Some(7), vec![]),
+            ]
+        );
     }
 
     #[test]
