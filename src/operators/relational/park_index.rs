@@ -120,22 +120,22 @@ impl<K> ParkIndex<K> {
 
     /// Is `id` filed at `pos`?
     #[cfg(test)]
-    pub(crate) fn is_filed(&self, pos: usize, id: &K) -> bool
+    pub(crate) fn is_filed<Q: ?Sized + PartialEq>(&self, pos: usize, id: &Q) -> bool
     where
-        K: PartialEq,
+        K: std::borrow::Borrow<Q>,
     {
-        self.buckets.get(&pos).map_or(false, |ids| ids.contains(id))
+        self.buckets.get(&pos).map_or(false, |ids| ids.iter().any(|k| k.borrow() == id))
     }
 
     /// Will the next change visit `id` and file it again at `pos`?
     #[cfg(test)]
-    pub(crate) fn is_revisited(&self, pos: usize, id: &K) -> bool
+    pub(crate) fn is_revisited<Q: ?Sized + PartialEq>(&self, pos: usize, id: &Q) -> bool
     where
-        K: PartialEq,
+        K: std::borrow::Borrow<Q>,
     {
         self.revisits
             .iter()
-            .any(|(k, lo, hi)| k == id && *lo <= pos && pos <= hi.saturating_add(1))
+            .any(|(k, lo, hi)| k.borrow() == id && *lo <= pos && pos <= hi.saturating_add(1))
     }
 }
 

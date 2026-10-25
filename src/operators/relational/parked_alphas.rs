@@ -4,6 +4,9 @@
 //! had settled at the last advance (`prev_settled` on the set path, the scalar
 //! `beta_frontier` on the prefix path). Both equal-attribute and keyed
 //! anti-joins hold one; `HasAlpha` reads the alpha half of their stores' entries.
+//! The index files the key its store shares (`SharedKey`), not a copy.
+
+use std::rc::Rc;
 
 use crate::building_blocks::fast_hash::FastMap as HashMap;
 use crate::core::run::{Run, RunSet};
@@ -19,6 +22,10 @@ use crate::operators::relational::park_index::{released_ranges, released_upto, P
 use crate::operators::relational::relational_operators::collect_parked;
 use crate::operators::relational::relational_operators::new_frontier;
 use crate::types::{Intervals, TDataTime, TransmissionRange, Valuation};
+
+/// A key of an anti-join's alpha store, shared by the store and its park
+/// index; it hashes and compares as the key does.
+pub(crate) type SharedKey = Rc<Valuation>;
 
 /// The alpha half of an anti-join's store entry.
 pub(crate) trait HasAlpha {
@@ -48,10 +55,10 @@ impl HasAlpha for (Box<dyn AntiSatisfactionSequenceAlpha>, Box<dyn AntiSatisfact
 
 /// An anti-join's parked alphas (module doc).
 pub(crate) struct ParkedAlphas {
-    index: ParkIndex<Valuation>,
+    index: ParkIndex<SharedKey>,
     ranges: Vec<(usize, usize)>,
-    taken: Vec<Valuation>,
-    visits: Vec<(Valuation, usize, usize)>,
+    taken: Vec<SharedKey>,
+    visits: Vec<(SharedKey, usize, usize)>,
     /// Release against the beta side's settled set, not its scalar prefix.
     set_release: bool,
     prev_settled: Vec<Intervals>,
@@ -85,7 +92,7 @@ impl ParkedAlphas {
     /// File `key` after an insert of alphas spanning `[lo, hi]` (`file_inserted`).
     pub(crate) fn file_inserted(
         &mut self,
-        key: &Valuation,
+        key: &SharedKey,
         alpha: &dyn AntiSatisfactionSequenceAlpha,
         lo: usize,
         hi: usize,
@@ -103,15 +110,15 @@ impl ParkedAlphas {
     pub(crate) fn release<V: HasAlpha>(
         &mut self,
         settled_set: &[Intervals],
-        store: &mut HashMap<Valuation, V>,
-        emit: impl FnMut(Valuation, &mut V, Vec<TransmissionRange>),
+        store: &mut HashMap<SharedKey, V>,
+        emit: impl FnMut(SharedKey, &mut V, Vec<TransmissionRange>),
     ) {
         let beta_frontier = if self.set_release { BetaFrontierInfo::Elapsed(settled_set) } else { self.beta_frontier };
         release_parked(&mut self.index, &self.ranges, &mut self.taken, &mut self.visits, store, beta_frontier, emit);
     }
 
     #[cfg(test)]
-    pub(crate) fn index(&self) -> &ParkIndex<Valuation> {
+    pub(crate) fn index(&self) -> &ParkIndex<SharedKey> {
         &self.index
     }
 
@@ -132,7 +139,7 @@ impl ParkedAlphas {
 
     /// The time points the operator holds parked alphas at that it owes
     /// (`parked_time_points`).
-    pub(crate) fn parked_time_points<V: HasAlpha>(&self, store: &HashMap<Valuation, V>, out: &mut RunSet) {
+    pub(crate) fn parked_time_points<V: HasAlpha>(&self, store: &HashMap<SharedKey, V>, out: &mut RunSet) {
         parked_time_points(self.set_release, &self.index, store, out);
     }
 }
@@ -155,8 +162,8 @@ impl ParkedAlphas {
 /// count.
 fn parked_time_points<V: HasAlpha>(
     set_release: bool,
-    parked: &ParkIndex<Valuation>,
-    store: &HashMap<Valuation, V>,
+    parked: &ParkIndex<SharedKey>,
+    store: &HashMap<SharedKey, V>,
     out: &mut RunSet,
 ) {
     if !set_release {
@@ -204,8 +211,8 @@ fn parked_reaching(alpha: &dyn AntiSatisfactionSequenceAlpha, lo: usize, hi: usi
 /// Under the prefix release the index also notes where the insert left the
 /// key parked (`ParkIndex::parked_points`).
 fn file_inserted(
-    parked: &mut ParkIndex<Valuation>,
-    key: &Valuation,
+    parked: &mut ParkIndex<SharedKey>,
+    key: &SharedKey,
     alpha: &dyn AntiSatisfactionSequenceAlpha,
     lo: usize,
     hi: usize,
@@ -248,8 +255,8 @@ fn parks_settled(
 /// File `key` in the park index under each of its parked intervals that
 /// starts in `[lo, hi]`.
 fn file_parked(
-    parked: &mut ParkIndex<Valuation>,
-    key: &Valuation,
+    parked: &mut ParkIndex<SharedKey>,
+    key: &SharedKey,
     alpha: &dyn AntiSatisfactionSequenceAlpha,
     lo: usize,
     hi: usize,
@@ -300,13 +307,13 @@ fn advance_beta(
 /// `emit` gets each key the unpark released anything for, with its store
 /// entry and the released ranges. `taken` and `visits` are scratch.
 fn release_parked<V: HasAlpha>(
-    parked: &mut ParkIndex<Valuation>,
+    parked: &mut ParkIndex<SharedKey>,
     ranges: &[(usize, usize)],
-    taken: &mut Vec<Valuation>,
-    visits: &mut Vec<(Valuation, usize, usize)>,
-    store: &mut HashMap<Valuation, V>,
+    taken: &mut Vec<SharedKey>,
+    visits: &mut Vec<(SharedKey, usize, usize)>,
+    store: &mut HashMap<SharedKey, V>,
     beta_frontier: BetaFrontierInfo,
-    mut emit: impl FnMut(Valuation, &mut V, Vec<TransmissionRange>),
+    mut emit: impl FnMut(SharedKey, &mut V, Vec<TransmissionRange>),
 ) {
     for &(lo, hi) in ranges {
         parked.take_range(lo, hi, taken);

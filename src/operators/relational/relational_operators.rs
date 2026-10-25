@@ -21,7 +21,8 @@ use crate::operators::data_structures::satisfaction_sequence::types::BetaFrontie
 use crate::operators::relational::join::{join_stream, union_stream, KeyedJoin, PairedJoin};
 use crate::operators::relational::cross_product::{cross_product_let_past_stream, cross_product_stream};
 use crate::operators::relational::anti_join::{anti_join_let_past_stream, anti_join_stream, KeyedHalves, PairedHalves};
-use crate::operators::relational::parked_alphas::ParkedAlphas;
+use crate::operators::relational::parked_alphas::{ParkedAlphas, SharedKey};
+use std::rc::Rc;
 use crate::operators::relational::relational_operators::JoinWithSide::Lhs;
 use crate::parser::formula_syntax_tree::Constant;
 use crate::types::TDataTime::{TimePoint, Top};
@@ -670,40 +671,39 @@ pub(crate) fn insert_into_beta_stash(
 
 /// Insert alpha ranges for `key`: the part the beta side has settled is
 /// decided and returned, the rest is parked. With the operator's parked alphas,
-/// files the key there (`ParkedAlphas::file_inserted`).
+/// files the key there (`ParkedAlphas::file_inserted`) as the stash shares it.
+/// A key the stash holds is looked up borrowed, and copied only when it is new.
 pub(crate) fn insert_into_alpha_stash(
-    key: Vec<Constant>,
+    key: &Valuation,
     input_ranges: Vec<TransmissionRange>,
-    stash: &mut HashMap<Valuation, Box<dyn AntiSatisfactionSequenceAlpha>>,
+    stash: &mut HashMap<SharedKey, Box<dyn AntiSatisfactionSequenceAlpha>>,
     stats: &mut RelationalStateCleaner,
     parked: Option<&mut ParkedAlphas>,
     beta_frontier: BetaFrontierInfo,
 ) -> Vec<TransmissionRange> {
     let span = parked.is_some().then(|| span_of(&input_ranges)).flatten();
-    match stash.entry(key) {
-        Entry::Occupied(mut entry) => {
-            let inner = entry.get_mut();
+    let res = match stash.get_mut(key) {
+        Some(inner) => {
             let (old_min, old_max, old_n) = inner.min_max_len();
             let res = inner.insert_alpha(input_ranges, beta_frontier);
             let (new_min, new_max, new_n) = inner.min_max_len();
             stats.update_range(old_min, old_max, new_min, new_max, old_n, new_n);
-            if let (Some(parked), Some((lo, hi))) = (parked, span) {
-                parked.file_inserted(entry.key(), &**entry.get(), lo, hi, beta_frontier);
-            }
             res
         }
-        Entry::Vacant(entry) => {
+        None => {
             let mut val = init_anti_satisfaction_sequence_alpha();
             let res = val.insert_alpha(input_ranges, beta_frontier);
             let (new_min, new_old, n) = val.min_max_len();
             stats.insert_range(new_min, new_old, n);
-            if let (Some(parked), Some((lo, hi))) = (parked, span) {
-                parked.file_inserted(entry.key(), &*val, lo, hi, beta_frontier);
-            }
-            entry.insert(val);
+            stash.insert(Rc::new(key.clone()), val);
             res
         }
+    };
+    if let (Some(parked), Some((lo, hi))) = (parked, span) {
+        let (shared, alpha) = stash.get_key_value(key).expect("the stash holds the key it inserted into");
+        parked.file_inserted(shared, &**alpha, lo, hi, beta_frontier);
     }
+    res
 }
 
 /// The first and the last time point of a batch of ranges.
@@ -1648,7 +1648,7 @@ mod park_index_release {
         init_anti_satisfaction_sequence_alpha, AntiSatisfactionSequenceAlpha,
     };
     use crate::operators::data_structures::satisfaction_sequence::types::BetaFrontierInfo;
-    use crate::operators::relational::parked_alphas::ParkedAlphas;
+    use crate::operators::relational::parked_alphas::{ParkedAlphas, SharedKey};
     use crate::parser::formula_syntax_tree::Constant::Int;
     use crate::types::TransmissionRange::{Multiple, Single};
     use crate::types::{FrontierScalar, TDataTime, TransmissionRange, Valuation};
@@ -1672,6 +1672,8 @@ mod park_index_release {
     }
 
     type Store = HashMap<Valuation, Box<dyn AntiSatisfactionSequenceAlpha>>;
+    /// The index's store, which shares its keys with the park index.
+    type Shared = HashMap<SharedKey, Box<dyn AntiSatisfactionSequenceAlpha>>;
     type Released = BTreeMap<Valuation, BTreeSet<usize>>;
 
     fn record(out: &mut Released, key: &Valuation, ranges: &[TransmissionRange]) {
@@ -1754,7 +1756,7 @@ mod park_index_release {
         let mut rng = Rng(seed);
         let keys: Vec<Valuation> = (0..5).map(|k| vec![Int(k)]).collect();
         let mut walked: Store = HashMap::default();
-        let mut indexed: Store = HashMap::default();
+        let mut indexed: Shared = HashMap::default();
         let mut stats = RelationalStateCleaner::init(0.5, 0.1);
         let mut parked = ParkedAlphas::new(set_release);
         let mut live: Vec<(usize, usize)> = vec![(0, MAX)];
@@ -1788,7 +1790,7 @@ mod park_index_release {
                     .insert_alpha(sats.clone(), info);
                 record(&mut a, &key, &res);
                 let res = insert_into_alpha_stash(
-                    key.clone(),
+                    &key,
                     sats.clone(),
                     &mut indexed,
                     &mut stats,
@@ -1830,7 +1832,7 @@ mod park_index_release {
             assert_eq!(walked.len(), indexed.len(), "{ctx}");
             for (key, alpha) in indexed.iter() {
                 let mine = alpha.parked_starting_in(0, MAX);
-                assert_eq!(mine, walked[key].parked_starting_in(0, MAX), "{ctx}: {key:?}");
+                assert_eq!(mine, walked[&**key].parked_starting_in(0, MAX), "{ctx}: {key:?}");
                 for interval in mine {
                     let (lo, hi) = interval.flatten();
                     assert!(
@@ -1857,7 +1859,7 @@ mod park_index_release {
                 let gone: Vec<Valuation> = indexed
                     .iter()
                     .filter(|(_, alpha)| alpha.lowest_stashed_tp().is_none())
-                    .map(|(key, _)| key.clone())
+                    .map(|(key, _)| Valuation::clone(key))
                     .collect();
                 for key in gone {
                     indexed.remove(&key);
@@ -1889,11 +1891,11 @@ mod park_index_release {
     fn a_region_above_a_straggler_releases_the_later_alphas() {
         let mut stats = RelationalStateCleaner::init(0.5, 0.1);
         let mut parked = ParkedAlphas::new(true);
-        let mut store: Store = HashMap::default();
+        let mut store: Shared = HashMap::default();
         let (a, b) = (vec![Int(1)], vec![Int(2)]);
         let mut step = |live: &[(usize, usize)],
                         inserts: Vec<(Valuation, Vec<TransmissionRange>)>,
-                        store: &mut Store|
+                        store: &mut Shared|
          -> Released {
             let frontier = frontier_of(live);
             let settled_set = settled_set_of(frontier.borrow());
@@ -1901,7 +1903,7 @@ mod park_index_release {
             for (key, sats) in inserts {
                 let info = BetaFrontierInfo::Elapsed(&settled_set);
                 let res = insert_into_alpha_stash(
-                    key.clone(),
+                    &key,
                     sats,
                     store,
                     &mut stats,
@@ -1966,7 +1968,7 @@ mod park_index_release {
     fn a_live_island_below_holds_back_nothing_above_it() {
         let mut stats = RelationalStateCleaner::init(0.5, 0.1);
         let mut parked = ParkedAlphas::new(true);
-        let mut indexed: Store = HashMap::default();
+        let mut indexed: Shared = HashMap::default();
         let mut walked: Store = HashMap::default();
         let island = vec![Int(-1)];
         const END: usize = 400;
@@ -1998,7 +2000,7 @@ mod park_index_release {
                     .insert_alpha(sats.clone(), info);
                 record(&mut a, &key, &res);
                 let res = insert_into_alpha_stash(
-                    key.clone(),
+                    &key,
                     sats,
                     &mut indexed,
                     &mut stats,
@@ -2029,7 +2031,7 @@ mod park_index_release {
                 let parked_keys: Vec<&Valuation> = indexed
                     .iter()
                     .filter(|(_, alpha)| alpha.lowest_stashed_tp().is_some())
-                    .map(|(key, _)| key)
+                    .map(|(key, _)| &**key)
                     .collect();
                 assert_eq!(parked_keys.len(), 2, "step {t}: {parked_keys:?}");
                 assert!(parked.index().is_filed(2, &island) && parked.index().is_filed(t, &vec![Int(t as i64)]), "step {t}");

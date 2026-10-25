@@ -15,6 +15,8 @@
 
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{Capability, CapabilitySet, Operator};
+use std::rc::Rc;
+
 use timely::progress::frontier::AntichainRef;
 
 use crate::building_blocks::fast_hash::FastMap as HashMap;
@@ -30,7 +32,7 @@ use crate::operators::data_structures::satisfaction_sequence::anti_satisfaction_
 };
 use crate::operators::data_structures::satisfaction_sequence::types::BetaFrontierInfo;
 use crate::operators::data_structures::types::CleanUp;
-use crate::operators::relational::parked_alphas::{HasAlpha, ParkedAlphas};
+use crate::operators::relational::parked_alphas::{HasAlpha, ParkedAlphas, SharedKey};
 use crate::operators::operator_templates::past_operators_template::PastOperatorsTemplate;
 use crate::operators::relational::relational_operators::{
     beta_frontier_to_info, downgrade_letpast_relational, insert_into_alpha_stash, insert_into_beta_stash,
@@ -56,8 +58,8 @@ pub(crate) trait AntiStash {
     /// What the store holds per alpha key.
     type Entry: HasAlpha;
 
-    /// Every alpha key's entry.
-    fn alphas(&self) -> &HashMap<Valuation, Self::Entry>;
+    /// Every alpha key's entry, by the key the park index shares.
+    fn alphas(&self) -> &HashMap<SharedKey, Self::Entry>;
 
     /// The alpha record `tuple` at `ranges` goes in; its alphas the negated
     /// side has settled (`frontier`) come back anti-joined, the others park
@@ -98,7 +100,7 @@ pub(crate) trait AntiStash {
 /// which differs under a cycle of three or more shared variables, as in
 /// `A(x0,x1,x2) AND NOT B(x1,x2,x0)`, and the negation would miss.
 pub(crate) struct KeyedHalves {
-    alphas: HashMap<Valuation, Alpha>,
+    alphas: HashMap<SharedKey, Alpha>,
     betas: HashMap<Valuation, Beta>,
     splitter: KeySplit,
 }
@@ -125,7 +127,7 @@ fn anti_join_keyed(
 impl AntiStash for KeyedHalves {
     type Entry = Alpha;
 
-    fn alphas(&self) -> &HashMap<Valuation, Alpha> {
+    fn alphas(&self) -> &HashMap<SharedKey, Alpha> {
         &self.alphas
     }
 
@@ -137,7 +139,7 @@ impl AntiStash for KeyedHalves {
         frontier: BetaFrontierInfo,
         cleaner: &mut RelationalStateCleaner,
     ) -> Vec<TransmissionRange> {
-        let settled = insert_into_alpha_stash(tuple.clone(), ranges, &mut self.alphas, cleaner, parked, frontier);
+        let settled = insert_into_alpha_stash(tuple, ranges, &mut self.alphas, cleaner, parked, frontier);
         if settled.is_empty() {
             return settled;
         }
@@ -158,7 +160,7 @@ impl AntiStash for KeyedHalves {
         parked.release(settled, alphas, |alpha_key, _, released| {
             let joined = anti_join_keyed(betas, splitter, &alpha_key, released);
             if !joined.is_empty() {
-                send(alpha_key, joined);
+                send(Valuation::clone(&alpha_key), joined);
             }
         });
     }
@@ -171,7 +173,7 @@ impl AntiStash for KeyedHalves {
             }
             let joined = anti_join_keyed(&mut self.betas, &self.splitter, alpha_key, released);
             if !joined.is_empty() {
-                send(alpha_key.clone(), joined);
+                send(Valuation::clone(alpha_key), joined);
             }
         }
     }
@@ -192,7 +194,7 @@ impl AntiStash for KeyedHalves {
 /// Both halves of a key in one entry: the operands' attributes match, so an
 /// alpha's key is its beta key.
 pub(crate) struct PairedHalves {
-    pairs: HashMap<Valuation, (Alpha, Beta)>,
+    pairs: HashMap<SharedKey, (Alpha, Beta)>,
 }
 
 impl PairedHalves {
@@ -200,21 +202,21 @@ impl PairedHalves {
         PairedHalves { pairs: HashMap::default() }
     }
 
-    /// `tuple`'s entry, and whether it is new.
+    /// `tuple`'s entry, and whether it is new; the key is copied only then.
     fn entry(&mut self, tuple: &Valuation) -> (&mut (Alpha, Beta), bool) {
         let new_key = !self.pairs.contains_key(tuple);
-        let entry = self
-            .pairs
-            .entry(tuple.clone())
-            .or_insert_with(|| (init_anti_satisfaction_sequence_alpha(), init_anti_satisfaction_sequence_beta()));
-        (entry, new_key)
+        if new_key {
+            let halves = (init_anti_satisfaction_sequence_alpha(), init_anti_satisfaction_sequence_beta());
+            self.pairs.insert(Rc::new(tuple.clone()), halves);
+        }
+        (self.pairs.get_mut(tuple).expect("the entry was just made"), new_key)
     }
 }
 
 impl AntiStash for PairedHalves {
     type Entry = (Alpha, Beta);
 
-    fn alphas(&self) -> &HashMap<Valuation, (Alpha, Beta)> {
+    fn alphas(&self) -> &HashMap<SharedKey, (Alpha, Beta)> {
         &self.pairs
     }
 
@@ -236,13 +238,14 @@ impl AntiStash for PairedHalves {
         } else {
             cleaner.update_range(old_min, old_max, new_min, new_max, old_n, new_n);
         }
+        // The beta half and the park index are apart: the anti-join first, then
+        // the filing under the shared key.
+        let joined = if settled.is_empty() { settled } else { beta.anti_join(settled) };
         if let (Some(parked), Some((lo, hi))) = (parked, span) {
-            parked.file_inserted(tuple, &**alpha, lo, hi, frontier);
+            let (shared, (alpha, _)) = self.pairs.get_key_value(tuple).expect("the entry was just made");
+            parked.file_inserted(shared, &**alpha, lo, hi, frontier);
         }
-        if settled.is_empty() {
-            return settled;
-        }
-        beta.anti_join(settled)
+        joined
     }
 
     fn insert_beta(&mut self, tuple: Valuation, ranges: Vec<TransmissionRange>, cleaner: &mut RelationalStateCleaner) {
@@ -266,7 +269,7 @@ impl AntiStash for PairedHalves {
         parked.release(settled, &mut self.pairs, |alpha_key, (_, beta), released| {
             let joined = beta.anti_join(released);
             if !joined.is_empty() {
-                send(alpha_key, joined);
+                send(Valuation::clone(&alpha_key), joined);
             }
         });
     }
@@ -279,7 +282,7 @@ impl AntiStash for PairedHalves {
             }
             let joined = beta.anti_join(released);
             if !joined.is_empty() {
-                send(alpha_key.clone(), joined);
+                send(Valuation::clone(alpha_key), joined);
             }
         }
     }
