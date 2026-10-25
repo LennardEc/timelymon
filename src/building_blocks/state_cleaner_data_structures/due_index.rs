@@ -149,29 +149,29 @@ fn latest_live(cut: &SettledCut, start: usize, finish: usize) -> Option<usize> {
     (low > start).then(|| low - 1)
 }
 
-/// The settled set a pass ran under, as the pass decision compares it:
-/// the non-open elements of every input read (`stretch_elements`: sorted,
-/// duplicates kept, those above or across another input's tail included),
-/// the tail and the eos. That is the equality of the cut the due index
-/// built before it read views: a snapshot of the merged live stretches would
-/// skip passes and one of every element would add passes, and either moves
-/// the history prunes that follow a pass. Its buffer is reused.
+/// The settled set a pass ran under, as its cut reads it: the live
+/// stretches merged and cut below the tail, the tail and the eos. Every query
+/// of a `SettledCut` reads only these, so two readings that agree on them
+/// answer every query alike, and a pass under the same set again, with no key
+/// filed since, finds nothing. The inputs can spell one set in many ways (an
+/// element split in two, a duplicate, a stretch above another input's tail);
+/// none of them is a pass. Its buffer is reused.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
-struct RawCut {
-    elements: Vec<Run>,
+struct CutSnapshot {
+    live: Vec<Run>,
     tail: Option<usize>,
     eos: usize,
 }
 
-impl RawCut {
+impl CutSnapshot {
     /// Whether `view`, read against `eos`, is the settled set captured.
     fn matches(&self, view: &SettledView, eos: usize) -> bool {
-        self.eos == eos && self.tail == view.tail() && self.elements.iter().eq(view.stretch_elements())
+        self.eos == eos && self.tail == view.tail() && self.live.as_slice() == view.live_stretches().as_slice()
     }
 
     fn capture(&mut self, view: &SettledView, eos: usize) {
-        self.elements.clear();
-        self.elements.extend(view.stretch_elements());
+        self.live.clear();
+        self.live.extend_from_slice(view.live_stretches().as_slice());
         self.tail = view.tail();
         self.eos = eos;
     }
@@ -207,9 +207,8 @@ pub struct DueIndex {
     /// in: with no input tail left, every time point up to it is settled
     /// outside the remaining live stretches.
     highest: HighWater<RegisteredStamps>,
-    /// The settled set the last pass ran under, as the pass decision
-    /// compares it.
-    last_cut: Option<RawCut>,
+    /// The settled set the last pass ran under, as its cut reads it.
+    last_cut: Option<CutSnapshot>,
     /// The highest scan end a pass has seen: once no tail is left, everything
     /// below it stays settled outside the live stretches, even past
     /// `highest`.
@@ -300,7 +299,7 @@ impl DueIndex {
         if unchanged && self.fresh.is_empty() && self.ready.is_empty() {
             return None;
         }
-        self.last_cut.get_or_insert_with(RawCut::default).capture(view, eos);
+        self.last_cut.get_or_insert_with(CutSnapshot::default).capture(view, eos);
         Some(view.cut(eos))
     }
 
@@ -554,13 +553,13 @@ impl DueIndex {
 
 #[cfg(test)]
 mod due_index_tests {
-    use super::{DueIndex, DueWindow, Finish, RawCut};
+    use super::{CutSnapshot, DueIndex, DueWindow, Finish};
     use crate::building_blocks::state_cleaner_data_structures::due_test_support::{frontier, open, view_of};
     use crate::parser::formula_syntax_tree::Constant::Int;
     use crate::progress::frontier_domain::antichains;
     use crate::progress::settled::SettledView;
-    use crate::types::{SettledCut as LegacyCut, TDataTime};
-    use std::collections::HashMap;
+    use crate::types::TDataTime;
+    use std::collections::{HashMap, HashSet};
     use timely::progress::Antichain;
 
     fn pass(d: &mut DueIndex, live: &[(usize, usize)]) -> Vec<u32> {
@@ -800,43 +799,53 @@ mod due_index_tests {
         assert_eq!(d.lowest_start(), Some(12));
     }
 
-    /// The pass decision is the legacy cut's equality: over every pair of
-    /// inputs of at most two elements on 0..=6 (the two-input domain,
-    /// 119,025 pairs) at eos 0, 5, 11 and MAX, two readings are the same
-    /// `RawCut` exactly when their legacy cuts are equal (the classes are
-    /// grouped by the legacy cut's derived `Debug`, which spells the fields
-    /// its derived `PartialEq` compares), and `matches` answers that equality
-    /// against the reading before and against the class's first reading.
+    /// Every answer a cut gives over 0..=13, the queries a pass and the
+    /// operators' clean-up rules make.
+    fn answers(view: &SettledView, eos: usize) -> Vec<usize> {
+        let cut = view.cut(eos);
+        let mut out = vec![cut.scan_end(), cut.floor(), cut.eos()];
+        for x in 0..=13 {
+            out.extend([cut.bound_from(x), cut.settled_down_from(x)]);
+        }
+        out.extend(cut.settled_stretches().flat_map(|r| [r.lo, r.hi]));
+        out
+    }
+
+    /// The pass decision skips only passes that would find nothing: over
+    /// every pair of inputs of at most two elements on 0..=6 (the two-input
+    /// domain, 119,025 pairs) at eos 0, 5, 11 and MAX, a reading matches its
+    /// own snapshot, two readings with the same snapshot answer every query of
+    /// their cuts alike, and a snapshot matches a reading exactly when it is
+    /// that reading's. The raw spellings of the frozen decision split the same
+    /// sets into more classes: the passes this one skips.
     #[test]
-    fn the_pass_decision_is_the_legacy_cut_equality() {
+    fn a_pass_is_skipped_only_when_its_cut_answers_alike() {
         let all = antichains(6, 2);
         assert_eq!(all.len(), 345);
-        let mut legacy_class: HashMap<String, (RawCut, LegacyCut)> = HashMap::new();
-        let mut raw_class: HashMap<RawCut, String> = HashMap::new();
+        let mut class: HashMap<CutSnapshot, Vec<usize>> = HashMap::new();
+        let mut raw_classes: HashSet<(Vec<(usize, usize)>, Option<usize>, usize)> = HashSet::new();
         let mut view = SettledView::new();
-        let mut before: Option<(RawCut, LegacyCut)> = None;
-        let mut raw = RawCut::default();
+        let mut before: Option<CutSnapshot> = None;
+        let mut snap = CutSnapshot::default();
         for a in &all {
             for b in &all {
                 let fs = [a.borrow(), b.borrow()];
                 view.reread(fs);
                 for eos in [0, 5, 11, usize::MAX] {
-                    let legacy = LegacyCut::from_frontiers(&fs, eos);
-                    raw.capture(&view, eos);
-                    assert!(raw.matches(&view, eos));
-                    if let Some((raw_before, legacy_before)) = &before {
-                        assert_eq!(raw_before.matches(&view, eos), *legacy_before == legacy, "{fs:?} at {eos}");
+                    snap.capture(&view, eos);
+                    assert!(snap.matches(&view, eos));
+                    if let Some(prev) = &before {
+                        assert_eq!(prev.matches(&view, eos), *prev == snap, "{fs:?} at {eos}");
                     }
-                    let key = format!("{legacy:?}");
-                    let (first_raw, first_legacy) =
-                        legacy_class.entry(key.clone()).or_insert_with(|| (raw.clone(), legacy.clone()));
-                    assert!(first_raw.matches(&view, eos) && *first_legacy == legacy, "{fs:?} at {eos}");
-                    assert_eq!(raw_class.entry(raw.clone()).or_insert_with(|| key.clone()), &key, "{fs:?} at {eos}");
-                    before = Some((raw.clone(), legacy));
+                    let got = answers(&view, eos);
+                    assert_eq!(class.entry(snap.clone()).or_insert_with(|| got.clone()), &got, "{fs:?} at {eos}");
+                    let raw: Vec<(usize, usize)> = view.stretch_elements().map(|r| (r.lo, r.hi)).collect();
+                    raw_classes.insert((raw, view.tail(), eos));
+                    before = Some(snap.clone());
                 }
             }
         }
-        assert_eq!(legacy_class.len(), raw_class.len());
+        assert!(class.len() < raw_classes.len(), "{} snapshots, {} raw classes", class.len(), raw_classes.len());
     }
 
     #[test]
