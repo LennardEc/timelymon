@@ -35,6 +35,9 @@ pub(crate) enum AggregateWindow {
     /// still reach any position, so nothing is final before the end of the
     /// stream.
     Unbounded,
+    /// A past window on the LETPAST cycle: the progress decides what is final
+    /// (`LetPastProgress`), and the sink releases nothing of its own.
+    Cycle,
 }
 
 /// A verdict of tuple `t` at a time point puts `t`'s term into the aggregate of
@@ -139,14 +142,14 @@ impl Sink for Aggregate {
                 self.insert(&tuple, verdicts);
             }
         }
-        if let AggregateWindow::Unbounded = self.window {
+        if let AggregateWindow::Unbounded | AggregateWindow::Cycle = self.window {
             return;
         }
         match self.window {
             AggregateWindow::Past { erosion: Some(erosion) } => {
                 self.table.release_eroded(view.cut(EOS_UNBOUNDED).settled_stretches(), erosion, obs, stage, |_| {});
             }
-            AggregateWindow::Past { erosion: None } | AggregateWindow::Unbounded => {}
+            AggregateWindow::Past { erosion: None } | AggregateWindow::Unbounded | AggregateWindow::Cycle => {}
             AggregateWindow::Future { b } => {
                 let released = &mut self.released;
                 let stretches = view.cut(clocks.time.eos()).settled_stretches();
@@ -161,7 +164,7 @@ impl Sink for Aggregate {
         };
         match self.window {
             AggregateWindow::Past { .. } => self.table.release(tp, stage),
-            AggregateWindow::Unbounded => {}
+            AggregateWindow::Unbounded | AggregateWindow::Cycle => {}
             AggregateWindow::Future { b } => {
                 if let Some(a) = safe_cut_off(tp, b, obs).filter(|a| *a > 0) {
                     self.table.release(a - 1, stage);

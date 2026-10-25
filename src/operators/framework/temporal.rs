@@ -188,6 +188,11 @@ impl<F: Family, K: Sink, P: Progress> TemporalOp<F, K, P> {
         if let Some(bound) = bound {
             self.sink.release_to(&mut self.stage, bound);
         }
+        // An aggregation on the LETPAST cycle releases its lowest parked
+        // position once final (`LetPastProgress`).
+        if let Some(bound) = self.progress.cycle_release(time.clone(), data, self.sink.pending_floor(), &mut self.obs) {
+            self.sink.release_to(&mut self.stage, bound);
+        }
         if self.end.visit == VisitOrder::BeforeFlush {
             self.visit();
         }

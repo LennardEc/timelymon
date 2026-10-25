@@ -12,13 +12,13 @@ use crate::core::run::Run;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::future_temporal::future_shared_functionalities::release_cut_off;
 use crate::operators::past_temporal::past_operators::PastHulls;
-use crate::progress::cycle::CycleInputs;
-use crate::progress::frontiers::Port;
-use crate::progress::output::OutputStage;
+use crate::progress::cycle::{published_floor, CycleInputs};
+use crate::progress::frontiers::{time_domain_ceiling, Frontiers, Port};
+use crate::progress::output::{OutputStage, EMISSION_CHECKS};
 use crate::progress::owed::{OwedSet, RuleFloor};
 use crate::progress::settled::{SettledView, TimedView, TopRule};
 use crate::timeunits::TimeInterval;
-use crate::types::{HeldCapabilityAdvance, TDataTime, TransmissionType};
+use crate::types::{downgrade_owed_letpast, HeldCapabilityAdvance, TDataTime, TransmissionType};
 
 pub(crate) trait Progress {
     /// A time message named the time points `lo..=hi`.
@@ -34,6 +34,19 @@ pub(crate) trait Progress {
     /// operator releases now (`HeldRead::Released`), when it rose; `gap` as
     /// for `advance`.
     fn held_release(&mut self, _view: &TimedView, _gap: impl FnMut(usize) -> Option<usize>) -> Option<usize> {
+        None
+    }
+    /// After the sink's own release, for an aggregation on the LETPAST cycle:
+    /// the bound up to which the sink releases now, read off the inputs'
+    /// frontiers and `pending`, the lowest time point the sink still holds a
+    /// verdict at (`LetPastProgress`).
+    fn cycle_release<'f>(
+        &mut self,
+        _time: AntichainRef<'f, TDataTime>,
+        _data: &[AntichainRef<'f, TDataTime>],
+        _pending: Option<usize>,
+        _obs: &mut ObservationSequence,
+    ) -> Option<usize> {
         None
     }
     /// The staged verdicts go out under the held capabilities.
@@ -516,6 +529,126 @@ impl Progress for RuleFloorProgress {
             }
         }
         owed.downgrade(&mut self.caps);
+    }
+
+    fn held(&self) -> &CapabilitySet<TDataTime> {
+        &self.caps
+    }
+}
+
+/// The progress of an aggregation inside a LETPAST definition whose operand
+/// reads the loop's feedback. A feedback input's frontier holds this
+/// operator's own capability coming back, so it is no evidence that anything
+/// is settled: an aggregate is final once emitted, and the sink releases
+/// nothing of its own (`AggregateWindow::Cycle`). The lowest parked position
+/// goes out alone once the deadlock-safe inputs are drained and nothing still
+/// to come on the cycle lies at a time point it reads
+/// (`CycleInputs::release_gate`), under the single cover of the owed set. The
+/// owed set is the islands each feedback arrival mints for its activation
+/// (`CycleInputs::mint`) and an open tail over the deadlock-safe inputs that
+/// freezes, never empties, once they drain, until every input ends
+/// (`downgrade_owed_letpast`); it never passes the lowest parked position.
+pub(crate) struct LetPastProgress {
+    /// The operator's name, for the emission check.
+    name: &'static str,
+    caps: CapabilitySet<TDataTime>,
+    cycle: CycleInputs,
+    /// The time points the time messages named.
+    named: NotificatorWithMemory,
+    /// The lowest capability held at the start of an activation, before an
+    /// arrival mints: what the last downgrade left (`published_floor`).
+    published: Option<usize>,
+    /// The deadlock-safe inputs' floor as the release read it (a floor above
+    /// the time domain's ceiling counts as drained), for the downgrade.
+    safe_floor: Option<usize>,
+    /// The release read QUIESCENCE: the safe inputs drained and nothing but
+    /// this operator's own capability still to come on the cycle
+    /// (`CycleInputs::loop_busy`).
+    quiescent: bool,
+}
+
+impl LetPastProgress {
+    /// Holds `capability` as the operator places it. `cycle` has a port on
+    /// the cycle: the constructor builds a LETPAST aggregation only then.
+    pub(crate) fn new(name: &'static str, capability: Capability<TDataTime>, cycle: CycleInputs) -> Self {
+        assert!(!cycle.feedback_inputs().is_empty(), "{name}: no input reads the LETPAST feedback");
+        let caps = CapabilitySet::from_elem(capability);
+        let published = published_floor(&caps);
+        LetPastProgress { name, caps, cycle, named: NotificatorWithMemory::init(), published, safe_floor: None, quiescent: false }
+    }
+}
+
+impl Progress for LetPastProgress {
+    /// The end-of-stream release needs the highest time point named: an
+    /// unnamed one releases up to 0 only.
+    fn on_time(&mut self, lo: usize, hi: usize) {
+        self.named.register_time_points(lo, hi);
+    }
+
+    /// An arrival on a feedback port mints what it can cause for this
+    /// activation's emissions; the downgrade drops the mint again. A mint kept
+    /// beyond its activation would hold the loop's floor, which holds the
+    /// release floor, which is the only thing that would retire it.
+    fn on_message(&mut self, port: Port, message: &InputCapability<TDataTime>) {
+        if let Some(cap) = self.cycle.mint(port, message) {
+            self.caps.insert(cap);
+        }
+    }
+
+    /// The gate releases the lowest parked position alone, up to the highest
+    /// time point named at or below it: before every round that contributes
+    /// to it has landed, a release would publish a partly converged
+    /// aggregate.
+    fn cycle_release<'f>(
+        &mut self,
+        time: AntichainRef<'f, TDataTime>,
+        data: &[AntichainRef<'f, TDataTime>],
+        pending: Option<usize>,
+        obs: &mut ObservationSequence,
+    ) -> Option<usize> {
+        let ceiling = time_domain_ceiling(time.clone(), || obs.highest_resolved_tp());
+        self.cycle.reread(Frontiers { time, data }, self.published);
+        self.safe_floor = self.cycle.safe().floor().filter(|v| ceiling.map_or(true, |c| *v <= c));
+        self.quiescent = self.safe_floor.is_none() && !self.cycle.loop_busy();
+        self.named.highest_tp(self.cycle.release_gate(self.safe_floor.is_none(), pending))
+    }
+
+    /// Emission from the owed set: the open capability a feedback arrival
+    /// mints covers every time point the arrival can cause, so a re-surfaced
+    /// round's batch goes out under it unclamped; otherwise the single cover
+    /// clamps to the tail in release builds (the terminal-emission waiver),
+    /// and debug and checks builds refuse the clamp, as they refuse a drop
+    /// for want of any capability.
+    fn flush(&self, stage: &mut OutputStage, give: impl FnMut(&Capability<TDataTime>, &mut Vec<TransmissionType>)) {
+        if !stage.flush_single_cover(&self.caps, give) {
+            assert!(!EMISSION_CHECKS, "{}: emission from an empty owed set", self.name);
+        }
+    }
+
+    /// The tail goes to the lower of the safe inputs' floor and the lowest
+    /// parked position, MINIMUM, not `or`: release on the cycle waits for the
+    /// safe inputs to drain, so while they are live almost everything is
+    /// unreleased, and a tail at the safe floor alone walked past positions
+    /// not yet released. The single cover then found no element covering the
+    /// emission and clamped it, relabelling a tp-2 verdict as tp 23; on the
+    /// cycle the consumers are not terminal, and the relabelled batch reached
+    /// a PREVIOUS with a `By(1)` summary, which derived a time below its own
+    /// capability and aborted the worker inside timely. The set empties once
+    /// every input is at the top, or once the operator is quiescent with
+    /// nothing parked (the flush has emptied the stage).
+    fn publish<'f>(
+        &mut self,
+        _time: AntichainRef<'f, TDataTime>,
+        _data: &[AntichainRef<'f, TDataTime>],
+        view: &TimedView,
+        _clocks: &Clocks,
+        pending: Option<usize>,
+        _released: Vec<Run>,
+        _obs: &mut ObservationSequence,
+    ) {
+        let tail = self.safe_floor.into_iter().chain(pending).min();
+        downgrade_owed_letpast(&mut self.caps, tail, view.at_top() || (self.quiescent && pending.is_none()));
+        self.published = published_floor(&self.caps);
     }
 
     fn held(&self) -> &CapabilitySet<TDataTime> {

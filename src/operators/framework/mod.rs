@@ -25,8 +25,8 @@ pub(crate) mod temporal;
 pub(crate) use family::{Clocks, Cx, DueVisits, Emitted, Family, FromStart, Sink, Verdicts};
 pub(crate) use aggregate::{Aggregate, AggregateWindow};
 pub(crate) use progress::{
-    past_window_capability, Entitlement, Eos, FutureProgress, HeldProgress, HeldRead, HullsProgress, Progress,
-    RuleFloorProgress,
+    past_window_capability, Entitlement, Eos, FutureProgress, HeldProgress, HeldRead, HullsProgress, LetPastProgress,
+    Progress, RuleFloorProgress,
 };
 pub(crate) use temporal::TemporalOp;
 

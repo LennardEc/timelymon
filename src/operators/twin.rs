@@ -20,8 +20,11 @@ use std::rc::Rc;
 
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
-use timely::dataflow::operators::vec::{Broadcast, UnorderedInput};
-use timely::dataflow::operators::{Inspect, Probe};
+use timely::dataflow::operators::feedback::Handle;
+use timely::dataflow::operators::vec::{Broadcast, Filter, UnorderedInput};
+use timely::dataflow::operators::{Concat, ConnectLoop, Feedback, Inspect, Probe};
+
+use crate::dataflow_constructor::dataflow_constructor::MonitorStream;
 
 use crate::operators::future_temporal::future_operators::FutureOperators;
 use crate::operators::past_temporal::past_operators::PastOperators;
@@ -29,14 +32,15 @@ use crate::operators::relational::relational_operators::RelationalOperators;
 use crate::operators::support::support_operators::SupportOperators;
 use crate::parser::formula_syntax_tree::{AggFunc, Constant};
 use crate::parser::formula_syntax_tree::Constant::Int;
+use crate::progress::cycle::CyclePorts;
 use crate::progress::frontiers::Port;
 use crate::timeunits::TimeInterval;
 use crate::types::DistributeOperator::{Relational, Temporal};
 use crate::types::DistributeSide::{LHS, RHS};
 use crate::types::TDataTime::TimePoint;
 use crate::types::{
-    default_options, flatten_transmission_ranges, DistributeOperatorType, TDataTime, TransmissionRange,
-    TransmissionType,
+    default_options, flatten_transmission_ranges, DistributeOperatorType, OperatorOptions, TDataTime, TpOffset,
+    TransmissionRange, TransmissionType,
 };
 
 /// One step of a twin script.
@@ -67,6 +71,11 @@ pub(crate) enum TwinOperator {
     SinceAgg(TimeInterval, AggFunc),
     /// `AGG x; ONCE interval x`: one data port (alpha).
     OnceAgg(TimeInterval, AggFunc),
+    /// `AGG x; ONCE interval x` inside a LETPAST definition, the data port
+    /// marked as reading the feedback, wired off a loop.
+    OnceAggLetPast(TimeInterval, AggFunc),
+    /// Its twin, the closure it replaces.
+    OnceAggLetPastClosure(TimeInterval, AggFunc),
     /// `AGG x; (x UNTIL interval x)`: the alpha and the beta port.
     UntilAgg(TimeInterval, AggFunc),
     /// `AGG x; EVENTUALLY interval x`: one data port (alpha).
@@ -93,6 +102,8 @@ impl TwinOperator {
         match self {
             TwinOperator::Once(_)
             | TwinOperator::OnceAgg(..)
+            | TwinOperator::OnceAggLetPast(..)
+            | TwinOperator::OnceAggLetPastClosure(..)
             | TwinOperator::EventuallyAgg(..)
             => &[Port::Alpha],
             TwinOperator::Since(_)
@@ -126,6 +137,23 @@ pub(crate) struct StepOutput {
 
 /// Per worker, the output of every script step, then of the run to its end.
 pub(crate) type Trace = Vec<Vec<StepOutput>>;
+
+/// The default options with `ports` reading the LETPAST feedback through one
+/// guard: the feedback edge of [`closed_on_itself`].
+fn on_the_cycle(ports: &[Port]) -> OperatorOptions {
+    let mut options = default_options();
+    options.set_cycle_ports(ports.iter().fold(CyclePorts::NONE, |cycle, port| cycle.with(*port, 1)));
+    options
+}
+
+/// `out`, also fed back to `handle` with none of its records: on the loop
+/// only the operator's own capability comes back, raised by one, so a feedback
+/// port's frontier is held by it as on a LETPAST cycle, and the operator's
+/// verdicts stay those of its script.
+fn closed_on_itself<'scope>(out: MonitorStream<'scope, TDataTime>, handle: Handle<'scope, TDataTime, Vec<TransmissionType>>) -> MonitorStream<'scope, TDataTime> {
+    out.clone().filter(|_| false).connect_loop(handle);
+    out
+}
 
 /// Runs `op` over `script` at `workers` workers. Worker 0 gives each timestamp
 /// and fact; every worker advances its capabilities at a completion (to the
@@ -187,6 +215,19 @@ pub(crate) fn run_twin(op: TwinOperator, script: &[(TwinStep, usize)], workers: 
                         drop(beta_stream);
                         let (r, x) = ("r".to_string(), "x".to_string());
                         alpha.once_agg(time_stream.broadcast(), &attrs, interval, default_options(), agg, r, x, vec![]).1
+                    }
+                    TwinOperator::OnceAggLetPast(interval, agg) | TwinOperator::OnceAggLetPastClosure(interval, agg) => {
+                        let (handle, feedback) = scope.feedback(TpOffset::By(1));
+                        let alpha = alpha_stream.concat(feedback).distribute_agg(RHS, &vec![], &attrs, &vec![]);
+                        drop(beta_stream);
+                        let (r, x) = ("r".to_string(), "x".to_string());
+                        let options = on_the_cycle(&[Port::Alpha]);
+                        let out = if let TwinOperator::OnceAggLetPast(..) = op {
+                            alpha.once_agg_let_past(time_stream.broadcast(), &attrs, interval, options, agg, r, x, vec![]).1
+                        } else {
+                            alpha.once_agg_let_past_closure(time_stream.broadcast(), &attrs, interval, options, agg, r, x, vec![]).1
+                        };
+                        closed_on_itself(out, handle)
                     }
                     TwinOperator::UntilAgg(interval, agg) => {
                         let alpha = alpha_stream.distribute_agg(LHS, &attrs, &attrs, &vec![]);
@@ -475,6 +516,7 @@ mod tests {
             TwinOperator::Until(unbounded),
             TwinOperator::SinceAgg(bounded, AggFunc::Sum),
             TwinOperator::OnceAgg(bounded, AggFunc::Sum),
+            TwinOperator::OnceAggLetPast(bounded, AggFunc::Sum),
             TwinOperator::UntilAgg(bounded, AggFunc::Sum),
             TwinOperator::UntilAgg(unbounded, AggFunc::Sum),
             TwinOperator::EventuallyAgg(bounded, AggFunc::Sum),
@@ -500,6 +542,18 @@ mod tests {
             let script = random_script(1, op.ports(), 6);
             let one = verdicts(&run_twin(op, &script, 1).unwrap());
             assert_eq!(one, verdicts(&run_twin(op, &script, 2).unwrap()), "{op:?} at 1 and 2 workers");
+        }
+    }
+
+    /// The LETPAST aggregations on `TemporalOp` against the closures they
+    /// replace, on both window kinds and windows from 0 and above it, with an
+    /// order-sensitive and a commuting aggregate.
+    #[test]
+    fn the_letpast_aggregations_answer_as_their_closures() {
+        for interval in [TimeInterval::new(0, TS::new(2)), TimeInterval::new(1, TS::new(3)), TimeInterval::new(2, TS::INFINITY)] {
+            for agg in [AggFunc::Sum, AggFunc::Cnt] {
+                assert_twins(TwinOperator::OnceAggLetPast(interval, agg), TwinOperator::OnceAggLetPastClosure(interval, agg), 24);
+            }
         }
     }
 

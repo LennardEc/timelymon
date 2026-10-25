@@ -1,12 +1,13 @@
 //! ONCE as a `Family` of `TemporalOp`.
 //!
 //! A time message sweeps the band its selector names (`once_message_selector`:
-//! for an unbounded window, every key up to the message's last time point). A
-//! bounded window's keys are filed under due windows (`OnceDue`); an unbounded
-//! one has none. With `clock_bump` (the unbounded ONCE, and the ONCE
-//! aggregation), each key's clock is raised to the highest time point the time
-//! messages named before a record goes in (see the note above
-//! `once_infinite`).
+//! for an unbounded window, every key up to the message's last time point;
+//! inside a LETPAST definition, `once_message_selector_in_letpast`, without the
+//! time points next to a timestamp). A bounded window's keys are filed under
+//! due windows (`OnceDue`); an unbounded one has none. With `clock_bump` (the
+//! unbounded ONCE, and the ONCE aggregation), each key's clock is raised to
+//! the highest time point the time messages named before a record goes in
+//! (see the note above `once_infinite`).
 
 use std::cmp::max;
 use std::ops::Range;
@@ -18,7 +19,7 @@ use crate::operators::data_structures::overlap_free_sequences::past_once::overla
 use crate::operators::framework::{Cx, DueVisits, Emitted, Family, Sink};
 use crate::operators::past_temporal::once_due::{self, OnceDue};
 use crate::operators::past_temporal::past_operators::insert_once_record;
-use crate::operators::past_temporal::past_shared_functionalities::once_message_selector;
+use crate::operators::past_temporal::past_shared_functionalities::{once_message_selector, once_message_selector_in_letpast};
 use crate::progress::frontiers::{InputSet, Port};
 use crate::progress::settled::TimedView;
 use crate::progress::time_message::TimeMessage;
@@ -29,11 +30,19 @@ use crate::types::{get_last_elem, TDataTime, TransmissionRange, Valuation};
 pub(crate) struct Once {
     interval: TimeInterval,
     clock_bump: bool,
+    /// Whether a sweep also reaches the time points without a timestamp next
+    /// to one; not inside a LETPAST definition.
+    undated_neighbours: bool,
 }
 
 impl Once {
     pub(crate) fn new(interval: TimeInterval, clock_bump: bool) -> Self {
-        Once { interval, clock_bump }
+        Once { interval, clock_bump, undated_neighbours: true }
+    }
+
+    /// The ONCE aggregation's family inside a LETPAST definition.
+    pub(crate) fn in_letpast(interval: TimeInterval) -> Self {
+        Once { interval, clock_bump: true, undated_neighbours: false }
     }
 }
 
@@ -51,7 +60,11 @@ impl Family for Once {
     }
 
     fn band(&self, m: &TimeMessage, obs: &mut ObservationSequence) -> Option<Range<usize>> {
-        once_message_selector(m, self.interval, obs)
+        if self.undated_neighbours {
+            once_message_selector(m, self.interval, obs)
+        } else {
+            once_message_selector_in_letpast(m, self.interval, obs)
+        }
     }
 
     fn on_date<K: Sink>(
