@@ -257,7 +257,7 @@ mod test {
                             &lhs_attrs,
                             &rhs_attrs,
                         )
-                        .since_infinite(
+                        .since(
                             rhs_stream.distribute(
                                 RHS,
                                 Temporal,
@@ -282,7 +282,7 @@ mod test {
                             &lhs_attrs,
                             &rhs_attrs,
                         )
-                        .since_finite(
+                        .since(
                             rhs_stream.distribute(
                                 RHS,
                                 Temporal,
@@ -2429,7 +2429,7 @@ mod test {
                             &lhs_attrs,
                             &rhs_attrs,
                         )
-                        .since_infinite(
+                        .since(
                             rhs_stream.distribute(
                                 RHS,
                                 Temporal,
@@ -2454,7 +2454,7 @@ mod test {
                             &lhs_attrs,
                             &rhs_attrs,
                         )
-                        .since_finite(
+                        .since(
                             rhs_stream.distribute(
                                 RHS,
                                 Temporal,

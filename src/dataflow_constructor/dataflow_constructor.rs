@@ -928,41 +928,25 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
             Once(e1, interval) => {
                 let (sig, at, stream) =
                     self.create_stream_from_evaluation_plan(*e1.clone(), options.clone(), let_map);
-                if interval.is_infinite() {
-                    (
-                        sig,
-                        at.clone(),
-                        stream
-                            .distribute(RHS, Temporal, DistributeOperatorType::Other, &vec![], &at)
-                            .once_infinite(
-                                self.broadcast_time_stream(),
-                                &at,
-                                interval,
-                                options,
-                            )
-                            .1,
-                    )
-                } else {
-                    let mut once_options = options.clone();
+                // A bounded window reads its timestamps by arithmetic when the
+                // plan answers that way, else in the trace; an unbounded one
+                // reads them in the trace (`once`).
+                let mut once_options = options.clone();
+                if !interval.is_infinite() {
                     once_options.set_lookup(if answers_by_arithmetic(&plan, cut, let_map) {
                         TimestampLookup::Identity
                     } else {
                         options.lookup().in_trace()
                     });
-                    (
-                        sig,
-                        at.clone(),
-                        stream
-                            .distribute(RHS, Temporal, DistributeOperatorType::Other, &vec![], &at)
-                            .once_finite(
-                                self.broadcast_time_stream(),
-                                &at,
-                                interval,
-                                once_options,
-                            )
-                            .1,
-                    )
                 }
+                (
+                    sig,
+                    at.clone(),
+                    stream
+                        .distribute(RHS, Temporal, DistributeOperatorType::Other, &vec![], &at)
+                        .once(self.broadcast_time_stream(), &at, interval, once_options)
+                        .1,
+                )
             }
             Eventually(e1, interval) => {
                 let (sig, at, stream) =
@@ -1002,41 +986,16 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                     self.create_stream_from_evaluation_plan(*e1.clone(), options.clone(), let_map);
                 let (sig1, at1, beta_stream) =
                     self.create_stream_from_evaluation_plan(*e2.clone(), options.clone(), let_map);
-                let (attrs, stream) = if interval.is_infinite() {
-                    alpha_stream
-                        .distribute(LHS, Temporal, DistributeOperatorType::Other, &at, &at1)
-                        .since_infinite(
-                            beta_stream.distribute(
-                                RHS,
-                                Temporal,
-                                DistributeOperatorType::Other,
-                                &at,
-                                &at1,
-                            ),
-                            self.broadcast_time_stream(),
-                            &at,
-                            &at1,
-                            interval,
-                            options,
-                        )
-                } else {
-                    alpha_stream
-                        .distribute(LHS, Temporal, DistributeOperatorType::Other, &at, &at1)
-                        .since_finite(
-                            beta_stream.distribute(
-                                RHS,
-                                Temporal,
-                                DistributeOperatorType::Other,
-                                &at,
-                                &at1,
-                            ),
-                            self.broadcast_time_stream(),
-                            &at,
-                            &at1,
-                            interval,
-                            options,
-                        )
-                };
+                let (attrs, stream) = alpha_stream
+                    .distribute(LHS, Temporal, DistributeOperatorType::Other, &at, &at1)
+                    .since(
+                        beta_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &at, &at1),
+                        self.broadcast_time_stream(),
+                        &at,
+                        &at1,
+                        interval,
+                        options,
+                    );
                 (sig1, attrs, stream)
             }
             Until(e1, e2, interval) => {

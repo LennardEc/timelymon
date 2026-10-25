@@ -1600,7 +1600,7 @@ mod test {
                             &lhs_attrs,
                             &vec![],
                         )
-                        .once_infinite(
+                        .once(
                             time_stream.broadcast(),
                             &lhs_attrs,
                             TimeInterval::new(0, TS::INFINITY),
@@ -1726,7 +1726,7 @@ mod test {
                                 &lhs_attrs,
                                 &vec![],
                             )
-                            .once_infinite(
+                            .once(
                                 time_stream.broadcast(),
                                 &lhs_attrs,
                                 time_interval,
@@ -1743,7 +1743,7 @@ mod test {
                                 &lhs_attrs,
                                 &vec![],
                             )
-                            .once_finite(
+                            .once(
                                 time_stream.broadcast(),
                                 &lhs_attrs,
                                 time_interval,
@@ -1963,7 +1963,7 @@ mod test {
                         let (data_input, data_stream) = scope.new_unordered_input::<TransmissionType>();
                         data_stream
                             .distribute(LHS, Temporal, DistributeOperatorType::Other, &attrs_w, &vec![])
-                            .once_finite(time_stream.broadcast(), &attrs_w, interval, default_options())
+                            .once(time_stream.broadcast(), &attrs_w, interval, default_options())
                             .1
                             .sink_costume(default_options())
                             .capture_into(send);
@@ -2084,7 +2084,7 @@ mod test {
                     let (data_input, data_stream) = scope.new_unordered_input::<TransmissionType>();
                     data_stream
                         .distribute(LHS, Temporal, DistributeOperatorType::Other, &attrs_w, &vec![])
-                        .once_finite(time_stream.broadcast(), &attrs_w, interval, options)
+                        .once(time_stream.broadcast(), &attrs_w, interval, options)
                         .1
                         .sink_costume(default_options())
                         .capture_into(send);
@@ -2172,7 +2172,7 @@ mod test {
                 let (data_input, data_stream) = scope.new_unordered_input::<TransmissionType>();
                 data_stream
                     .distribute(LHS, Temporal, DistributeOperatorType::Other, &attrs, &vec![])
-                    .once_finite(time_stream.broadcast(), &attrs, TimeInterval::new(0, TS::new(3)), default_options())
+                    .once(time_stream.broadcast(), &attrs, TimeInterval::new(0, TS::new(3)), default_options())
                     .1
                     .capture_into(send);
                 (data_input, time_input)

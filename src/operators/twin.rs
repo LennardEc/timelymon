@@ -53,6 +53,10 @@ pub(crate) enum TwinStep {
 /// The operators a twin script can drive.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum TwinOperator {
+    /// `ONCE interval x`, either window: one data port (alpha).
+    Once(TimeInterval),
+    /// `x SINCE interval x`, either window: the alpha and the beta port.
+    Since(TimeInterval),
     /// `ONCE interval x`: one data port (alpha).
     OnceFinite(TimeInterval),
     /// `ONCE interval x` with an unbounded interval.
@@ -101,13 +105,15 @@ impl TwinOperator {
     /// The data ports a script for this operator feeds.
     pub(crate) fn ports(self) -> &'static [Port] {
         match self {
-            TwinOperator::OnceFinite(_)
+            TwinOperator::Once(_)
+            | TwinOperator::OnceFinite(_)
             | TwinOperator::OnceInfinite(_)
             | TwinOperator::OnceAgg(..)
             | TwinOperator::EventuallyAgg(..)
             | TwinOperator::EventuallyAggClosure(..)
             => &[Port::Alpha],
-            TwinOperator::SinceFinite(_)
+            TwinOperator::Since(_)
+            | TwinOperator::SinceFinite(_)
             | TwinOperator::SinceInfinite(_)
             | TwinOperator::NotSince(_)
             | TwinOperator::NotUntil(_)
@@ -162,6 +168,19 @@ pub(crate) fn run_twin(op: TwinOperator, script: &[(TwinStep, usize)], workers: 
                 let (alpha_input, alpha_stream) = scope.new_unordered_input::<TransmissionType>();
                 let (beta_input, beta_stream) = scope.new_unordered_input::<TransmissionType>();
                 let out = match op {
+                    TwinOperator::Once(interval) => {
+                        let alpha =
+                            alpha_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &vec![], &attrs);
+                        drop(beta_stream);
+                        alpha.once(time_stream.broadcast(), &attrs, interval, default_options()).1
+                    }
+                    TwinOperator::Since(interval) => {
+                        let alpha =
+                            alpha_stream.distribute(LHS, Temporal, DistributeOperatorType::Other, &attrs, &attrs);
+                        let beta =
+                            beta_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &attrs, &attrs);
+                        alpha.since(beta, time_stream.broadcast(), &attrs, &attrs, interval, default_options()).1
+                    }
                     TwinOperator::OnceFinite(interval) => {
                         let alpha =
                             alpha_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &vec![], &attrs);
@@ -599,6 +618,22 @@ mod tests {
             for agg in [AggFunc::Cnt, AggFunc::Sum, AggFunc::Max] {
                 assert_twins(TwinOperator::EventuallyAgg(interval, agg), TwinOperator::EventuallyAggClosure(interval, agg), 30);
             }
+        }
+    }
+
+    /// `once` and `since` against the arms each was built from apart, on
+    /// bounded windows from 0 and above and on unbounded ones.
+    #[test]
+    fn once_and_since_match_their_arms() {
+        for (a, b) in [(0, 0), (0, 2), (1, 3), (2, 5)] {
+            let interval = TimeInterval::new(a, TS::new(b));
+            assert_twins(TwinOperator::Once(interval), TwinOperator::OnceFinite(interval), 40);
+            assert_twins(TwinOperator::Since(interval), TwinOperator::SinceFinite(interval), 40);
+        }
+        for a in [0, 2] {
+            let interval = TimeInterval::new(a, TS::INFINITY);
+            assert_twins(TwinOperator::Once(interval), TwinOperator::OnceInfinite(interval), 40);
+            assert_twins(TwinOperator::Since(interval), TwinOperator::SinceInfinite(interval), 40);
         }
     }
 

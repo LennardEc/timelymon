@@ -639,7 +639,7 @@ mod scripted {
                         fact_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &vec![], &attrs);
                     let out = match op {
                         ScriptedOperator::Once(interval) => {
-                            facts.once_finite(time_stream.broadcast(), &attrs, interval, default_options()).1
+                            facts.once(time_stream.broadcast(), &attrs, interval, default_options()).1
                         }
                         ScriptedOperator::Eventually(interval) => {
                             facts.eventually_finite(time_stream.broadcast(), &attrs, interval, default_options()).1
