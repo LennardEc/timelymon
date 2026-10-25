@@ -16,6 +16,9 @@
 //!   band can change ([`KeyAgenda::check_superset`]).
 //! - [`KeyAgenda::walk_through`] visits the keys filed at a ceiling or below.
 //!
+//! The agenda holds each key as its store shares it (`Rc`): the key is stored
+//! once, and a lookup by a borrowed key reads the pair without it.
+//!
 //! A visit gets the key and its state, not the agenda, so it cannot refile a
 //! key while the walk reads the agenda. The walk refiles the visited keys
 //! whose slot moved once it has visited every key, in the order it visited
@@ -23,10 +26,13 @@
 //! the walk aborts on it or drops it from the agenda, as its caller says
 //! ([`Stale`]).
 
+use std::borrow::Borrow;
+use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::fmt::Debug;
 use std::hash::Hash;
-use std::ops::RangeBounds;
+use std::ops::Bound;
+use std::rc::Rc;
 
 use crate::building_blocks::fast_hash::FastMap;
 #[cfg(debug_assertions)]
@@ -123,18 +129,90 @@ impl Stale {
     }
 }
 
+/// A pair the agenda files: the key's slot, and the key, shared with the
+/// store that holds it. Ordered by slot, then by key.
+struct Filed<K> {
+    slot: usize,
+    key: Rc<K>,
+}
+
+/// A pair (slot, key) as a lookup in the agenda reads it, filed or not: a
+/// lookup by a borrowed key needs no shared one.
+trait Pair<K> {
+    fn pair(&self) -> (usize, &K);
+}
+
+impl<K> Pair<K> for Filed<K> {
+    fn pair(&self) -> (usize, &K) {
+        (self.slot, &self.key)
+    }
+}
+
+impl<K> Pair<K> for (usize, &K) {
+    fn pair(&self) -> (usize, &K) {
+        (self.0, self.1)
+    }
+}
+
+impl<'a, K: Ord + 'a> Borrow<dyn Pair<K> + 'a> for Filed<K> {
+    fn borrow(&self) -> &(dyn Pair<K> + 'a) {
+        self
+    }
+}
+
+impl<K: Ord> PartialEq for dyn Pair<K> + '_ {
+    fn eq(&self, other: &Self) -> bool {
+        self.pair() == other.pair()
+    }
+}
+
+impl<K: Ord> Eq for dyn Pair<K> + '_ {}
+
+impl<K: Ord> PartialOrd for dyn Pair<K> + '_ {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl<K: Ord> Ord for dyn Pair<K> + '_ {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.pair().cmp(&other.pair())
+    }
+}
+
+impl<K: Ord> PartialEq for Filed<K> {
+    fn eq(&self, other: &Self) -> bool {
+        self.pair() == other.pair()
+    }
+}
+
+impl<K: Ord> Eq for Filed<K> {}
+
+impl<K: Ord> PartialOrd for Filed<K> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl<K: Ord> Ord for Filed<K> {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.pair().cmp(&other.pair())
+    }
+}
+
 /// A key that a walk moved from the slot `from` to `to` (`None`: out of the
 /// agenda), refiled once the walk has visited every key.
 struct Move<K> {
     from: usize,
     to: Option<usize>,
-    key: K,
+    key: Rc<K>,
 }
 
-/// The agenda of an operator's store (module doc).
+/// The agenda of an operator's store (module doc). It holds each key as the
+/// store shares it (`Rc`), not a copy.
 pub struct KeyAgenda<K: AgendaKey> {
     /// The pairs (slot, key).
-    slots: BTreeSet<(usize, K)>,
+    slots: BTreeSet<Filed<K>>,
     /// The moves of the walk under way, kept between walks for its capacity.
     moved: Vec<Move<K>>,
 }
@@ -152,41 +230,46 @@ impl<K: AgendaKey> KeyAgenda<K> {
 
     /// Files `key`, which the agenda does not file yet, at `slot`; `None`
     /// leaves it out.
-    pub fn file(&mut self, key: &K, slot: Option<usize>) {
+    pub fn file(&mut self, key: &Rc<K>, slot: Option<usize>) {
         if let Some(slot) = slot {
-            self.slots.insert((slot, key.clone()));
+            self.slots.insert(Filed { slot, key: Rc::clone(key) });
         }
     }
 
-    /// Moves `key` from the slot it is filed at, `from`, to `to`; `None`
-    /// stands for out of the agenda. Nothing happens when the two are equal.
-    pub fn refile(&mut self, key: &K, from: Option<usize>, to: Option<usize>) {
-        if from == to {
+    /// Moves `key`, filed at `from`, to `to`; `None` takes it out of the
+    /// agenda. Nothing happens when the two are equal. (A key filed nowhere
+    /// is filed with `file`.)
+    pub fn refile(&mut self, key: &K, from: usize, to: Option<usize>) {
+        if to == Some(from) {
             return;
         }
-        match from {
-            Some(from) => {
-                let filed = (from, key.clone());
-                self.slots.remove(&filed);
-                if let Some(to) = to {
-                    self.slots.insert((to, filed.1));
-                }
-            }
-            None => self.file(key, to),
+        let Some(mut filed) = self.slots.take(&(from, key) as &dyn Pair<K>) else {
+            return;
+        };
+        if let Some(to) = to {
+            filed.slot = to;
+            self.slots.insert(filed);
         }
     }
 
     /// Takes `key`, filed at `slot`, out of the agenda.
-    pub fn remove(&mut self, key: K, slot: Option<usize>) {
+    pub fn remove(&mut self, key: &K, slot: Option<usize>) {
         if let Some(slot) = slot {
-            self.slots.remove(&(slot, key));
+            self.slots.remove(&(slot, key) as &dyn Pair<K>);
         }
     }
 
-    /// The pairs (slot, key), for the tests of the store.
+    /// The pairs (slot, key), for the tests.
     #[cfg(test)]
-    pub(super) fn pairs(&self) -> &BTreeSet<(usize, K)> {
-        &self.slots
+    pub(super) fn pairs(&self) -> BTreeSet<(usize, K)> {
+        self.slots.iter().map(|filed| (filed.slot, K::clone(&filed.key))).collect()
+    }
+
+    /// An agenda filing exactly `pairs`, for the tests.
+    #[cfg(test)]
+    pub(super) fn from_pairs(pairs: &BTreeSet<(usize, K)>) -> Self {
+        let slots = pairs.iter().map(|(slot, key)| Filed { slot: *slot, key: Rc::new(key.clone()) }).collect();
+        KeyAgenda { slots, moved: Vec::new() }
     }
 
     /// Visits, in the agenda's order, the keys filed at `lo` or above whose
@@ -194,12 +277,13 @@ impl<K: AgendaKey> KeyAgenda<K> {
     /// moved. A stale key aborts the walk or leaves the agenda, as `stale`
     /// says. Debug builds first check that every key the band can change is
     /// among those filed at `lo` or above (`check_superset`), whose message
-    /// `op` names the caller.
-    pub fn walk_band<S: Banded>(
+    /// `op` names the caller. `store` is keyed by the key or by what borrows
+    /// it.
+    pub fn walk_band<M: Borrow<K> + Hash + Eq, S: Banded>(
         &mut self,
         lo: usize,
         hi: usize,
-        store: &mut FastMap<K, S>,
+        store: &mut FastMap<M, S>,
         stale: Stale,
         op: &str,
         visit: impl FnMut(&K, &mut S),
@@ -208,39 +292,46 @@ impl<K: AgendaKey> KeyAgenda<K> {
         self.check_superset(store, lo, hi, op);
         #[cfg(not(debug_assertions))]
         let _ = op;
-        self.walk((lo, K::LEAST).., store, stale, |state| state.band_reject(lo, hi), visit);
+        let least = K::LEAST;
+        let from: (usize, &K) = (lo, &least);
+        self.walk((Bound::Included(&from as &dyn Pair<K>), Bound::Unbounded), store, stale, |state| state.band_reject(lo, hi), visit);
     }
 
     /// Visits, in the agenda's order, the keys filed at `ceiling` or below,
     /// then refiles those whose slot moved. A stale key aborts the walk or
     /// leaves the agenda, as `stale` says.
-    pub fn walk_through<S: AgendaSlot>(
+    pub fn walk_through<M: Borrow<K> + Hash + Eq, S: AgendaSlot>(
         &mut self,
         ceiling: usize,
-        store: &mut FastMap<K, S>,
+        store: &mut FastMap<M, S>,
         stale: Stale,
         visit: impl FnMut(&K, &mut S),
     ) {
-        self.walk(..(ceiling.saturating_add(1), K::LEAST), store, stale, |_| false, visit);
+        let least = K::LEAST;
+        let below: (usize, &K) = (ceiling.saturating_add(1), &least);
+        self.walk((Bound::Unbounded, Bound::Excluded(&below as &dyn Pair<K>)), store, stale, |_| false, visit);
     }
 
     /// The walk over the keys filed in `range`, in order: a stale key is met
     /// (`Stale::met`) and goes; a key that `skip` rejects is passed over;
     /// every other key is visited and moves to the slot its state has after
     /// the visit. The moves are applied once the walk is through.
-    fn walk<S: AgendaSlot>(
+    fn walk<'r, M: Borrow<K> + Hash + Eq, S: AgendaSlot>(
         &mut self,
-        range: impl RangeBounds<(usize, K)>,
-        store: &mut FastMap<K, S>,
+        range: (Bound<&'r dyn Pair<K>>, Bound<&'r dyn Pair<K>>),
+        store: &mut FastMap<M, S>,
         stale: Stale,
         mut skip: impl FnMut(&S) -> bool,
         mut visit: impl FnMut(&K, &mut S),
-    ) {
+    ) where
+        K: 'r,
+    {
         let KeyAgenda { slots, moved } = self;
-        for (slot, key) in slots.range(range) {
-            let Some(state) = store.get_mut(key) else {
-                stale.met(key);
-                moved.push(Move { from: *slot, to: None, key: key.clone() });
+        for filed in slots.range::<dyn Pair<K> + '_, _>(range) {
+            let (slot, key) = (filed.slot, &filed.key);
+            let Some(state) = store.get_mut(&**key) else {
+                stale.met(&**key);
+                moved.push(Move { from: slot, to: None, key: Rc::clone(key) });
                 continue;
             };
             if skip(state) {
@@ -248,15 +339,14 @@ impl<K: AgendaKey> KeyAgenda<K> {
             }
             visit(key, state);
             let to = state.slot();
-            if to != Some(*slot) {
-                moved.push(Move { from: *slot, to, key: key.clone() });
+            if to != Some(slot) {
+                moved.push(Move { from: slot, to, key: Rc::clone(key) });
             }
         }
         for Move { from, to, key } in moved.drain(..) {
-            let filed = (from, key);
-            slots.remove(&filed);
+            slots.remove(&(from, &*key) as &dyn Pair<K>);
             if let Some(to) = to {
-                slots.insert((to, filed.1));
+                slots.insert(Filed { slot: to, key });
             }
         }
     }
@@ -264,13 +354,14 @@ impl<K: AgendaKey> KeyAgenda<K> {
     /// Checks that the agenda files exactly the keys of `store` whose state
     /// has a slot, each once, at that slot. `op` names the caller.
     #[cfg(debug_assertions)]
-    pub fn check_coherent<S: AgendaSlot>(&self, store: &FastMap<K, S>, op: &str) {
+    pub fn check_coherent<M: Borrow<K> + Hash + Eq, S: AgendaSlot>(&self, store: &FastMap<M, S>, op: &str) {
         let mut with_slot = 0;
         for (key, state) in store {
+            let key: &K = key.borrow();
             if let Some(slot) = state.slot() {
                 with_slot += 1;
                 assert!(
-                    self.slots.contains(&(slot, key.clone())),
+                    self.slots.contains(&(slot, key) as &dyn Pair<K>),
                     "{op}: the agenda does not file the key {key:?} at its slot {slot}"
                 );
             }
@@ -287,9 +378,13 @@ impl<K: AgendaKey> KeyAgenda<K> {
     /// whose state does not reject the band, is filed at `lo` or above: the
     /// keys `walk_band` reads are all it must visit. `op` names the caller.
     #[cfg(debug_assertions)]
-    pub fn check_superset<S: Banded>(&self, store: &FastMap<K, S>, lo: usize, hi: usize, op: &str) {
-        let filed: FastSet<&K> = self.slots.range((lo, K::LEAST)..).map(|(_, key)| key).collect();
+    pub fn check_superset<M: Borrow<K> + Hash + Eq, S: Banded>(&self, store: &FastMap<M, S>, lo: usize, hi: usize, op: &str) {
+        let least = K::LEAST;
+        let from: (usize, &K) = (lo, &least);
+        let filed: FastSet<&K> =
+            self.slots.range::<dyn Pair<K> + '_, _>((Bound::Included(&from as &dyn Pair<K>), Bound::Unbounded)).map(|f| &*f.key).collect();
         for (key, state) in store {
+            let key: &K = key.borrow();
             assert!(
                 filed.contains(key) || state.band_reject(lo, hi),
                 "{op}: the key {key:?} is not filed at {lo} or above, and its state does not reject {lo}..{hi}"
@@ -308,6 +403,7 @@ mod tests {
 
     use std::collections::BTreeSet;
     use std::panic::{catch_unwind, AssertUnwindSafe};
+    use std::rc::Rc;
 
     use rand::rngs::StdRng;
     use rand::{RngExt, SeedableRng};
@@ -348,7 +444,7 @@ mod tests {
     }
 
     fn agenda(slots: &BTreeSet<(usize, Key)>) -> KeyAgenda<Key> {
-        KeyAgenda { slots: slots.clone(), moved: Vec::new() }
+        KeyAgenda::from_pairs(slots)
     }
 
     /// `check_coherent` in debug builds, where it exists.
@@ -401,7 +497,7 @@ mod tests {
                             let mut walked = store.clone();
                             new.walk_band(lo, hi, &mut walked, Stale::Abort, "test", visit(&mut visits));
                             assert_eq!(visits, old_visits, "visits: {}", ctx());
-                            assert_eq!(new.slots, old_slots, "agenda: {}", ctx());
+                            assert_eq!(new.pairs(), old_slots, "agenda: {}", ctx());
                             assert_eq!(walked, old_store, "states: {}", ctx());
                             assert!(new.moved.is_empty(), "moves left: {}", ctx());
                             coherent(&new, &walked);
@@ -462,7 +558,7 @@ mod tests {
                     let mut walked = store.clone();
                     new.walk_through(ceiling, &mut walked, Stale::Drop, visit(&mut visits));
                     assert_eq!(visits, old_visits, "visits: {}", ctx());
-                    assert_eq!(new.slots, old_slots, "agenda: {}", ctx());
+                    assert_eq!(new.pairs(), old_slots, "agenda: {}", ctx());
                     assert_eq!(walked, old_store, "states: {}", ctx());
                     if stale.iter().all(|&(slot, _)| slot <= ceiling) {
                         coherent(&new, &walked);
@@ -494,7 +590,7 @@ mod tests {
         new.walk_through(last, &mut store, Stale::Drop, visit(&mut visits));
         assert_eq!(visits, vec![Key(1)]);
         assert_eq!(visits, old_visits);
-        assert_eq!(new.slots, old_slots);
+        assert_eq!(new.pairs(), old_slots);
         assert_eq!(store, old_store);
     }
 
@@ -547,7 +643,7 @@ mod tests {
                             if now.is_err() {
                                 panics += 1;
                             } else {
-                                assert_eq!(new.slots, old_slots, "agenda: {}", ctx());
+                                assert_eq!(new.pairs(), old_slots, "agenda: {}", ctx());
                                 assert_eq!(walked, old_store, "states: {}", ctx());
                             }
                         }
@@ -610,7 +706,7 @@ mod tests {
         let mut store: FastMap<Key, Unruly> = FastMap::default();
         store.insert(Key(1), Unruly(Some(1)));
         let mut new: KeyAgenda<Key> = KeyAgenda::new();
-        new.file(&Key(1), Some(1));
+        new.file(&Rc::new(Key(1)), Some(1));
         new.walk_band(2, 4, &mut store, Stale::Abort, "test", |_, _| {});
     }
 
@@ -643,13 +739,16 @@ mod tests {
                         match store.get_mut(&key) {
                             None => {
                                 store.insert(key, Cell { slot: to, rejects: false, next: None });
-                                agenda.file(&key, to);
+                                agenda.file(&Rc::new(key), to);
                             }
                             Some(cell) => {
                                 if let Some(from) = cell.slot {
                                     model.remove(&(from, key));
                                 }
-                                agenda.refile(&key, cell.slot, to);
+                                match cell.slot {
+                                    Some(from) => agenda.refile(&key, from, to),
+                                    None => agenda.file(&Rc::new(key), to),
+                                }
                                 cell.slot = to;
                             }
                         }
@@ -660,7 +759,7 @@ mod tests {
                     // A key goes with its state.
                     4 => {
                         if let Some(cell) = store.remove(&key) {
-                            agenda.remove(key, cell.slot);
+                            agenda.remove(&key, cell.slot);
                             if let Some(from) = cell.slot {
                                 model.remove(&(from, key));
                             }
@@ -719,7 +818,7 @@ mod tests {
                         assert_eq!(slots_now, slots_after, "slots: {}", ctx());
                     }
                 }
-                assert_eq!(agenda.slots, model, "{}", ctx());
+                assert_eq!(agenda.pairs(), model, "{}", ctx());
                 assert!(agenda.moved.is_empty(), "{}", ctx());
                 if stale.is_empty() {
                     coherent(&agenda, &store);

@@ -19,9 +19,15 @@
 //! therefore the order the operator's own map had under the same inserts and
 //! removes.
 //!
+//! The map holds each key once, shared (`Rc`) with the agenda, which holds no
+//! copy. A shared key hashes and compares as the key does, so the map's order
+//! is the plain map's, and a lookup takes the key borrowed.
+//!
 //! Test builds also have `indexed`, whether the store keeps an agenda, and
 //! `remove`, which takes a key out of the map and out of the agenda at its
 //! slot; no operator calls either.
+
+use std::rc::Rc;
 
 use crate::building_blocks::fast_hash::FastMap;
 use crate::state::agenda::{AgendaKey, AgendaSlot, Banded, KeyAgenda, Stale};
@@ -36,8 +42,21 @@ pub enum Entry {
 /// The states of an operator's keys and the agenda of its time path (module
 /// doc).
 pub struct KeyedStore<K: AgendaKey, S> {
-    map: FastMap<K, S>,
+    map: FastMap<Rc<K>, S>,
     agenda: Option<KeyAgenda<K>>,
+}
+
+/// `key`, filed at `from`, moves to `to` in `agenda`; a key filed nowhere is
+/// filed under the store's shared key, which `map` holds.
+fn refile<K: AgendaKey, S>(agenda: &mut KeyAgenda<K>, map: &FastMap<Rc<K>, S>, key: &K, from: Option<usize>, to: Option<usize>) {
+    match (from, to) {
+        (Some(from), to) => agenda.refile(key, from, to),
+        (None, Some(_)) => {
+            let (shared, _) = map.get_key_value(key).expect("the store holds the key it refiles");
+            agenda.file(shared, to);
+        }
+        (None, None) => {}
+    }
 }
 
 impl<K: AgendaKey, S: AgendaSlot> KeyedStore<K, S> {
@@ -62,9 +81,9 @@ impl<K: AgendaKey, S: AgendaSlot> KeyedStore<K, S> {
 
     /// Runs `f` on the state of `key`, which `init` creates when the store
     /// does not hold the key (`Entry::New`), and refiles the key at the slot
-    /// `f` leaves the state at. A key the store holds costs one hash; a new
-    /// one at most two, a clone of the key for the map and, when the store
-    /// keeps an agenda and the state a slot, one for the agenda.
+    /// `f` leaves the state at. A key the store holds costs one hash (two
+    /// when it gets a slot it had none of); a new one two and one copy of the
+    /// key, which the agenda shares.
     pub fn upsert<R>(&mut self, key: &K, init: impl FnOnce() -> S, f: impl FnOnce(&mut S, Entry) -> R) -> R {
         let KeyedStore { map, agenda } = self;
         if let Some(state) = map.get_mut(key) {
@@ -73,13 +92,17 @@ impl<K: AgendaKey, S: AgendaSlot> KeyedStore<K, S> {
             };
             let from = state.slot();
             let out = f(state, Entry::Existing);
-            agenda.refile(key, from, state.slot());
+            let to = state.slot();
+            if from != to {
+                refile(agenda, map, key, from, to);
+            }
             return out;
         }
-        let state = map.entry(key.clone()).or_insert_with(init);
+        let shared = Rc::new(key.clone());
+        let state = map.entry(Rc::clone(&shared)).or_insert_with(init);
         let out = f(state, Entry::New);
         if let Some(agenda) = agenda {
-            agenda.file(key, state.slot());
+            agenda.file(&shared, state.slot());
         }
         out
     }
@@ -100,7 +123,7 @@ impl<K: AgendaKey, S: AgendaSlot> KeyedStore<K, S> {
             }
             return out;
         }
-        let state = self.map.entry(key.clone()).or_insert_with(init);
+        let state = self.map.entry(Rc::new(key.clone())).or_insert_with(init);
         let out = f(state, Entry::New);
         if checks {
             assert_eq!(state.slot(), None, "an insert that keeps the slot gave the new key {key:?} one");
@@ -147,8 +170,8 @@ impl<K: AgendaKey, S: AgendaSlot> KeyedStore<K, S> {
     /// Every key and its state, in the map's order, for a caller that moves
     /// no slot (the check of a skipped sweep, which asserts that the sweep
     /// changes no key): nothing refiles a key whose slot moves here.
-    pub fn iter_mut(&mut self) -> std::collections::hash_map::IterMut<'_, K, S> {
-        self.map.iter_mut()
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = (&K, &mut S)> {
+        self.map.iter_mut().map(|(key, state)| (&**key, state))
     }
 
     /// Takes `key` and its state out of the store, and out of the agenda at
@@ -157,7 +180,7 @@ impl<K: AgendaKey, S: AgendaSlot> KeyedStore<K, S> {
     pub fn remove(&mut self, key: K) -> Option<S> {
         let state = self.map.remove(&key)?;
         if let Some(agenda) = &mut self.agenda {
-            agenda.remove(key, state.slot());
+            agenda.remove(&key, state.slot());
         }
         Some(state)
     }
@@ -184,7 +207,10 @@ impl<K: AgendaKey, S: AgendaSlot> KeyedStore<K, S> {
                 }
                 let from = state.slot();
                 f(key, state);
-                agenda.refile(key, from, state.slot());
+                match (from, state.slot()) {
+                    (Some(from), to) => agenda.refile(key, from, to),
+                    (None, to) => agenda.file(key, to),
+                }
             }),
         }
     }
@@ -196,16 +222,19 @@ impl<K: AgendaKey, S: AgendaSlot> KeyedStore<K, S> {
     pub fn retain(&mut self, mut f: impl FnMut(&K, &mut S) -> bool) {
         let KeyedStore { map, agenda } = self;
         match agenda {
-            None => map.retain(f),
+            None => map.retain(|key, state| f(key, state)),
             Some(agenda) => map.retain(|key, state| {
                 let from = state.slot();
                 let keep = f(key, state);
-                if keep {
-                    agenda.refile(key, from, state.slot());
-                } else {
-                    agenda.remove(key.clone(), from);
+                if !keep {
+                    agenda.remove(key, from);
+                    return false;
                 }
-                keep
+                match (from, state.slot()) {
+                    (Some(from), to) => agenda.refile(key, from, to),
+                    (None, to) => agenda.file(key, to),
+                }
+                true
             }),
         }
     }
@@ -229,10 +258,13 @@ impl<K: AgendaKey, S: AgendaSlot> KeyedStore<K, S> {
         let from = state.slot();
         let keep = f(state);
         if keep {
-            agenda.refile(key, from, state.slot());
+            let to = state.slot();
+            if from != to {
+                refile(agenda, map, key, from, to);
+            }
         } else {
             map.remove(key);
-            agenda.remove(key.clone(), from);
+            agenda.remove(key, from);
         }
         Some(keep)
     }
@@ -332,7 +364,7 @@ mod tests {
             let theirs: Vec<(Key, Cell)> = self.map.iter().map(|(k, c)| (*k, c.clone())).collect();
             assert_eq!(ours, theirs, "map: {}", ctx());
             match self.store.agenda.as_ref().map(KeyAgenda::pairs) {
-                Some(pairs) => assert_eq!(*pairs, self.pairs, "agenda: {}", ctx()),
+                Some(pairs) => assert_eq!(pairs, self.pairs, "agenda: {}", ctx()),
                 None => assert!(self.pairs.is_empty(), "pairs without an agenda: {}", ctx()),
             }
             #[cfg(debug_assertions)]
@@ -441,7 +473,7 @@ mod tests {
                 cell.slot = cell.next;
             }
             assert_eq!(yielded, order, "iter_mut: {}", ctx());
-            assert_eq!(*twins.store.agenda.as_ref().map(KeyAgenda::pairs).unwrap(), pairs_before, "iter_mut refiled: {}", ctx());
+            assert_eq!(twins.store.agenda.as_ref().map(KeyAgenda::pairs).unwrap(), pairs_before, "iter_mut refiled: {}", ctx());
             // back to the slots the agenda files
             for (key, cell) in twins.store.iter_mut() {
                 cell.slot = twins.map[key].slot;
