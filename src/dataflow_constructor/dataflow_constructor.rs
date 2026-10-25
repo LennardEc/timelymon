@@ -714,7 +714,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                         sig,
                         at.clone(),
                         lhs.distribute(LHS, Relational, DistributeOperatorType::Other, &at, &at1)
-                            .join_equal_attrs(
+                            .join(
                                 rhs.distribute(
                                     RHS,
                                     Relational,
@@ -723,6 +723,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                                     &at1,
                                 ),
                                 &at,
+                                &at1,
                                 options.clone(),
                             )
                             .1,
@@ -763,7 +764,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                     (
                         at.clone(),
                         lhs.distribute(LHS, Relational, DistributeOperatorType::Other, &at, &at1)
-                            .union_equal_attrs(
+                            .union(
                                 rhs.distribute(
                                     RHS,
                                     Relational,
@@ -772,6 +773,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                                     &at1,
                                 ),
                                 &at,
+                                &at1,
                                 options.clone(),
                             )
                             .1,

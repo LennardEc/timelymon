@@ -608,7 +608,7 @@ mod test {
                                         &lhs_attrs,
                                         &rhs_attrs,
                                     )
-                                    .join_equal_attrs(
+                                    .join(
                                         rhs_stream.distribute(
                                             RHS,
                                             Relational,
@@ -617,6 +617,7 @@ mod test {
                                             &rhs_attrs,
                                         ),
                                         &lhs_attrs,
+                                        &rhs_attrs,
                                         default_options(),
                                     )
                             } else {
@@ -652,7 +653,7 @@ mod test {
                                         &lhs_attrs,
                                         &rhs_attrs,
                                     )
-                                    .union_equal_attrs(
+                                    .union(
                                         rhs_stream.distribute(
                                             LHS,
                                             Relational,
@@ -661,6 +662,7 @@ mod test {
                                             &rhs_attrs,
                                         ),
                                         &lhs_attrs,
+                                        &rhs_attrs,
                                         default_options(),
                                     )
                             } else {

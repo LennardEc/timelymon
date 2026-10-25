@@ -18,11 +18,11 @@ use crate::operators::data_structures::satisfaction_sequence::types::BetaFrontie
 use crate::operators::data_structures::satisfaction_sequence::types::BetaFrontierInfo::{
     AllElapsed, ElapsedUpTo, NoneElapsed,
 };
-use crate::operators::data_structures::types::CleanUp;
+use crate::operators::relational::join::{join_stream, union_stream, KeyedJoin, PairedJoin};
 use crate::operators::relational::cross_product::{cross_product_let_past_stream, cross_product_stream};
 use crate::operators::relational::anti_join::{anti_join_let_past_stream, anti_join_stream, KeyedHalves, PairedHalves};
 use crate::operators::relational::parked_alphas::ParkedAlphas;
-use crate::operators::relational::relational_operators::JoinWithSide::{Lhs, Rhs};
+use crate::operators::relational::relational_operators::JoinWithSide::Lhs;
 use crate::parser::formula_syntax_tree::Constant;
 use crate::types::TDataTime::{TimePoint, Top};
 use crate::types::{OperatorOptions, TDataTime, TransmissionRange, Valuation};
@@ -32,9 +32,7 @@ use crate::building_blocks::fast_hash::FastMap as HashMap;
 use crate::core::projection::{KeySplit, OutOfRange, Projection};
 use crate::core::run::{Run, RunSet};
 use crate::progress::owed::OwedSet;
-use crate::progress::settled::{SettledView, TopRule};
-use timely::dataflow::channels::pact::Pipeline;
-use timely::dataflow::operators::Operator;
+use crate::progress::settled::SettledView;
 use timely::progress::Timestamp;
 
 pub trait RelationalOperators<'scope, T: Timestamp> {
@@ -46,12 +44,6 @@ pub trait RelationalOperators<'scope, T: Timestamp> {
         option: OperatorOptions,
     ) -> (Vec<String>, MonitorStream<'scope, T>);
 
-    fn join_equal_attrs(
-        self,
-        rhs_stream: MonitorStream<'scope, T>,
-        attrs: &Vec<String>,
-        option: OperatorOptions,
-    ) -> (Vec<String>, MonitorStream<'scope, T>);
 
     fn union(
         self,
@@ -61,12 +53,6 @@ pub trait RelationalOperators<'scope, T: Timestamp> {
         option: OperatorOptions,
     ) -> (Vec<String>, MonitorStream<'scope, T>);
 
-    fn union_equal_attrs(
-        self,
-        rhs_stream: MonitorStream<'scope, T>,
-        attrs: &Vec<String>,
-        option: OperatorOptions,
-    ) -> (Vec<String>, MonitorStream<'scope, T>);
 
     fn anti_join(
         self,
@@ -459,185 +445,14 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
         rhs_attrs: &Vec<String>,
         option: OperatorOptions,
     ) -> (Vec<String>, MonitorStream<'scope, TDataTime>) {
-        // data structures
+        // Operands with the same attributes join on the whole tuple.
+        if lhs_attrs == rhs_attrs {
+            return (lhs_attrs.clone(), join_stream(self, rhs_stream, PairedJoin::new(), option));
+        }
         let (new_attrs, lhs_key_indices, rhs_key_indices) =
             common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
-        // Each side's tuples split into the shared key and the other columns.
-        let lhs_split = Projection::new(lhs_key_indices.clone(), lhs_attrs.len(), OutOfRange::Skip);
-        let rhs_split = Projection::new(rhs_key_indices, rhs_attrs.len(), OutOfRange::Skip);
-        // shared-key -> non-key -> SatisfactionSequence
-        let mut lhs_stash: HashMap<Valuation, HashMap<Valuation, Box<dyn SatisfactionSequence>>> =
-            HashMap::with_capacity_and_hasher(8, Default::default());
-        let mut rhs_stash: HashMap<Valuation, HashMap<Valuation, Box<dyn SatisfactionSequence>>> =
-            HashMap::with_capacity_and_hasher(8, Default::default());
-
-        let output_stream = self.binary_frontier(rhs_stream, Pipeline, Pipeline, "Join", |_, _| {
-            let mut lhs_state_cleaner = RelationalStateCleaner::init(
-                option.get_relational_clean_up(),
-                option.get_clean_up_step(),
-            );
-            let mut rhs_state_cleaner = RelationalStateCleaner::init(
-                option.get_relational_clean_up(),
-                option.get_clean_up_step(),
-            );
-            // The lhs and rhs frontiers, read once per activation.
-            let mut data = SettledView::new();
-
-            move |(lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
-                lhs_input.for_each_time(|time, data| {
-                    for (lhs_key, ranges) in data.flat_map(|d| d.drain(..)) {
-                        let (key, non_key) = lhs_split.split(&lhs_key);
-                        let tmp_res = insert_into_nested_stash(
-                            key.clone(),
-                            non_key.clone(),
-                            ranges,
-                            &mut lhs_stash,
-                            &mut lhs_state_cleaner,
-                        );
-                        if tmp_res.is_empty() {
-                            continue;
-                        }
-                        let mut join_res = join_with_stash(
-                            key,
-                            non_key,
-                            tmp_res,
-                            &lhs_key_indices,
-                            Lhs,
-                            &mut rhs_stash,
-                        );
-                        if !join_res.is_empty() {
-                            output.session(&time).give_container(&mut join_res);
-                        }
-                    }
-                    lhs_state_cleaner.register_time(time.time().clone());
-                });
-                data.reread([lhs_frontier.frontier(), rhs_frontier.frontier()]);
-
-                if let Some(tp) = lhs_state_cleaner.highest_tp_to_clean_up(data.prefix(TopRule::Block)) {
-                    lhs_stash.retain(|_, inner_map| {
-                        inner_map.retain(|_, inner| {
-                            CleanUp::Keep == inner.clean_up_to(tp, &mut lhs_state_cleaner)
-                        });
-                        !inner_map.is_empty()
-                    });
-                    lhs_state_cleaner.dynamic_adapting();
-                }
-
-                rhs_input.for_each_time(|time, data| {
-                    for (rhs_key, ranges) in data.flat_map(|d| d.drain(..)) {
-                        let (key, non_key) = rhs_split.split(&rhs_key);
-                        let tmp_res = insert_into_nested_stash(
-                            key.clone(),
-                            non_key.clone(),
-                            ranges,
-                            &mut rhs_stash,
-                            &mut rhs_state_cleaner,
-                        );
-                        if tmp_res.is_empty() {
-                            continue;
-                        }
-                        let mut join_res = join_with_stash(
-                            key,
-                            non_key,
-                            tmp_res,
-                            &lhs_key_indices,
-                            Rhs,
-                            &mut lhs_stash,
-                        );
-                        if !join_res.is_empty() {
-                            output.session(&time).give_container(&mut join_res);
-                        }
-                    }
-                    rhs_state_cleaner.register_time(time.time().clone());
-                });
-
-                if let Some(tp) = rhs_state_cleaner.highest_tp_to_clean_up(data.prefix(TopRule::Block)) {
-                    rhs_stash.retain(|_, inner_map| {
-                        inner_map.retain(|_, inner| {
-                            CleanUp::Keep == inner.clean_up_to(tp, &mut rhs_state_cleaner)
-                        });
-                        !inner_map.is_empty()
-                    });
-                    rhs_state_cleaner.dynamic_adapting();
-                }
-            }
-        });
-        (new_attrs, output_stream)
-    }
-
-    fn join_equal_attrs(
-        self,
-        rhs_stream: MonitorStream<'scope, TDataTime>,
-        attrs: &Vec<String>,
-        option: OperatorOptions,
-    ) -> (Vec<String>, MonitorStream<'scope, TDataTime>) {
-        let mut lhs_stash: HashMap<Valuation, Box<dyn SatisfactionSequence>> =
-            HashMap::with_capacity_and_hasher(8, Default::default());
-        let mut rhs_stash: HashMap<Valuation, Box<dyn SatisfactionSequence>> =
-            HashMap::with_capacity_and_hasher(8, Default::default());
-
-        let output_stream = self.binary_frontier(
-            rhs_stream,
-            Pipeline,
-            Pipeline,
-            "Equal Attributes Join",
-            |_, _| {
-                let mut lhs_state_cleaner = RelationalStateCleaner::init(
-                    option.get_relational_clean_up(),
-                    option.get_clean_up_step(),
-                );
-                let mut rhs_state_cleaner = RelationalStateCleaner::init(
-                    option.get_relational_clean_up(),
-                    option.get_clean_up_step(),
-                );
-                // The lhs and rhs frontiers, read once per activation.
-                let mut data = SettledView::new();
-                move |(lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
-                    lhs_input.for_each_time(|time, data| {
-                        for (key, sats) in data.flat_map(|d| d.drain(..)) {
-                            //println!("\n\nLHS key {key:?}");
-                            let tmp_res = insert_into_shallow_stash(key.clone(), sats, &mut lhs_stash, &mut lhs_state_cleaner);
-                            let mut join_res =
-                                join_with_stash_equal_key(key, tmp_res, &mut rhs_stash);
-                            if !join_res.is_empty() {
-                                output.session(&time).give_container(&mut join_res);
-                            }
-                        }
-                        lhs_state_cleaner.register_time(time.time().clone());
-                    });
-                    data.reread([lhs_frontier.frontier(), rhs_frontier.frontier()]);
-
-                    if let Some(tp) = lhs_state_cleaner.highest_tp_to_clean_up(data.prefix(TopRule::Block)) {
-                        lhs_stash.retain(|_, inner| {
-                            CleanUp::Keep == inner.clean_up_to(tp, &mut lhs_state_cleaner)
-                        });
-                        lhs_state_cleaner.dynamic_adapting();
-                    }
-
-                    rhs_input.for_each_time(|time, data| {
-                        for (key, sats) in data.flat_map(|d| d.drain(..)) {
-                            //println!("\n\nRHS key {key:?}");
-                            let tmp_res = insert_into_shallow_stash(key.clone(), sats, &mut rhs_stash, &mut rhs_state_cleaner);
-                            let mut join_res =
-                                join_with_stash_equal_key(key, tmp_res, &mut lhs_stash);
-                            if !join_res.is_empty() {
-                                output.session(&time).give_container(&mut join_res);
-                            }
-                        }
-                        rhs_state_cleaner.register_time(time.time().clone());
-                    });
-
-                    if let Some(tp) = rhs_state_cleaner.highest_tp_to_clean_up(data.prefix(TopRule::Block)) {
-                        rhs_stash.retain(|_, inner| {
-                            CleanUp::Keep == inner.clean_up_to(tp, &mut rhs_state_cleaner)
-                        });
-                        rhs_state_cleaner.dynamic_adapting();
-                    }
-                }
-            },
-        );
-
-        (attrs.clone(), output_stream)
+        let stash = KeyedJoin::new(lhs_key_indices, lhs_attrs.len(), rhs_key_indices, rhs_attrs.len());
+        (new_attrs, join_stream(self, rhs_stream, stash, option))
     }
 
     fn union(
@@ -647,129 +462,12 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
         rhs_attrs: &Vec<String>,
         option: OperatorOptions,
     ) -> (Vec<String>, MonitorStream<'scope, TDataTime>) {
-        let rhs_key_indices = common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone()).2;
         // The right operand's tuples in the left operand's column order.
-        let to_lhs_order = Projection::new(rhs_key_indices, rhs_attrs.len(), OutOfRange::Panic);
-        let mut stash: HashMap<Valuation, Box<dyn SatisfactionSequence>> =
-            HashMap::with_capacity_and_hasher(8, Default::default());
-
-        let output_stream =
-            self.binary_frontier(rhs_stream, Pipeline, Pipeline, "Union", |_, _| {
-                let mut state_cleaner = RelationalStateCleaner::init(
-                    option.get_relational_clean_up(),
-                    option.get_clean_up_step(),
-                );
-                // The lhs and rhs frontiers, read once per activation.
-                let mut data = SettledView::new();
-                move |(lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
-                    lhs_input.for_each_time(|time, data| {
-                        for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
-                            let res = insert_into_shallow_stash(
-                                tuple.clone(),
-                                sats,
-                                &mut stash,
-                                &mut state_cleaner,
-                            );
-                            if !res.is_empty() {
-                                output.session(&time).give((tuple, res))
-                            }
-                        }
-                        state_cleaner.register_time(time.time().clone());
-                    });
-
-                    rhs_input.for_each_time(|time, data| {
-                        for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
-                            let ordered_tuple = to_lhs_order.gather(&tuple);
-                            let res = insert_into_shallow_stash(
-                                ordered_tuple.clone(),
-                                sats,
-                                &mut stash,
-                                &mut state_cleaner,
-                            );
-                            if !res.is_empty() {
-                                output.session(&time).give((ordered_tuple, res))
-                            }
-                        }
-                        state_cleaner.register_time(time.time().clone());
-                    });
-
-                    data.reread([lhs_frontier.frontier(), rhs_frontier.frontier()]);
-                    if let Some(tp) = state_cleaner.highest_tp_to_clean_up(data.prefix(TopRule::Block)) {
-                        stash.retain(|_, inner| {
-                            CleanUp::Keep == inner.clean_up_to(tp, &mut state_cleaner)
-                        });
-                        state_cleaner.dynamic_adapting();
-                    }
-                }
-            });
-
-        (lhs_attrs.clone(), output_stream)
-    }
-
-    fn union_equal_attrs(
-        self,
-        rhs_stream: MonitorStream<'scope, TDataTime>,
-        attrs: &Vec<String>,
-        option: OperatorOptions,
-    ) -> (Vec<String>, MonitorStream<'scope, TDataTime>) {
-        let mut stash: HashMap<Valuation, Box<dyn SatisfactionSequence>> =
-            HashMap::with_capacity_and_hasher(8, Default::default());
-
-        let output_stream = self.binary_frontier(
-            rhs_stream,
-            Pipeline,
-            Pipeline,
-            "Equal Attributes Union",
-            |_, _| {
-                let mut state_cleaner = RelationalStateCleaner::init(
-                    option.get_relational_clean_up(),
-                    option.get_clean_up_step(),
-                );
-                // The lhs and rhs frontiers, read once per activation.
-                let mut data = SettledView::new();
-                move |(lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
-                    lhs_input.for_each_time(|time, data| {
-                        for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
-                            let res = insert_into_shallow_stash(
-                                tuple.clone(),
-                                sats,
-                                &mut stash,
-                                &mut state_cleaner,
-                            );
-                            if !res.is_empty() {
-                                output.session(&time).give((tuple, res))
-                            }
-                        }
-                        state_cleaner.register_time(time.time().clone());
-                    });
-
-                    rhs_input.for_each_time(|time, data| {
-                        for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
-                            let res = insert_into_shallow_stash(
-                                tuple.clone(),
-                                sats,
-                                &mut stash,
-                                &mut state_cleaner,
-                            );
-                            if !res.is_empty() {
-                                output.session(&time).give((tuple, res))
-                            }
-                        }
-                        state_cleaner.register_time(time.time().clone());
-                    });
-
-                    data.reread([lhs_frontier.frontier(), rhs_frontier.frontier()]);
-                    if let Some(tp) = state_cleaner.highest_tp_to_clean_up(data.prefix(TopRule::Block)) {
-                        stash.retain(|_, inner| {
-                            CleanUp::Keep == inner.clean_up_to(tp, &mut state_cleaner)
-                        });
-                        state_cleaner.dynamic_adapting();
-                    }
-                }
-            },
-        );
-
-        (attrs.clone(), output_stream)
+        let to_lhs_order = (lhs_attrs != rhs_attrs).then(|| {
+            let rhs_key_indices = common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone()).2;
+            Projection::new(rhs_key_indices, rhs_attrs.len(), OutOfRange::Panic)
+        });
+        (lhs_attrs.clone(), union_stream(self, rhs_stream, to_lhs_order, option))
     }
 
     fn anti_join(
@@ -909,7 +607,7 @@ pub enum JoinWithSide {
     Rhs,
 }
 
-pub fn insert_into_nested_stash(
+pub(crate) fn insert_into_nested_stash(
     key: Vec<Constant>,
     non_key: Vec<Constant>,
     input_ranges: Vec<TransmissionRange>,
@@ -920,7 +618,7 @@ pub fn insert_into_nested_stash(
     insert_into_shallow_stash(non_key, input_ranges, inner_map, stats)
 }
 
-fn insert_into_shallow_stash(
+pub(crate) fn insert_into_shallow_stash(
     key: Vec<Constant>,
     input_ranges: Vec<TransmissionRange>,
     stash: &mut HashMap<Valuation, Box<dyn SatisfactionSequence>>,
@@ -1015,7 +713,7 @@ pub(crate) fn span_of(ranges: &[TransmissionRange]) -> Option<(usize, usize)> {
     Some((lo, hi))
 }
 
-fn join_with_stash(
+pub(crate) fn join_with_stash(
     key: Vec<Constant>,
     non_key: Vec<Constant>,
     input_ranges: Vec<TransmissionRange>,
@@ -1094,7 +792,7 @@ mod cross_stash_bound_tests {
     }
 }
 
-fn join_with_stash_equal_key(
+pub(crate) fn join_with_stash_equal_key(
     key: Vec<Constant>,
     input_ranges: Vec<TransmissionRange>,
     stash: &mut HashMap<Valuation, Box<dyn SatisfactionSequence>>,
