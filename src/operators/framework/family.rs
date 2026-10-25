@@ -237,6 +237,8 @@ pub(crate) trait Sink {
     }
     /// The end of the stream (`EosGate`): what the sink still holds.
     fn on_eos(&mut self, _stage: &mut OutputStage) {}
+    /// Everything held up to `bound` goes out (`Progress::held_release`).
+    fn release_to(&mut self, _stage: &mut OutputStage, _bound: usize) {}
     /// The lowest time point the sink still holds a verdict at, which the
     /// progress keeps owed.
     fn pending_floor(&self) -> Option<usize> {

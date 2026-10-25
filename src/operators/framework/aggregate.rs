@@ -175,6 +175,11 @@ impl Sink for Aggregate {
         self.table.release_all(stage);
     }
 
+    /// The aggregates up to `bound` go out.
+    fn release_to(&mut self, stage: &mut OutputStage, bound: usize) {
+        self.table.release(bound, stage);
+    }
+
     fn pending_floor(&self) -> Option<usize> {
         self.table.lowest_pending()
     }

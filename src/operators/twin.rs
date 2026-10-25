@@ -611,6 +611,12 @@ mod tests {
                 assert_twins(TwinOperator::UntilAgg(interval, agg), TwinOperator::UntilAggClosure(interval, agg), 30);
             }
         }
+        for a in [0, 1, 2] {
+            let interval = TimeInterval::new(a, TS::INFINITY);
+            for agg in [AggFunc::Cnt, AggFunc::Sum, AggFunc::Max] {
+                assert_twins(TwinOperator::UntilAgg(interval, agg), TwinOperator::UntilAggClosure(interval, agg), 30);
+            }
+        }
     }
 
     #[test]

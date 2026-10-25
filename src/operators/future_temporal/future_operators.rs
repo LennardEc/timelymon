@@ -3,13 +3,14 @@ use std::ops::Range;
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{FrontierNotificator, Operator};
 use timely::progress::Timestamp;
+#[cfg(test)]
 use crate::building_blocks::progress_data_structures::frontiered_notificator_with_state::NotificatorWithMemory;
 use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleaner::TemporalStateCleanerSpecial;
-use crate::operators::future_temporal::until_due::{file_or_lower_alpha, file_or_lower_beta};
 #[cfg(test)]
-use crate::operators::future_temporal::until_due::dedup_window;
+use crate::operators::future_temporal::until_due::{dedup_window, file_or_lower_alpha, file_or_lower_beta};
 use crate::dataflow_constructor::dataflow_constructor::{MonitorReturn, MonitorStream, TimeStream};
 use crate::operators::aggregation::aggregation::{get_group_by_indices, get_term_index};
+#[cfg(test)]
 use crate::operators::aggregation::table::{AggregationTable, Erosion};
 use crate::types::{OperatorOptions, Valuation, TDataTime, TransmissionRange};
 #[cfg(test)]
@@ -25,19 +26,23 @@ use crate::operators::data_structures::overlap_free_sequences::future_eventually
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::non_temporal_shared_functions::{get_common_variables, split_keys};
 use crate::operators::operator_templates::future_operators_template::FutureOperatorTemplates;
-use crate::operators::due_clean::{DueClean, DueStates, HistoryCut};
-use crate::operators::due_windows::DueWindows;
+use crate::operators::due_clean::DueStates;
 #[cfg(test)]
-use crate::operators::due_windows::OpenHistory;
+use crate::operators::due_clean::{DueClean, HistoryCut};
+#[cfg(test)]
+use crate::operators::due_windows::{DueWindows, OpenHistory};
 #[cfg(test)]
 use crate::operators::future_temporal::eventually_due::{file_or_lower, window_marks};
-use crate::operators::future_temporal::future_shared_functionalities::{safe_cut_off, until_message_selector};
 #[cfg(test)]
-use crate::operators::future_temporal::future_shared_functionalities::{eventually_message_selector, release_cut_off};
+use crate::operators::future_temporal::future_shared_functionalities::{
+    eventually_message_selector, release_cut_off, safe_cut_off, until_message_selector,
+};
 use crate::operators::skipped_sweep::check_skipped_sweep;
 use crate::operators::start_rule::StartRule;
 use crate::operators::temporal_shared_functions::step_selector;
-use crate::core::high_water::{DataInputs, HighWater, TimeInput};
+use crate::core::high_water::{DataInputs, HighWater};
+#[cfg(test)]
+use crate::core::high_water::TimeInput;
 use crate::core::projection::{OutOfRange, Projection};
 use crate::core::run::Run;
 use crate::progress::frontiers::{Frontiers, InputSet, Port};
@@ -46,12 +51,17 @@ use crate::operators::future_temporal::until_family::Until;
 use crate::operators::future_temporal::eventually_family::Eventually;
 use crate::operators::future_temporal::not_until_family::NotUntil;
 use crate::progress::output::OutputStage;
-use crate::progress::owed::{OwedSet, RuleFloor};
+use crate::progress::owed::OwedSet;
+#[cfg(test)]
+use crate::progress::owed::RuleFloor;
 use crate::progress::settled::{SettledView, TimedView, TopRule};
 use crate::progress::time_message::TimeMessage;
 use crate::parser::formula_syntax_tree::{AggFunc, Constant};
+#[cfg(test)]
 use crate::state::agenda::Stale;
-use crate::state::store::{Entry, KeyedStore};
+use crate::state::store::KeyedStore;
+#[cfg(test)]
+use crate::state::store::Entry;
 use crate::timeunits::TimeInterval;
 
 pub trait FutureOperators<'scope, T: Timestamp> {
@@ -101,6 +111,7 @@ pub trait FutureOperators<'scope, T: Timestamp> {
         group_by: Vec<String>,
     ) -> MonitorReturn<'scope, T>;
 
+    #[cfg(test)]
     fn until_agg_closure(
         self,
         rhs_stream: MonitorStream<'scope, T>,
@@ -587,13 +598,11 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         term: String,
         group_by: Vec<String>,
     ) -> MonitorReturn<'scope, TDataTime> {
-        // An unbounded window has no bounded downward reach, so it holds a
-        // min-stamped capability, not an owed set (see `until_agg_closure`).
-        if interval.is_infinite() {
-            return self.until_agg_closure(
-                rhs_stream, time_stream, lhs_attrs, rhs_attrs, interval, options, agg_f, result_var, term, group_by,
-            );
-        }
+        // An unbounded window has no bounded downward reach, so it holds its
+        // capability: it releases up to the keys' lowest gap and advances to it
+        // (`HeldRead::Released`), and releases everything at the end of the
+        // stream; it keeps no agenda.
+        let bounded = !interval.is_infinite();
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
         let rhs_key = Projection::new(rhs_index_location, rhs_attrs.len(), OutOfRange::Skip);
         // tp = ts: the per-time-message sweep and the agenda that steers it
@@ -603,7 +612,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         // order (`Aggregate::order_sensitive`). A timestamp is filed with the
         // due windows after the sweep.
         let sweep = if options.tp_eq_ts() { SweepMode::Identity { check: cfg!(test) } } else { SweepMode::Sweep };
-        let path = TimePath { dated: DatedOrder::AfterWalk, sweep, walk: WalkRule::FullAtZero, agenda: !options.tp_eq_ts() };
+        let path = TimePath { dated: DatedOrder::AfterWalk, sweep, walk: WalkRule::FullAtZero, agenda: bounded && !options.tp_eq_ts() };
         // The due visit runs after the release and before the flush; once
         // every input is at the top, every aggregate still held goes out.
         let end = EndPath { cut_at_ceiling: false, visit: VisitOrder::BeforeFlush, eos: EosGate::Always };
@@ -631,12 +640,16 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                 let due = family.due();
                 // DUAL EROSION: over a settled stretch [s, e] a parked position
                 // is final when its whole window lies at or below e.
-                let window = AggregateWindow::Future { b: interval.get_raw_end() };
+                let window = if bounded { AggregateWindow::Future { b: interval.get_raw_end() } } else { AggregateWindow::Unbounded };
                 let sink = Aggregate::new(agg_f, group_key, term_index, window, false, None);
-                // The owed set is the complement of what the erosion released:
-                // the floor passes a position only in the activation that
-                // emitted its parked verdicts.
-                let progress = RuleFloorProgress::new(capability, interval, Eos::Time, Entitlement::Released);
+                // A bounded window: the owed set is the complement of what the
+                // erosion released, so the floor passes a position only in the
+                // activation that emitted its parked verdicts.
+                let progress = if bounded {
+                    FutureProgress::Floor(RuleFloorProgress::new(capability, interval, Eos::Time, Entitlement::Released))
+                } else {
+                    FutureProgress::Held(HeldProgress::advancing(capability, HeldRead::Released))
+                };
                 let mut op = TemporalOp::new("until_agg", family, due, path, end, obs, sink, progress);
                 move |(time_input, time_frontier), (lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
                     time_input.for_each_time(|time, data| {
@@ -660,8 +673,9 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         (new_attrs, output_stream)
     }
 
-    /// The UNTIL aggregation as one closure for both windows: the operator of an
-    /// unbounded window, and the twin (`operators::twin`) of the bounded one.
+    /// The UNTIL aggregation as one closure for both windows, kept as the twin
+    /// of `until_agg` (`operators::twin`).
+    #[cfg(test)]
     fn until_agg_closure(
         self,
         rhs_stream: MonitorStream<'scope, TDataTime>,

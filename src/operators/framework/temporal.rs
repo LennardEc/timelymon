@@ -82,7 +82,7 @@ impl<F: Family, K: Sink, P: Progress> TemporalOp<F, K, P> {
         let Some(m) = message else {
             return;
         };
-        self.progress.on_time(m.hi);
+        self.progress.on_time(m.lo, m.hi);
         self.clocks.time.name_range(m.lo, m.hi);
         self.clocks.all.name_range(m.lo, m.hi);
         if !self.family.reads_timestamps() {
@@ -179,6 +179,15 @@ impl<F: Family, K: Sink, P: Progress> TemporalOp<F, K, P> {
         }
         self.view.reread(Frontiers { time, data }, F::INPUTS);
         self.sink.release(&mut self.stage, &mut self.obs, time, &self.view, &self.clocks);
+        // A held capability's operator releases up to the keys' gap when it
+        // rose (`HeldRead::Released`).
+        let bound = {
+            let TemporalOp { family, store, progress, view, .. } = self;
+            progress.held_release(view, |tp| family.settled_gap(store, tp))
+        };
+        if let Some(bound) = bound {
+            self.sink.release_to(&mut self.stage, bound);
+        }
         if self.end.visit == VisitOrder::BeforeFlush {
             self.visit();
         }
