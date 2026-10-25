@@ -1134,12 +1134,13 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                 let default_type = decide_default_type(sig[term_index].clone(), agg_f.clone());
                 let result_type = aggregation_result_type(sig[term_index].clone(), &agg_f);
                 if group_by.is_empty() {
-                    let (new_attrs, new_stream) = stream.aggregation_special(
+                    let (new_attrs, new_stream) = stream.aggregation(
                         self.broadcast_time_stream(),
                         attrs.clone(),
                         result_var,
                         agg_f,
                         term_var,
+                        group_by,
                         default_type,
                         &options,
                     );
@@ -1148,17 +1149,16 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                     let group_by_indices = get_group_by_indices(&attrs, &group_by);
                     let mut new_sig = split_keys(sig.clone(), &group_by_indices).0;
                     new_sig.insert(0, result_type);
-                    let (new_attrs, new_stream) = stream
-                        .distribute_agg(RHS, &vec![], &attrs, &group_by)
-                        .aggregation(
-                            self.broadcast_time_stream(),
-                            attrs.clone(),
-                            result_var,
-                            agg_f,
-                            term_var,
-                            group_by,
-                            &options,
-                        );
+                    let (new_attrs, new_stream) = stream.aggregation(
+                        self.broadcast_time_stream(),
+                        attrs.clone(),
+                        result_var,
+                        agg_f,
+                        term_var,
+                        group_by,
+                        default_type,
+                        &options,
+                    );
                     (new_sig, new_attrs, new_stream)
                 }
             }

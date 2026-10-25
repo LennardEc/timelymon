@@ -22,10 +22,11 @@ use crate::operators::support::support_operators::{
     owned_ranges, time_segment_length, SupportOperators,
 };
 use crate::parser::formula_syntax_tree::{AggFunc, Constant};
+use crate::types::DistributeSide::RHS;
 use crate::types::{OperatorOptions, TDataTime, TransmissionRange, TransmissionType, Valuation};
 
 /// Bucket size of the time-segment partitioning of the ungrouped aggregation,
-/// see `aggregation_special`.
+/// see `ungrouped`.
 const TIME_SEGMENT_BUCKET: usize = 25;
 
 /// What an aggregation keeps of its operand: the contributions so far, from
@@ -346,6 +347,8 @@ fn release_by_runs<'scope, A: AggregationState + 'static>(
 }
 
 pub trait AggregationOperators<'scope, T: Timestamp> {
+    /// `var <- agg_f term; group_by` over the stream: grouped, or with no
+    /// group-by one aggregate per time point, `default` where nothing holds.
     fn aggregation(
         self,
         time_stream: TimeStream<'scope, T>,
@@ -354,16 +357,7 @@ pub trait AggregationOperators<'scope, T: Timestamp> {
         agg_f: AggFunc,
         term: String,
         group_by: Vec<String>,
-        options: &OperatorOptions,
-    ) -> MonitorReturn<'scope, T>;
-    fn aggregation_special(
-        self,
-        time_stream: TimeStream<'scope, T>,
-        attrs: Vec<String>,
-        var: String,
-        agg_f: AggFunc,
-        term: String,
-        term_type: Constant,
+        default: Constant,
         options: &OperatorOptions,
     ) -> MonitorReturn<'scope, T>;
 }
@@ -377,195 +371,147 @@ impl<'scope> AggregationOperators<'scope, TDataTime> for MonitorStream<'scope, T
         agg_f: AggFunc,
         term: String,
         group_by: Vec<String>,
-        options: &OperatorOptions,
-    ) -> MonitorReturn<'scope, TDataTime> {
-        let group_by_indices = get_group_by_indices(&attrs, &group_by);
-        let term_index = get_term_index(&attrs, term).unwrap();
-        let group = Projection::new(group_by_indices.clone(), attrs.len(), OutOfRange::Panic);
-
-        let mut new_attrs = split_keys(attrs, &group_by_indices).0;
-        new_attrs.insert(0, var);
-
-        let mut state = Grouped::new(agg_f, group, term_index);
-        // Under --tp-eq-ts every worker releases its groups.
-        if options.lookup().tp_eq_ts() {
-            return (new_attrs, release_by_runs(self, time_stream, "Aggregation", true, state));
-        }
-
-        // The time points of an operand message (`notify_at_time_points`).
-        let mut tps: Vec<usize> = Vec::new();
-        let output = self.binary_notify(
-            time_stream,
-            Pipeline,
-            Pipeline,
-            "Aggregation",
-            None,
-            move |input, time_input, output, notificator| {
-                time_input.for_each(|time, _| {
-                    notificator.notify_at(time.delayed(&time.time(), 0));
-                });
-
-                input.for_each(|time, data| {
-                    for (tuple, ranges) in data.drain(..) {
-                        tps.extend(ranges.iter().flat_map(|r| r.start()..=r.end()));
-                        state.insert(tuple, ranges);
-                    }
-                    notificator.notify_at(time.delayed(&time.time(), 0));
-                    notify_at_time_points(&time, &mut tps, |cap| notificator.notify_at(cap));
-                });
-
-                // The settled PREFIX, which is not what the notifications say.
-                //
-                // Release EACH settled time-point at its OWN capability. A
-                // FrontierNotificator delivers a notification exactly when the
-                // frontier passes that time, so every delivered `tp` is settled
-                // -- INCLUDING an island above a still-live gap. The old code
-                // took the highest delivered notification, clamped it to the
-                // scalar frontier FLOOR, and released a prefix up to there,
-                // which dropped every settled island above a straggler (a bare
-                // aggregation withheld all its verdicts above a gap, forever).
-                //
-                // The clamp existed to stop a prefix release from sweeping in a
-                // live intermediate time-point (the interval order makes
-                // distinct tps incomparable, so a notification at 5 can arrive
-                // while 3 is live). Releasing per delivered tp with
-                // `release_range(tp, tp)` removes that hazard at the source: it
-                // touches only the one settled point, never a range, so a live
-                // tp is never swept. This keeps the per-TIME-POINT semantics --
-                // unlike routing through `ONCE [0,0]`, which is a TIMESTAMP
-                // window and over-counts on ts ties.
-                while let Some((cap, _)) = notificator.next() {
-                    if let TDataTime::TimePoint(tp) = cap.time().clone() {
-                        let mut res = OutputStage::default();
-                        state.release_range(tp, tp, &mut res);
-                        if !res.is_empty() {
-                            let mut send_result = res
-                                .drain()
-                                .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                            output.session(&cap).give_container(&mut send_result);
-                        }
-                    }
-                }
-            },
-        );
-        (new_attrs, output)
-    }
-
-    fn aggregation_special(
-        self,
-        time_stream: TimeStream<'scope, TDataTime>,
-        attrs: Vec<String>,
-        var: String,
-        agg_f: AggFunc,
-        term: String,
         default: Constant,
         options: &OperatorOptions,
     ) -> MonitorReturn<'scope, TDataTime> {
-        let term_index = get_term_index(&attrs, term.clone()).unwrap();
-        let mut state = Ungrouped { seqs: NoGroupAggregationSeqs::init(default, agg_f.clone()), term_index };
-
-        // An ungrouped aggregate at time-point i depends only on the
-        // satisfactions at i, so the operator partitions on TIME rather than
-        // pinning everything to one worker: `partition_hashing` deals global
-        // time-point segments out round-robin, and the owner of a segment
-        // receives every contribution to it and computes its aggregates whole.
-        // No partial results and no combine step, for every function, MED
-        // included. The time stream must be the broadcast one: every worker
-        // needs a notification at every time-point, or a segment without
-        // contributions would never release its default values.
-        let peers = self.scope().peers();
-        let index = self.scope().index();
-
-        // Under --tp-eq-ts one worker owns the whole aggregation: it receives
-        // every contribution and releases every time point of the trace, its
-        // default value included, by runs; the others release nothing.
-        if options.lookup().tp_eq_ts() {
-            let input = if peers > 1 { self.exchange(|_| 0) } else { self };
-            return (vec![var], release_by_runs(input, time_stream, "Aggregation Special", index == 0, state));
+        let term_index = get_term_index(&attrs, term).unwrap();
+        if group_by.is_empty() {
+            return (vec![var], ungrouped(self, time_stream, agg_f, term_index, default, options));
         }
+        let group_by_indices = get_group_by_indices(&attrs, &group_by);
+        let group = Projection::new(group_by_indices.clone(), attrs.len(), OutOfRange::Panic);
+        let input = self.distribute_agg(RHS, &vec![], &attrs, &group_by);
+        let mut new_attrs = split_keys(attrs, &group_by_indices).0;
+        new_attrs.insert(0, var);
 
-        let segment_length = time_segment_length(TIME_SEGMENT_BUCKET);
-        // A single worker owns every segment: skip the routing stage and the
-        // ownership filter, which would only cost a per-tuple allocation.
-        let input = if peers > 1 {
-            self.partition_hashing(TIME_SEGMENT_BUCKET)
-        } else {
-            self
-        };
-
-        // The time points of an operand message (`notify_at_time_points`).
-        let mut tps: Vec<usize> = Vec::new();
-        let output = input.binary_notify(
-            time_stream,
-            Pipeline,
-            Pipeline,
-            "Aggregation Special",
-            None,
-            move |input, time_input, output, notificator| {
-                time_input.for_each(|time, _| {
-                    notificator.notify_at(time.delayed(&time.time(), 0));
-                });
-
-                input.for_each(|time, data| {
-                    for (tuple, ranges) in data.drain(..) {
-                        tps.extend(ranges.iter().flat_map(|r| r.start()..=r.end()));
-                        state.insert(tuple, ranges);
-                    }
-                    notificator.notify_at(time.delayed(&time.time(), 0));
-                    notify_at_time_points(&time, &mut tps, |cap| notificator.notify_at(cap));
-                });
-
-                // Release EACH settled time-point at its OWN capability, the same
-                // rule the grouped twin uses.
-                //
-                // A notification at `tp` fires when nothing in the frontier is
-                // `<= TimePoint(tp)`, and under the interval order that is a claim
-                // about `tp` ALONE: distinct time-points are incomparable, so a
-                // frontier of `{TimePoint(3), TimePoint(7)}` delivers a
-                // notification at 5 while 3 is still live. Every delivered `tp` is
-                // therefore settled, ISLANDS INCLUDED.
-                //
-                // The previous code took the highest delivered notification and
-                // clamped it to the scalar frontier floor, then prefix-released.
-                // Three faults compounded: `highest_tp` was per-activation, the
-                // `next()` loop CONSUMED every delivered notification, and the
-                // clamp collapsed to `None` whenever the floor sat at 0
-                // (`0usize.checked_sub(1)` is `None`), so the consumed
-                // notifications were destroyed and nothing was released -- with no
-                // EOS branch behind it, permanently. Measured on the streamed
-                // straggler fixture: 1 verdict line against 73 in dense mode.
-                //
-                // `release_range(tp, tp)` touches only the one settled point, never
-                // a range, so a live intermediate tp is never swept -- which is the
-                // hazard the clamp existed to prevent.
-                while let Some((cap, _)) = notificator.next() {
-                    if let TDataTime::TimePoint(tp) = cap.time().clone() {
-                        let mut res = OutputStage::default();
-                        state.release_range(tp, tp, &mut res);
-                        // Every worker is notified at every time-point, since the
-                        // time stream is broadcast, and releases it to evict its
-                        // state; but contributions only ever reach a time-point's
-                        // owner. Emit only the owned part, or every other worker
-                        // would report its default beside the owner's value.
-                        let mut send_result = res
-                            .drain()
-                            .filter_map(|(val, ranges)| {
-                                if peers == 1 {
-                                    return Some((val, ranges));
-                                }
-                                let owned = owned_ranges(ranges, segment_length, peers, index);
-                                (!owned.is_empty()).then_some((val, owned))
-                            })
-                            .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                        if !send_result.is_empty() {
-                            output.session(&cap).give_container(&mut send_result);
-                        }
-                    }
-                }
-            },
-        );
-        (vec![var], output)
+        let state = Grouped::new(agg_f, group, term_index);
+        // Under --tp-eq-ts every worker releases its groups.
+        if options.lookup().tp_eq_ts() {
+            return (new_attrs, release_by_runs(input, time_stream, "Aggregation", true, state));
+        }
+        (new_attrs, release_by_notifications(input, time_stream, "Aggregation", state, None))
     }
+}
+
+/// The aggregation with no group-by: one aggregate per time point, `default`
+/// where nothing holds.
+///
+/// An ungrouped aggregate at time-point i depends only on the satisfactions
+/// at i, so the operator partitions on TIME rather than pinning everything to
+/// one worker: `partition_hashing` deals global time-point segments out
+/// round-robin, and the owner of a segment receives every contribution to it
+/// and computes its aggregates whole. No partial results and no combine step,
+/// for every function, MED included. The time stream must be the broadcast
+/// one: every worker needs a notification at every time-point, or a segment
+/// without contributions would never release its default values.
+fn ungrouped<'scope>(
+    operand: MonitorStream<'scope, TDataTime>,
+    time_stream: TimeStream<'scope, TDataTime>,
+    agg_f: AggFunc,
+    term_index: usize,
+    default: Constant,
+    options: &OperatorOptions,
+) -> MonitorStream<'scope, TDataTime> {
+    let state = Ungrouped { seqs: NoGroupAggregationSeqs::init(default, agg_f.clone()), term_index };
+    let peers = operand.scope().peers();
+    let index = operand.scope().index();
+
+    // Under --tp-eq-ts one worker owns the whole aggregation: it receives
+    // every contribution and releases every time point of the trace, its
+    // default value included, by runs; the others release nothing.
+    if options.lookup().tp_eq_ts() {
+        let input = if peers > 1 { operand.exchange(|_| 0) } else { operand };
+        return release_by_runs(input, time_stream, "Aggregation Special", index == 0, state);
+    }
+
+    // A single worker owns every segment: skip the routing stage and the
+    // ownership filter, which would only cost a per-tuple allocation.
+    if peers == 1 {
+        return release_by_notifications(operand, time_stream, "Aggregation Special", state, None);
+    }
+    let owner = Owner { segment_length: time_segment_length(TIME_SEGMENT_BUCKET), peers, index };
+    release_by_notifications(operand.partition_hashing(TIME_SEGMENT_BUCKET), time_stream, "Aggregation Special", state, Some(owner))
+}
+
+/// The time segments a worker owns, of the time partitioning of the
+/// ungrouped aggregation.
+struct Owner {
+    segment_length: usize,
+    peers: usize,
+    index: usize,
+}
+
+/// Without `--tp-eq-ts`: the aggregation `state` of `operand`, releasing EACH
+/// settled time-point at its OWN capability, at a notification there (the
+/// time message of a time point, or the operand's batches for one without a
+/// timestamp, `notify_at_time_points`). With `owner`, only the parts of the
+/// aggregates in the time segments the worker owns go out.
+///
+/// A notification at `tp` fires when nothing in the frontier is
+/// `<= TimePoint(tp)`, and under the interval order that is a claim about
+/// `tp` ALONE: distinct time-points are incomparable, so a frontier of
+/// `{TimePoint(3), TimePoint(7)}` delivers a notification at 5 while 3 is
+/// still live. Every delivered `tp` is therefore settled, ISLANDS INCLUDED.
+///
+/// The old code took the highest delivered notification, clamped it to the
+/// scalar frontier FLOOR, and released a prefix up to there, which dropped
+/// every settled island above a straggler (a bare aggregation withheld all
+/// its verdicts above a gap, forever); the ungrouped one also consumed every
+/// delivered notification and, with the floor at 0, released nothing at all
+/// (measured on the streamed straggler fixture: 1 verdict line against 73 in
+/// dense mode). The clamp existed to stop a prefix release from sweeping in a
+/// live intermediate time-point. `release_range(tp, tp)` touches only the
+/// one settled point, never a range, so a live tp is never swept. This keeps
+/// the per-TIME-POINT semantics -- unlike routing through `ONCE [0,0]`, which
+/// is a TIMESTAMP window and over-counts on ts ties.
+fn release_by_notifications<'scope, A: AggregationState + 'static>(
+    operand: MonitorStream<'scope, TDataTime>,
+    time_stream: TimeStream<'scope, TDataTime>,
+    name: &str,
+    mut state: A,
+    owner: Option<Owner>,
+) -> MonitorStream<'scope, TDataTime> {
+    // The time points of an operand message (`notify_at_time_points`).
+    let mut tps: Vec<usize> = Vec::new();
+    operand.binary_notify(time_stream, Pipeline, Pipeline, name, None, move |input, time_input, output, notificator| {
+        time_input.for_each(|time, _| {
+            notificator.notify_at(time.delayed(&time.time(), 0));
+        });
+
+        input.for_each(|time, data| {
+            for (tuple, ranges) in data.drain(..) {
+                tps.extend(ranges.iter().flat_map(|r| r.start()..=r.end()));
+                state.insert(tuple, ranges);
+            }
+            notificator.notify_at(time.delayed(&time.time(), 0));
+            notify_at_time_points(&time, &mut tps, |cap| notificator.notify_at(cap));
+        });
+
+        while let Some((cap, _)) = notificator.next() {
+            if let TDataTime::TimePoint(tp) = cap.time().clone() {
+                let mut res = OutputStage::default();
+                state.release_range(tp, tp, &mut res);
+                // Every worker is notified at every time-point, since the time
+                // stream is broadcast, and releases it to evict its state; but
+                // contributions only ever reach a time-point's owner. Emit only
+                // the owned part, or every other worker would report its
+                // default beside the owner's value.
+                let mut send_result: Vec<TransmissionType> = match &owner {
+                    None => res.drain().collect(),
+                    Some(Owner { segment_length, peers, index }) => res
+                        .drain()
+                        .filter_map(|(val, ranges)| {
+                            let owned = owned_ranges(ranges, *segment_length, *peers, *index);
+                            (!owned.is_empty()).then_some((val, owned))
+                        })
+                        .collect(),
+                };
+                if !send_result.is_empty() {
+                    output.session(&cap).give_container(&mut send_result);
+                }
+            }
+        }
+    })
 }
 
 pub(crate) fn get_group_by_indices(attrs: &Vec<String>, group_by: &Vec<String>) -> Vec<usize> {
