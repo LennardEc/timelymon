@@ -1,6 +1,7 @@
-//! Twin runs: an operator and its twin (the closure it replaces, kept under
-//! `cfg(test)`) fed the same script, wired as the dataflow constructor wires
-//! them, so that the two can be compared message by message.
+//! Twin runs: an operator and its twin (another implementation of it, such as
+//! the closure an unbounded window still runs on) fed the same script, wired
+//! as the dataflow constructor wires them, so that the two can be compared
+//! message by message.
 //!
 //! A script is a sequence of steps (a timestamp, a fact on a data port, the
 //! completion of a prefix of time points), each followed by some worker steps;
@@ -58,32 +59,20 @@ pub(crate) enum TwinOperator {
     OnceInfinite(TimeInterval),
     /// `x SINCE interval x`: the alpha and the beta port.
     SinceFinite(TimeInterval),
-    /// The closure `since_finite` replaced.
-    SinceFiniteLegacy(TimeInterval),
     /// `x SINCE interval x` with an unbounded interval.
     SinceInfinite(TimeInterval),
-    /// The closure `since_infinite` replaced.
-    SinceInfiniteLegacy(TimeInterval),
     /// `(NOT x) SINCE interval x`: the alpha and the beta port.
     NotSince(TimeInterval),
-    /// The closure `neg_since` replaced.
-    NotSinceLegacy(TimeInterval),
     /// `(NOT x) UNTIL interval x`, bounded: the alpha and the beta port.
     NotUntil(TimeInterval),
     /// The closure the bounded `neg_until` replaced.
     NotUntilClosure(TimeInterval),
     /// `EVENTUALLY interval x`, bounded: one data port (alpha).
     EventuallyFinite(TimeInterval),
-    /// The closure `eventually_finite` replaced.
-    EventuallyFiniteLegacy(TimeInterval),
     /// `AGG x; (x SINCE interval x)`: the alpha and the beta port.
     SinceAgg(TimeInterval, AggFunc),
-    /// The closure `since_agg` replaced.
-    SinceAggLegacy(TimeInterval, AggFunc),
     /// `AGG x; ONCE interval x`: one data port (alpha).
     OnceAgg(TimeInterval, AggFunc),
-    /// The closure `once_agg` replaced.
-    OnceAggLegacy(TimeInterval, AggFunc),
     /// `AGG x; (x UNTIL interval x)`: the alpha and the beta port.
     UntilAgg(TimeInterval, AggFunc),
     /// The closure the bounded `until_agg` replaced.
@@ -94,32 +83,18 @@ pub(crate) enum TwinOperator {
     EventuallyAggClosure(TimeInterval, AggFunc),
     /// `x AND NOT x`, the keyed store: the alpha and the beta port.
     AntiJoin,
-    /// The closure `anti_join` replaced.
-    AntiJoinLegacy,
     /// `x AND NOT x`, both halves of a key in one entry.
     AntiJoinEqual,
-    /// The closure `anti_join_equal_attrs` replaced.
-    AntiJoinEqualLegacy,
     /// `x AND NOT x` on a LETPAST cycle, the keyed store, wired off a loop.
     AntiJoinLetPast,
-    /// The closure `anti_join_let_past` replaced.
-    AntiJoinLetPastLegacy,
     /// `x AND NOT x` on a LETPAST cycle, the paired store, wired off a loop.
     AntiJoinEqualLetPast,
-    /// The closure `anti_join_equal_attrs_let_past` replaced.
-    AntiJoinEqualLetPastLegacy,
     /// `x AND y`, no shared variable: the alpha and the beta port.
     CrossProduct,
-    /// The closure `cross_product` replaced.
-    CrossProductLegacy,
     /// `x AND y` on a LETPAST cycle, wired off a loop.
     CrossProductLetPast,
-    /// The closure `cross_product_let_past` replaced.
-    CrossProductLetPastLegacy,
     /// `x UNTIL interval x`, bounded: the alpha and the beta port.
     UntilFinite(TimeInterval),
-    /// The closure `until_finite` replaced.
-    UntilFiniteLegacy(TimeInterval),
 }
 
 impl TwinOperator {
@@ -129,39 +104,28 @@ impl TwinOperator {
             TwinOperator::OnceFinite(_)
             | TwinOperator::OnceInfinite(_)
             | TwinOperator::OnceAgg(..)
-            | TwinOperator::OnceAggLegacy(..)
             | TwinOperator::EventuallyAgg(..)
             | TwinOperator::EventuallyAggClosure(..)
             => &[Port::Alpha],
             TwinOperator::SinceFinite(_)
-            | TwinOperator::SinceFiniteLegacy(_)
             | TwinOperator::SinceInfinite(_)
-            | TwinOperator::SinceInfiniteLegacy(_)
             | TwinOperator::NotSince(_)
-            | TwinOperator::NotSinceLegacy(_)
             | TwinOperator::NotUntil(_)
             | TwinOperator::NotUntilClosure(_)
             | TwinOperator::SinceAgg(..)
-            | TwinOperator::SinceAggLegacy(..)
             | TwinOperator::UntilAgg(..)
             | TwinOperator::UntilAggClosure(..)
             | TwinOperator::AntiJoin
-            | TwinOperator::AntiJoinLegacy
             | TwinOperator::AntiJoinEqual
-            | TwinOperator::AntiJoinEqualLegacy
             | TwinOperator::AntiJoinLetPast
-            | TwinOperator::AntiJoinLetPastLegacy
             | TwinOperator::AntiJoinEqualLetPast
-            | TwinOperator::AntiJoinEqualLetPastLegacy
             | TwinOperator::CrossProduct
-            | TwinOperator::CrossProductLegacy
             | TwinOperator::CrossProductLetPast
-            | TwinOperator::CrossProductLetPastLegacy
             | TwinOperator::UntilFinite(_)
-            | TwinOperator::UntilFiniteLegacy(_) => {
+            => {
                 &[Port::Alpha, Port::Beta]
             }
-            TwinOperator::EventuallyFinite(_) | TwinOperator::EventuallyFiniteLegacy(_) => &[Port::Alpha],
+            TwinOperator::EventuallyFinite(_) => &[Port::Alpha],
         }
     }
 }
@@ -218,13 +182,6 @@ pub(crate) fn run_twin(op: TwinOperator, script: &[(TwinStep, usize)], workers: 
                             beta_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &attrs, &attrs);
                         alpha.since_finite(beta, time_stream.broadcast(), &attrs, &attrs, interval, default_options()).1
                     }
-                    TwinOperator::SinceFiniteLegacy(interval) => {
-                        let alpha =
-                            alpha_stream.distribute(LHS, Temporal, DistributeOperatorType::Other, &attrs, &attrs);
-                        let beta =
-                            beta_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &attrs, &attrs);
-                        alpha.since_finite_legacy(beta, time_stream.broadcast(), &attrs, &attrs, interval, default_options()).1
-                    }
                     TwinOperator::SinceInfinite(interval) => {
                         let alpha =
                             alpha_stream.distribute(LHS, Temporal, DistributeOperatorType::Other, &attrs, &attrs);
@@ -232,26 +189,12 @@ pub(crate) fn run_twin(op: TwinOperator, script: &[(TwinStep, usize)], workers: 
                             beta_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &attrs, &attrs);
                         alpha.since_infinite(beta, time_stream.broadcast(), &attrs, &attrs, interval, default_options()).1
                     }
-                    TwinOperator::SinceInfiniteLegacy(interval) => {
-                        let alpha =
-                            alpha_stream.distribute(LHS, Temporal, DistributeOperatorType::Other, &attrs, &attrs);
-                        let beta =
-                            beta_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &attrs, &attrs);
-                        alpha.since_infinite_legacy(beta, time_stream.broadcast(), &attrs, &attrs, interval, default_options()).1
-                    }
                     TwinOperator::NotSince(interval) => {
                         let alpha =
                             alpha_stream.distribute(LHS, Temporal, DistributeOperatorType::Other, &attrs, &attrs);
                         let beta =
                             beta_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &attrs, &attrs);
                         alpha.neg_since(beta, time_stream.broadcast(), &attrs, &attrs, interval, default_options()).1
-                    }
-                    TwinOperator::NotSinceLegacy(interval) => {
-                        let alpha =
-                            alpha_stream.distribute(LHS, Temporal, DistributeOperatorType::Other, &attrs, &attrs);
-                        let beta =
-                            beta_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &attrs, &attrs);
-                        alpha.neg_since_legacy(beta, time_stream.broadcast(), &attrs, &attrs, interval, default_options()).1
                     }
                     TwinOperator::NotUntil(interval) => {
                         let alpha =
@@ -275,25 +218,11 @@ pub(crate) fn run_twin(op: TwinOperator, script: &[(TwinStep, usize)], workers: 
                             .since_agg(beta, time_stream.broadcast(), &attrs, &attrs, interval, default_options(), agg, r, x, vec![])
                             .1
                     }
-                    TwinOperator::SinceAggLegacy(interval, agg) => {
-                        let alpha = alpha_stream.distribute_agg(LHS, &attrs, &attrs, &vec![]);
-                        let beta = beta_stream.distribute_agg(RHS, &attrs, &attrs, &vec![]);
-                        let (r, x) = ("r".to_string(), "x".to_string());
-                        alpha
-                            .since_agg_legacy(beta, time_stream.broadcast(), &attrs, &attrs, interval, default_options(), agg, r, x, vec![])
-                            .1
-                    }
                     TwinOperator::OnceAgg(interval, agg) => {
                         let alpha = alpha_stream.distribute_agg(RHS, &vec![], &attrs, &vec![]);
                         drop(beta_stream);
                         let (r, x) = ("r".to_string(), "x".to_string());
                         alpha.once_agg(time_stream.broadcast(), &attrs, interval, default_options(), agg, r, x, vec![]).1
-                    }
-                    TwinOperator::OnceAggLegacy(interval, agg) => {
-                        let alpha = alpha_stream.distribute_agg(RHS, &vec![], &attrs, &vec![]);
-                        drop(beta_stream);
-                        let (r, x) = ("r".to_string(), "x".to_string());
-                        alpha.once_agg_legacy(time_stream.broadcast(), &attrs, interval, default_options(), agg, r, x, vec![]).1
                     }
                     TwinOperator::UntilAgg(interval, agg) => {
                         let alpha = alpha_stream.distribute_agg(LHS, &attrs, &attrs, &vec![]);
@@ -332,15 +261,6 @@ pub(crate) fn run_twin(op: TwinOperator, script: &[(TwinStep, usize)], workers: 
                         drop(time_stream);
                         alpha.anti_join(beta, &attrs, &attrs, default_options()).1
                     }
-                    TwinOperator::AntiJoinLegacy => {
-                        let alpha =
-                            alpha_stream.distribute(LHS, Relational, DistributeOperatorType::AntiJoin, &attrs, &attrs);
-                        let beta =
-                            beta_stream.distribute(RHS, Relational, DistributeOperatorType::AntiJoin, &attrs, &attrs);
-                        // The time input is not read; it only closes.
-                        drop(time_stream);
-                        alpha.anti_join_legacy(beta, &attrs, &attrs, default_options()).1
-                    }
                     TwinOperator::AntiJoinEqual => {
                         let alpha =
                             alpha_stream.distribute(LHS, Relational, DistributeOperatorType::AntiJoin, &attrs, &attrs);
@@ -350,28 +270,12 @@ pub(crate) fn run_twin(op: TwinOperator, script: &[(TwinStep, usize)], workers: 
                         drop(time_stream);
                         alpha.anti_join_equal_attrs(beta, &attrs, default_options()).1
                     }
-                    TwinOperator::AntiJoinEqualLegacy => {
-                        let alpha =
-                            alpha_stream.distribute(LHS, Relational, DistributeOperatorType::AntiJoin, &attrs, &attrs);
-                        let beta =
-                            beta_stream.distribute(RHS, Relational, DistributeOperatorType::AntiJoin, &attrs, &attrs);
-                        // The time input is not read; it only closes.
-                        drop(time_stream);
-                        alpha.anti_join_equal_attrs_legacy(beta, &attrs, default_options()).1
-                    }
                     TwinOperator::AntiJoinLetPast => {
                         let alpha =
                             alpha_stream.distribute(LHS, Relational, DistributeOperatorType::AntiJoin, &attrs, &attrs);
                         let beta =
                             beta_stream.distribute(RHS, Relational, DistributeOperatorType::AntiJoin, &attrs, &attrs);
                         alpha.anti_join_let_past(beta, time_stream.broadcast(), &attrs, &attrs, default_options()).1
-                    }
-                    TwinOperator::AntiJoinLetPastLegacy => {
-                        let alpha =
-                            alpha_stream.distribute(LHS, Relational, DistributeOperatorType::AntiJoin, &attrs, &attrs);
-                        let beta =
-                            beta_stream.distribute(RHS, Relational, DistributeOperatorType::AntiJoin, &attrs, &attrs);
-                        alpha.anti_join_let_past_legacy(beta, time_stream.broadcast(), &attrs, &attrs, default_options()).1
                     }
                     TwinOperator::AntiJoinEqualLetPast => {
                         let alpha =
@@ -380,32 +284,15 @@ pub(crate) fn run_twin(op: TwinOperator, script: &[(TwinStep, usize)], workers: 
                             beta_stream.distribute(RHS, Relational, DistributeOperatorType::AntiJoin, &attrs, &attrs);
                         alpha.anti_join_equal_attrs_let_past(beta, time_stream.broadcast(), &attrs, default_options()).1
                     }
-                    TwinOperator::AntiJoinEqualLetPastLegacy => {
-                        let alpha =
-                            alpha_stream.distribute(LHS, Relational, DistributeOperatorType::AntiJoin, &attrs, &attrs);
-                        let beta =
-                            beta_stream.distribute(RHS, Relational, DistributeOperatorType::AntiJoin, &attrs, &attrs);
-                        alpha.anti_join_equal_attrs_let_past_legacy(beta, time_stream.broadcast(), &attrs, default_options()).1
-                    }
                     TwinOperator::CrossProduct => {
                         let (alpha, beta) = (alpha_stream.partition_hashing(25), beta_stream.partition_hashing(25));
                         // The time input is not read; it only closes.
                         drop(time_stream);
                         alpha.cross_product(beta, &attrs, &vec!["y".to_string()]).1
                     }
-                    TwinOperator::CrossProductLegacy => {
-                        let (alpha, beta) = (alpha_stream.partition_hashing(25), beta_stream.partition_hashing(25));
-                        // The time input is not read; it only closes.
-                        drop(time_stream);
-                        alpha.cross_product_legacy(beta, &attrs, &vec!["y".to_string()]).1
-                    }
                     TwinOperator::CrossProductLetPast => {
                         let (alpha, beta) = (alpha_stream.partition_hashing(25), beta_stream.partition_hashing(25));
                         alpha.cross_product_let_past(beta, time_stream.broadcast(), &attrs, &vec!["y".to_string()]).1
-                    }
-                    TwinOperator::CrossProductLetPastLegacy => {
-                        let (alpha, beta) = (alpha_stream.partition_hashing(25), beta_stream.partition_hashing(25));
-                        alpha.cross_product_let_past_legacy(beta, time_stream.broadcast(), &attrs, &vec!["y".to_string()]).1
                     }
                     TwinOperator::UntilFinite(interval) => {
                         let alpha =
@@ -414,26 +301,11 @@ pub(crate) fn run_twin(op: TwinOperator, script: &[(TwinStep, usize)], workers: 
                             beta_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &attrs, &attrs);
                         alpha.until_finite(beta, time_stream.broadcast(), &attrs, &attrs, interval, default_options()).1
                     }
-                    TwinOperator::UntilFiniteLegacy(interval) => {
-                        let alpha =
-                            alpha_stream.distribute(LHS, Temporal, DistributeOperatorType::Other, &attrs, &attrs);
-                        let beta =
-                            beta_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &attrs, &attrs);
-                        alpha
-                            .until_finite_legacy(beta, time_stream.broadcast(), &attrs, &attrs, interval, default_options())
-                            .1
-                    }
                     TwinOperator::EventuallyFinite(interval) => {
                         let alpha =
                             alpha_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &vec![], &attrs);
                         drop(beta_stream);
                         alpha.eventually_finite(time_stream.broadcast(), &attrs, interval, default_options()).1
-                    }
-                    TwinOperator::EventuallyFiniteLegacy(interval) => {
-                        let alpha =
-                            alpha_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &vec![], &attrs);
-                        drop(beta_stream);
-                        alpha.eventually_finite_legacy(time_stream.broadcast(), &attrs, interval, default_options()).1
                     }
                 };
                 let (probe, _out) =
@@ -634,12 +506,29 @@ mod tests {
     use super::*;
     use crate::timeunits::TS;
 
-    fn operators() -> [TwinOperator; 4] {
-        [
+    /// Every operator the harness drives, each with one window.
+    fn operators() -> Vec<TwinOperator> {
+        let bounded = TimeInterval::new(1, TS::new(3));
+        vec![
             TwinOperator::OnceFinite(TimeInterval::new(0, TS::new(2))),
-            TwinOperator::OnceFinite(TimeInterval::new(1, TS::new(3))),
+            TwinOperator::OnceFinite(bounded),
             TwinOperator::OnceInfinite(TimeInterval::new(2, TS::INFINITY)),
             TwinOperator::SinceFinite(TimeInterval::new(0, TS::new(3))),
+            TwinOperator::SinceInfinite(TimeInterval::new(2, TS::INFINITY)),
+            TwinOperator::NotSince(bounded),
+            TwinOperator::NotUntil(bounded),
+            TwinOperator::EventuallyFinite(bounded),
+            TwinOperator::UntilFinite(bounded),
+            TwinOperator::SinceAgg(bounded, AggFunc::Sum),
+            TwinOperator::OnceAgg(bounded, AggFunc::Sum),
+            TwinOperator::UntilAgg(bounded, AggFunc::Sum),
+            TwinOperator::EventuallyAgg(bounded, AggFunc::Sum),
+            TwinOperator::AntiJoin,
+            TwinOperator::AntiJoinEqual,
+            TwinOperator::AntiJoinLetPast,
+            TwinOperator::AntiJoinEqualLetPast,
+            TwinOperator::CrossProduct,
+            TwinOperator::CrossProductLetPast,
         ]
     }
 
@@ -686,83 +575,10 @@ mod tests {
     }
 
     #[test]
-    fn eventually_finite_matches_its_twin() {
-        for (a, b) in [(0, 0), (0, 2), (1, 3), (2, 5)] {
-            let interval = TimeInterval::new(a, TS::new(b));
-            assert_twins(TwinOperator::EventuallyFinite(interval), TwinOperator::EventuallyFiniteLegacy(interval), 40);
-        }
-    }
-
-    #[test]
-    fn until_finite_matches_its_twin() {
-        for (a, b) in [(0, 0), (0, 2), (1, 3), (2, 5)] {
-            let interval = TimeInterval::new(a, TS::new(b));
-            assert_twins(TwinOperator::UntilFinite(interval), TwinOperator::UntilFiniteLegacy(interval), 40);
-        }
-    }
-
-    #[test]
-    fn since_finite_matches_its_twin() {
-        for (a, b) in [(0, 0), (0, 2), (1, 3), (2, 5)] {
-            let interval = TimeInterval::new(a, TS::new(b));
-            assert_twins(TwinOperator::SinceFinite(interval), TwinOperator::SinceFiniteLegacy(interval), 40);
-        }
-    }
-
-    #[test]
-    fn since_infinite_matches_its_twin() {
-        for a in [0, 2] {
-            let interval = TimeInterval::new(a, TS::INFINITY);
-            assert_twins(TwinOperator::SinceInfinite(interval), TwinOperator::SinceInfiniteLegacy(interval), 40);
-        }
-    }
-
-    #[test]
-    fn neg_since_matches_its_twin() {
-        for (a, b) in [(0, 0), (0, 2), (1, 3), (2, 5)] {
-            let interval = TimeInterval::new(a, TS::new(b));
-            assert_twins(TwinOperator::NotSince(interval), TwinOperator::NotSinceLegacy(interval), 40);
-        }
-        for a in [0, 2] {
-            let interval = TimeInterval::new(a, TS::INFINITY);
-            assert_twins(TwinOperator::NotSince(interval), TwinOperator::NotSinceLegacy(interval), 40);
-        }
-    }
-
-    #[test]
     fn neg_until_matches_its_twin() {
         for (a, b) in [(0, 0), (0, 2), (1, 3), (2, 5)] {
             let interval = TimeInterval::new(a, TS::new(b));
             assert_twins(TwinOperator::NotUntil(interval), TwinOperator::NotUntilClosure(interval), 40);
-        }
-    }
-
-    /// The aggregations' windows: bounded from 0 and above, and unbounded.
-    fn aggregation_windows() -> [TimeInterval; 5] {
-        [
-            TimeInterval::new(0, TS::new(2)),
-            TimeInterval::new(1, TS::new(3)),
-            TimeInterval::new(2, TS::new(5)),
-            TimeInterval::new(0, TS::INFINITY),
-            TimeInterval::new(2, TS::INFINITY),
-        ]
-    }
-
-    #[test]
-    fn since_agg_matches_its_twin() {
-        for interval in aggregation_windows() {
-            for agg in [AggFunc::Cnt, AggFunc::Sum, AggFunc::Max] {
-                assert_twins(TwinOperator::SinceAgg(interval, agg), TwinOperator::SinceAggLegacy(interval, agg), 24);
-            }
-        }
-    }
-
-    #[test]
-    fn once_agg_matches_its_twin() {
-        for interval in aggregation_windows() {
-            for agg in [AggFunc::Cnt, AggFunc::Sum, AggFunc::Max] {
-                assert_twins(TwinOperator::OnceAgg(interval, agg), TwinOperator::OnceAggLegacy(interval, agg), 24);
-            }
         }
     }
 
@@ -784,36 +600,6 @@ mod tests {
                 assert_twins(TwinOperator::EventuallyAgg(interval, agg), TwinOperator::EventuallyAggClosure(interval, agg), 30);
             }
         }
-    }
-
-    #[test]
-    fn anti_join_matches_its_twin() {
-        assert_twins(TwinOperator::AntiJoin, TwinOperator::AntiJoinLegacy, 60);
-    }
-
-    #[test]
-    fn anti_join_equal_attrs_matches_its_twin() {
-        assert_twins(TwinOperator::AntiJoinEqual, TwinOperator::AntiJoinEqualLegacy, 60);
-    }
-
-    #[test]
-    fn anti_join_let_past_matches_its_twin() {
-        assert_twins(TwinOperator::AntiJoinLetPast, TwinOperator::AntiJoinLetPastLegacy, 60);
-    }
-
-    #[test]
-    fn anti_join_equal_attrs_let_past_matches_its_twin() {
-        assert_twins(TwinOperator::AntiJoinEqualLetPast, TwinOperator::AntiJoinEqualLetPastLegacy, 60);
-    }
-
-    #[test]
-    fn cross_product_matches_its_twin() {
-        assert_twins(TwinOperator::CrossProduct, TwinOperator::CrossProductLegacy, 60);
-    }
-
-    #[test]
-    fn cross_product_let_past_matches_its_twin() {
-        assert_twins(TwinOperator::CrossProductLetPast, TwinOperator::CrossProductLetPastLegacy, 60);
     }
 
     /// A trace with the verdicts of the tuple (1) dropped from every message.
