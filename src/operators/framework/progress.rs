@@ -140,6 +140,97 @@ impl Progress for HullsProgress {
     }
 }
 
+/// The progress of a future operator over a window without an end: a beta at
+/// any later time point can still satisfy any earlier position, so the
+/// operator cannot downgrade mid-stream. It holds its capability as it got
+/// it, emits a flush under it at the flush's lowest time point
+/// (`min_stamp_clamped`), and lets it go once every input is at the top.
+pub(crate) struct HeldProgress {
+    caps: CapabilitySet<TDataTime>,
+}
+
+impl HeldProgress {
+    pub(crate) fn new(capability: Capability<TDataTime>) -> Self {
+        HeldProgress { caps: CapabilitySet::from_elem(capability) }
+    }
+}
+
+impl Progress for HeldProgress {
+    /// Min-stamped emission under the held capability; once it is gone,
+    /// nothing goes out.
+    fn flush(&self, stage: &mut OutputStage, give: impl FnMut(&Capability<TDataTime>, &mut Vec<TransmissionType>)) {
+        match self.caps.iter().next() {
+            Some(cap) => stage.flush_scalar(|lowest| crate::types::min_stamp_clamped(cap, lowest), give),
+            None => stage.clear(),
+        }
+    }
+
+    fn publish<'f>(
+        &mut self,
+        _time: AntichainRef<'f, TDataTime>,
+        _data: &[AntichainRef<'f, TDataTime>],
+        view: &TimedView,
+        _clocks: &Clocks,
+        _pending: Option<usize>,
+        _released: Vec<Run>,
+        _obs: &mut ObservationSequence,
+    ) {
+        if view.at_top() {
+            self.caps = CapabilitySet::new();
+        }
+    }
+
+    fn held(&self) -> &CapabilitySet<TDataTime> {
+        &self.caps
+    }
+}
+
+/// A future operator's progress, by its window: the rule floor of a bounded
+/// one, the held capability of one without an end.
+pub(crate) enum FutureProgress {
+    Floor(RuleFloorProgress),
+    Held(HeldProgress),
+}
+
+impl Progress for FutureProgress {
+    fn on_message(&mut self, port: Port, message: &InputCapability<TDataTime>) {
+        match self {
+            FutureProgress::Floor(p) => p.on_message(port, message),
+            FutureProgress::Held(p) => p.on_message(port, message),
+        }
+    }
+
+    fn flush(&self, stage: &mut OutputStage, give: impl FnMut(&Capability<TDataTime>, &mut Vec<TransmissionType>)) {
+        match self {
+            FutureProgress::Floor(p) => p.flush(stage, give),
+            FutureProgress::Held(p) => p.flush(stage, give),
+        }
+    }
+
+    fn publish<'f>(
+        &mut self,
+        time: AntichainRef<'f, TDataTime>,
+        data: &[AntichainRef<'f, TDataTime>],
+        view: &TimedView,
+        clocks: &Clocks,
+        pending: Option<usize>,
+        released: Vec<Run>,
+        obs: &mut ObservationSequence,
+    ) {
+        match self {
+            FutureProgress::Floor(p) => p.publish(time, data, view, clocks, pending, released, obs),
+            FutureProgress::Held(p) => p.publish(time, data, view, clocks, pending, released, obs),
+        }
+    }
+
+    fn held(&self) -> &CapabilitySet<TDataTime> {
+        match self {
+            FutureProgress::Floor(p) => p.held(),
+            FutureProgress::Held(p) => p.held(),
+        }
+    }
+}
+
 /// The future operators' progress: the rule floor (`RuleFloor`), which
 /// releases what the safe cut-off entitles over the settled stretches and
 /// owes the complement. No notification advances the capabilities: one

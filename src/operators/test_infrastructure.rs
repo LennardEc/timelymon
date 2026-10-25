@@ -642,7 +642,7 @@ mod scripted {
                             facts.once(time_stream.broadcast(), &attrs, interval, default_options()).1
                         }
                         ScriptedOperator::Eventually(interval) => {
-                            facts.eventually_finite(time_stream.broadcast(), &attrs, interval, default_options()).1
+                            facts.eventually(time_stream.broadcast(), &attrs, interval, default_options()).1
                         }
                     };
                     out.sink_costume(default_options()).capture_into(send);

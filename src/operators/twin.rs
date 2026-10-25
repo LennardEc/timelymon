@@ -63,6 +63,10 @@ pub(crate) enum TwinOperator {
     NotUntil(TimeInterval),
     /// The closure the bounded `neg_until` replaced.
     NotUntilClosure(TimeInterval),
+    /// `EVENTUALLY interval x`, either window: one data port (alpha).
+    Eventually(TimeInterval),
+    /// The closure the unbounded arm of `eventually` replaced.
+    EventuallyInfinite(TimeInterval),
     /// `EVENTUALLY interval x`, bounded: one data port (alpha).
     EventuallyFinite(TimeInterval),
     /// `AGG x; (x SINCE interval x)`: the alpha and the beta port.
@@ -119,6 +123,7 @@ impl TwinOperator {
             => {
                 &[Port::Alpha, Port::Beta]
             }
+            TwinOperator::Eventually(_) | TwinOperator::EventuallyInfinite(_) => &[Port::Alpha],
             TwinOperator::EventuallyFinite(_) => &[Port::Alpha],
         }
     }
@@ -280,6 +285,18 @@ pub(crate) fn run_twin(op: TwinOperator, script: &[(TwinStep, usize)], workers: 
                         let beta =
                             beta_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &attrs, &attrs);
                         alpha.until_finite(beta, time_stream.broadcast(), &attrs, &attrs, interval, default_options()).1
+                    }
+                    TwinOperator::Eventually(interval) => {
+                        let alpha =
+                            alpha_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &vec![], &attrs);
+                        drop(beta_stream);
+                        alpha.eventually(time_stream.broadcast(), &attrs, interval, default_options()).1
+                    }
+                    TwinOperator::EventuallyInfinite(interval) => {
+                        let alpha =
+                            alpha_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &vec![], &attrs);
+                        drop(beta_stream);
+                        alpha.eventually_infinite(time_stream.broadcast(), &attrs, interval, default_options()).1
                     }
                     TwinOperator::EventuallyFinite(interval) => {
                         let alpha =
@@ -579,6 +596,20 @@ mod tests {
             for agg in [AggFunc::Cnt, AggFunc::Sum, AggFunc::Max] {
                 assert_twins(TwinOperator::EventuallyAgg(interval, agg), TwinOperator::EventuallyAggClosure(interval, agg), 30);
             }
+        }
+    }
+
+    /// `eventually` against the operators it replaces: the bounded arm built
+    /// apart, and the closure of a window without an end.
+    #[test]
+    fn eventually_matches_its_arms() {
+        for (a, b) in [(0, 0), (0, 2), (1, 3), (2, 5)] {
+            let interval = TimeInterval::new(a, TS::new(b));
+            assert_twins(TwinOperator::Eventually(interval), TwinOperator::EventuallyFinite(interval), 40);
+        }
+        for a in [0, 2] {
+            let interval = TimeInterval::new(a, TS::INFINITY);
+            assert_twins(TwinOperator::Eventually(interval), TwinOperator::EventuallyInfinite(interval), 40);
         }
     }
 

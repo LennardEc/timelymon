@@ -29,10 +29,7 @@ use crate::core::high_water::{DataInputs, HighWater, TimeInput};
 use crate::core::projection::{OutOfRange, Projection};
 use crate::core::run::Run;
 use crate::progress::frontiers::{Frontiers, InputSet, Port};
-use crate::operators::framework::{
-    Aggregate, AggregateWindow, DatedOrder, EndPath, Entitlement, Eos, EosGate, FromStart, RuleFloorProgress, SweepMode, TemporalOp, TimePath, Verdicts, VisitOrder,
-    WalkRule,
-};
+use crate::operators::framework::{Aggregate, AggregateWindow, DatedOrder, EndPath, Entitlement, Eos, EosGate, FromStart, FutureProgress, HeldProgress, RuleFloorProgress, SweepMode, TemporalOp, TimePath, Verdicts, VisitOrder, WalkRule};
 use crate::operators::future_temporal::until_family::Until;
 use crate::operators::future_temporal::eventually_family::Eventually;
 use crate::operators::future_temporal::not_until_family::NotUntil;
@@ -102,6 +99,15 @@ pub trait FutureOperators<'scope, T: Timestamp> {
         options: OperatorOptions,
     ) -> MonitorReturn<'scope, T>;
 
+    fn eventually(
+        self,
+        time_stream: TimeStream<'scope, T>,
+        attrs: &Vec<String>,
+        interval: TimeInterval,
+        options: OperatorOptions,
+    ) -> MonitorReturn<'scope, T>;
+
+    #[cfg(test)]
     fn eventually_finite(
         self,
         time_stream: TimeStream<'scope, T>,
@@ -110,6 +116,7 @@ pub trait FutureOperators<'scope, T: Timestamp> {
         options: OperatorOptions,
     ) -> MonitorReturn<'scope, T>;
 
+    #[cfg(test)]
     fn eventually_infinite(
         self,
         time_stream: TimeStream<'scope, T>,
@@ -1109,6 +1116,73 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         (attrs.clone(), output)
     }
 
+    /// EVENTUALLY over `interval`, bounded or not.
+    ///
+    /// A bounded window releases by its rule floor. Under tp = ts a beta's
+    /// whole window [j-b, j-a] is known when it arrives and is emitted then, so
+    /// a time event cannot add to any key (no window is incomplete; a beta
+    /// parks only when j < a, and then for good). The per-time-event sweep and
+    /// the agenda that steers it are skipped (see `skipped_sweep`); the time
+    /// path keeps the trace domain, the clean-up registration and the
+    /// rule-floor release (the downgrade reads the frontiers, not the sweep).
+    /// Test builds still run the sweep and check that it would not have
+    /// changed a key.
+    ///
+    /// A window without an end holds its capability (`HeldProgress`): a beta at
+    /// any later time point can still satisfy any earlier position. Every key
+    /// is swept at every time message, without an agenda; under tp = ts a
+    /// beta's window reaches back to the start of the trace and is known when
+    /// it arrives, so the sweep is skipped there too (checked in test builds).
+    ///
+    /// Either way, under tp = ts a verdict below the trace's lowest known time
+    /// point waits (`FromStart`).
+    fn eventually(
+        self,
+        time_stream: TimeStream<'scope, TDataTime>,
+        attrs: &Vec<String>,
+        interval: TimeInterval,
+        options: OperatorOptions,
+    ) -> MonitorReturn<'scope, TDataTime> {
+        let bounded = !interval.is_infinite();
+        let tp_eq_ts = options.tp_eq_ts();
+        let sweep = if tp_eq_ts { SweepMode::Identity { check: cfg!(test) } } else { SweepMode::Sweep };
+        let path = if bounded {
+            TimePath { dated: DatedOrder::BeforeWalk, sweep, walk: WalkRule::FullAtZero, agenda: !tp_eq_ts }
+        } else {
+            TimePath { dated: DatedOrder::BeforeWalk, sweep, walk: WalkRule::FullAlways, agenda: false }
+        };
+        let end = EndPath { cut_at_ceiling: false, visit: VisitOrder::AfterFlush, eos: EosGate::Never };
+        let obs = ObservationSequence::new(options.lookup());
+
+        let output_stream =
+            self.future_binary_frontier(time_stream, Pipeline, Pipeline, "Eventually", move |capability, _info| {
+                let family = Eventually::new(interval, tp_eq_ts);
+                let due = family.due();
+                let progress = if bounded {
+                    FutureProgress::Floor(RuleFloorProgress::new(capability, interval, Eos::Time, Entitlement::CutOff))
+                } else {
+                    FutureProgress::Held(HeldProgress::new(capability))
+                };
+                let mut op = TemporalOp::new("eventually", family, due, path, end, obs, FromStart::new(), progress);
+                move |(time_input, time_frontier), (data_input, data_frontier), output| {
+                    time_input.for_each_time(|time, data| {
+                        op.on_time(time.time(), TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))));
+                    });
+                    data_input.for_each_time(|time, data| {
+                        op.on_data(Port::Alpha, &time, data.flat_map(|d| d.drain(..)));
+                    });
+                    op.end_activation(time_frontier.frontier(), &[data_frontier.frontier()], |cap, part| {
+                        output.session(cap).give_container(part)
+                    });
+                }
+            });
+
+        (attrs.clone(), output_stream)
+    }
+
+    /// The bounded arm of `eventually` as it was built apart, kept as its twin
+    /// (`operators::twin`).
+    #[cfg(test)]
     fn eventually_finite(
         self,
         time_stream: TimeStream<'scope, TDataTime>,
@@ -1131,7 +1205,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
 
         let output_stream =
             self.future_binary_frontier(time_stream, Pipeline, Pipeline, "Eventually finite", move |capability, _info| {
-                let family = Eventually::new(interval);
+                let family = Eventually::new(interval, options.tp_eq_ts());
                 let due = family.due();
                 // tp = ts: a verdict lies at or before its beta; below the
                 // trace's lowest known time point it waits (`FromStart`).
@@ -1153,6 +1227,9 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         (attrs.clone(), output_stream)
     }
 
+    /// The closure the unbounded arm of `eventually` replaced, kept as its
+    /// twin (`operators::twin`).
+    #[cfg(test)]
     fn eventually_infinite(
         self,
         time_stream: TimeStream<'scope, TDataTime>,
@@ -1306,7 +1383,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         let group_key = Projection::new(group_by_indices, attrs.len(), OutOfRange::Panic);
 
         let output_stream = self.future_binary_frontier(time_stream, Pipeline, Pipeline, "Eventually finite", move |capability, _info| {
-            let family = Eventually::new(interval);
+            let family = Eventually::new(interval, options.tp_eq_ts());
             let due = family.due();
             let window = AggregateWindow::Future { b: interval.get_raw_end() };
             let sink = Aggregate::new(agg_f, group_key, term_index, window, false, Some(StartRule::new()));

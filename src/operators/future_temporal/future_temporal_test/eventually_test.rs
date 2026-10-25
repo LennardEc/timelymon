@@ -1307,7 +1307,7 @@ mod test {
                                 &lhs_attrs,
                                 &vec![],
                             )
-                            .eventually_infinite(
+                            .eventually(
                                 time_stream.broadcast(),
                                 &lhs_attrs,
                                 time_interval,
@@ -1324,7 +1324,7 @@ mod test {
                                 &lhs_attrs,
                                 &vec![],
                             )
-                            .eventually_finite(
+                            .eventually(
                                 time_stream.broadcast(),
                                 &lhs_attrs,
                                 time_interval,
@@ -1451,7 +1451,7 @@ mod test {
                             &lhs_attrs,
                             &vec![],
                         )
-                        .eventually_infinite(
+                        .eventually(
                             time_stream.broadcast(),
                             &lhs_attrs,
                             TimeInterval::new(0, INFINITY),
@@ -1760,7 +1760,7 @@ mod test {
                 } else {
                     data_stream
                         .distribute(LHS, Temporal, DistributeOperatorType::Other, &attrs, &vec![])
-                        .eventually_finite(time_stream.broadcast(), &attrs, interval, default_options())
+                        .eventually(time_stream.broadcast(), &attrs, interval, default_options())
                         .1
                 };
                 out.sink_costume(default_options()).capture_into(send);

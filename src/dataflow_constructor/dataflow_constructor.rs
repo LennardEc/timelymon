@@ -953,35 +953,14 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
             Eventually(e1, interval) => {
                 let (sig, at, stream) =
                     self.create_stream_from_evaluation_plan(*e1.clone(), options.clone(), let_map);
-                if interval.is_infinite() {
-                    (
-                        sig,
-                        at.clone(),
-                        stream
-                            .distribute(RHS, Temporal, DistributeOperatorType::Other, &vec![], &at)
-                            .eventually_infinite(
-                                self.broadcast_time_stream(),
-                                &at,
-                                interval,
-                                options,
-                            )
-                            .1,
-                    )
-                } else {
-                    (
-                        sig,
-                        at.clone(),
-                        stream
-                            .distribute(RHS, Temporal, DistributeOperatorType::Other, &vec![], &at)
-                            .eventually_finite(
-                                self.broadcast_time_stream(),
-                                &at,
-                                interval,
-                                options,
-                            )
-                            .1,
-                    )
-                }
+                (
+                    sig,
+                    at.clone(),
+                    stream
+                        .distribute(RHS, Temporal, DistributeOperatorType::Other, &vec![], &at)
+                        .eventually(self.broadcast_time_stream(), &at, interval, options)
+                        .1,
+                )
             }
             Since(e1, e2, interval) => {
                 let (_, at, alpha_stream) =

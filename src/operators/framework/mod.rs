@@ -24,7 +24,9 @@ pub(crate) mod temporal;
 
 pub(crate) use family::{Clocks, Cx, DueVisits, Emitted, Family, FromStart, Sink, Verdicts};
 pub(crate) use aggregate::{Aggregate, AggregateWindow};
-pub(crate) use progress::{past_window_capability, Entitlement, Eos, HullsProgress, Progress, RuleFloorProgress};
+pub(crate) use progress::{
+    past_window_capability, Entitlement, Eos, FutureProgress, HeldProgress, HullsProgress, Progress, RuleFloorProgress,
+};
 pub(crate) use temporal::TemporalOp;
 
 /// When the due windows learn a time message's timestamp: before the walk
