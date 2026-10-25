@@ -221,7 +221,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
             Pipeline,
             Pipeline,
             Pipeline,
-            "Until finite",
+            "Until Aggregation",
             move |capability, _| {
                 // The keys keep their parked betas (no flush): a position's
                 // aggregate is released once its whole window is settled.
@@ -530,7 +530,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         // `group_by`; a position past the tuple panics.
         let group_key = Projection::new(group_by_indices, attrs.len(), OutOfRange::Panic);
 
-        let output_stream = self.future_binary_frontier(time_stream, Pipeline, Pipeline, "Eventually finite", move |capability, _info| {
+        let output_stream = self.future_binary_frontier(time_stream, Pipeline, Pipeline, "Eventually Aggregation", move |capability, _info| {
             let family = Eventually::aggregating(interval);
             let due = family.due();
             let window = if bounded { AggregateWindow::Future { b: interval.get_raw_end() } } else { AggregateWindow::Unbounded };

@@ -1352,7 +1352,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         let erosion = (!interval.is_infinite())
             .then(|| Erosion::Past { b: interval.get_raw_end(), anchor: erosion_anchor_ts });
 
-        let output_stream = self.binary_frontier(time_stream, Pipeline, Pipeline, "Once infinite", move |capability, _info| {
+        let output_stream = self.binary_frontier(time_stream, Pipeline, Pipeline, "Once Aggregation", move |capability, _info| {
             // The owed hulls (aggregation plane), with the lowest parked
             // aggregate kept owed: the hulls describe what pending input can
             // still cause, not what parked state will still emit. Off every
@@ -1438,7 +1438,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
             time_stream,
             Pipeline,
             Pipeline,
-            "Once infinite",
+            "Once Aggregation",
             cycle.summary(Input::Data(Port::Alpha)),
             |capability, _info| {
                 let mut notifier = NotificatorWithMemory::init();
