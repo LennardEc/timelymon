@@ -178,6 +178,15 @@ impl<F: Family, K: Sink, P: Progress> TemporalOp<F, K, P> {
             family.resolve(store, &mut Cx::new(obs, due, clocks, ports, sink, stage));
         }
         self.view.reread(Frontiers { time, data }, F::INPUTS);
+        // A sink that reads membership releases below the lowest time point
+        // where the family may still change one, and learns how far the
+        // inputs' floors reached.
+        if self.sink.reads_membership() {
+            let mut time_view = SettledView::new();
+            time_view.reread([time.clone()]);
+            let seen = self.ports.iter().map(SettledView::floor).chain([time_view.floor()]).flatten().max();
+            self.sink.bound_membership(self.store.lowest_slot(), seen);
+        }
         self.sink.release(&mut self.stage, &mut self.obs, time, &self.view, &self.clocks);
         // A held capability's operator releases up to the keys' gap when it
         // rose (`HeldRead::Released`).

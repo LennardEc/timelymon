@@ -250,6 +250,25 @@ impl AntiPartialSequence {
         }
     }
 
+    /// The first alpha the sequence knows after `tp`: `tp + 1` itself outside
+    /// every NOT-alpha run, else the one right after its run; `None` when that
+    /// run has no end. Positions forgotten (`forget_alpha_through`) read as
+    /// NOT-alpha.
+    pub(crate) fn first_alpha_after(&self, tp: usize) -> Option<usize> {
+        let next = tp.checked_add(1)?;
+        let index = self.satisfactions.partition_point(|run| match run {
+            Literal(a) => *a < next,
+            Interval(_, b) => *b < next,
+            InfInterval(_) => false,
+        });
+        match self.satisfactions.get(index) {
+            Some(Literal(a)) if *a <= next => Some(a + 1),
+            Some(Interval(a, b)) if *a <= next => Some(b + 1),
+            Some(InfInterval(a)) if *a <= next => None,
+            _ => Some(next),
+        }
+    }
+
     /// The alphas of `ranges`, a range at a time (`insert_range`), ranges in
     /// order.
     pub(crate) fn insert_ranges(&mut self, ranges: &[TransmissionRange]) {

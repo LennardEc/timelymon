@@ -20,6 +20,9 @@ use crate::building_blocks::fast_hash::FastMap as HashMap;
 use std::ops::Range;
 use crate::progress::settled::SettledCut;
 use crate::state::agenda::AgendaSlot;
+use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::membership::{
+    membership_0, prune_0, Membership,
+};
 
 /// A key of NOT SINCE. Its slot (`AgendaSlot`) is the time point of its
 /// earliest pending beta.
@@ -84,6 +87,16 @@ pub trait OverlapFreePartialSequencesPast: AgendaSlot {
     fn due_state(&self, tuple: Option<&Valuation>) -> SinceDueState;
     /// The first alpha the key knows.
     fn first_alpha(&self) -> Option<usize>;
+    /// The membership mode, windows from 0 (`membership`): where `tuple`'s
+    /// subscriber holds, or every subscriber, from the records as they are.
+    fn membership(&mut self, _tuple: Option<&Valuation>, _obs_seq: &mut ObservationSequence) -> Membership {
+        unimplemented!("NOT SINCE reads membership for windows from 0 only")
+    }
+    /// The membership mode: drops what nothing at or above `released` reads
+    /// (`prune_0`), and where it can next drop something.
+    fn prune_membership(&mut self, _released: usize, _obs_seq: &mut ObservationSequence) -> (CleanUp, Option<usize>) {
+        unimplemented!("NOT SINCE reads membership for windows from 0 only")
+    }
 }
 
 /// The alpha half of the clean-up rule at `cut`, after the betas were drained:
@@ -329,6 +342,14 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequence0Inf {
     fn first_alpha(&self) -> Option<usize> {
         self.satisfactions.first_alpha()
     }
+
+    fn membership(&mut self, tuple: Option<&Valuation>, obs_seq: &mut ObservationSequence) -> Membership {
+        membership_0(&self.subscribers, &self.satisfactions, None, tuple, obs_seq)
+    }
+
+    fn prune_membership(&mut self, released: usize, obs_seq: &mut ObservationSequence) -> (CleanUp, Option<usize>) {
+        prune_0(&mut self.subscribers, &mut self.satisfactions, None, released, obs_seq)
+    }
 }
 
 impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequence0A {
@@ -398,6 +419,16 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequence0A {
 
     fn first_alpha(&self) -> Option<usize> {
         self.satisfactions.first_alpha()
+    }
+
+    fn membership(&mut self, tuple: Option<&Valuation>, obs_seq: &mut ObservationSequence) -> Membership {
+        let b = Some(self.interval.get_raw_end());
+        membership_0(&self.subscribers, &self.satisfactions, b, tuple, obs_seq)
+    }
+
+    fn prune_membership(&mut self, released: usize, obs_seq: &mut ObservationSequence) -> (CleanUp, Option<usize>) {
+        let b = Some(self.interval.get_raw_end());
+        prune_0(&mut self.subscribers, &mut self.satisfactions, b, released, obs_seq)
     }
 }
 

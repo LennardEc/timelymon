@@ -1,3 +1,4 @@
+pub(crate) mod membership;
 pub mod overlap_free_partial_sequence;
 mod variant_0_b;
 mod variant_0_inf;

@@ -389,6 +389,9 @@ pub const MATRIX: &[MatrixEntry] = &[
     repo("nsagg-1", &[NegSinceAgg], "c <- CNT x1; x0 ((NOT A(x0,x1)) SINCE [0,7] B(x0,x1))", S, T11, "neg_since_agg_test.rs:22 over nsince-2"),
     repo("nsagg-2", &[NegSinceAgg], "s <- SUM x1; x0 ((NOT A(x0,x1)) SINCE [2,*) B(x0,x1))", S, T11, "neg_since_agg_test.rs:55 over nsince-3"),
     repo("nsagg-3", &[NegSinceAgg], "s <- MAX x0; x1 ((NOT A(x0,x1)) SINCE [1,4] B(x0,x1))", S, T11, "neg_since_agg_test.rs:59 over since-2's window"),
+    // windows from 0, which NOT SINCE's family reads for membership
+    repo("nsagg-4", &[NegSinceAgg], "s <- MIN x1; x0 ((NOT A(x0,x1)) SINCE [0,*) B(x0,x1))", S, T11, "neg_since_agg_test.rs:44 over [0,*)"),
+    repo("nsagg-5", &[NegSinceAgg], "c <- CNT x0; x1 ((NOT A(x0,x1)) SINCE [0,2] B(x0,x1))", S, T11, "neg_since_agg_test.rs:26 over [0,2]"),
     MatrixEntry {
         flag_sets: EAGER,
         ..repo("nsince-eager", &[NegSince, Join], "B(x0,x1) AND ((NOT A(x0,x1)) SINCE [0,1] C(x0,x1))", S, T11, "tests/lazy_neg_since_undated.rs:15")

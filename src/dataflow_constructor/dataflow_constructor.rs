@@ -1350,6 +1350,25 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
         let group_by_indices = get_group_by_indices(&beta_attrs, group_by);
         let mut sig = split_keys(beta_sig.clone(), &group_by_indices).0;
         sig.insert(0, aggregation_result_type(beta_sig[term_index].clone(), &agg_f));
+        // A window from 0 is NOT SINCE's family read for membership; one
+        // starting later still the changes-following operator.
+        if interval.get_start() == 0 {
+            let alpha = alpha_stream.distribute_agg(LHS, &alpha_attrs, &beta_attrs, group_by);
+            let beta = beta_stream.distribute_agg(RHS, &alpha_attrs, &beta_attrs, group_by);
+            let (attrs, stream) = alpha.neg_since_agg(
+                beta,
+                self.broadcast_time_stream(),
+                &alpha_attrs,
+                &beta_attrs,
+                *interval,
+                options.clone(),
+                agg_f,
+                result_var.clone(),
+                term_var.clone(),
+                group_by.clone(),
+            );
+            return Some((sig, attrs, stream));
+        }
         let (attrs, stream) = neg_since_agg(
             alpha_stream,
             beta_stream,

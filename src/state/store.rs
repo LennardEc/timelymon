@@ -154,6 +154,11 @@ impl<K: AgendaKey, S: AgendaSlot> KeyedStore<K, S> {
         agenda.as_mut().expect("a walk over the agenda of a store without one").walk_band(lo, hi, map, stale, op, visit);
     }
 
+    /// The lowest slot a key is filed at; `None` without an agenda.
+    pub fn lowest_slot(&self) -> Option<usize> {
+        self.agenda.as_ref().and_then(KeyAgenda::lowest_slot)
+    }
+
     /// The walk over the agenda's keys filed at `ceiling` or below
     /// (`KeyAgenda::walk_through`). The store must keep an agenda.
     pub fn walk_through(&mut self, ceiling: usize, stale: Stale, visit: impl FnMut(&K, &mut S)) {

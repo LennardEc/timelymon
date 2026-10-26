@@ -18,7 +18,7 @@ use crate::progress::output::{OutputStage, EMISSION_CHECKS};
 use crate::progress::owed::{OwedSet, RuleFloor};
 use crate::progress::settled::{SettledView, TimedView, TopRule};
 use crate::timeunits::TimeInterval;
-use crate::types::{downgrade_owed_letpast, HeldCapabilityAdvance, TDataTime, TransmissionType};
+use crate::types::{downgrade_owed, downgrade_owed_letpast, HeldCapabilityAdvance, TDataTime, TransmissionType};
 
 pub(crate) trait Progress {
     /// A time message named the time points `lo..=hi`.
@@ -109,6 +109,43 @@ impl HullsProgress {
         hulls: PastHulls,
     ) -> Self {
         HullsProgress { caps: CapabilitySet::from_elem(capability), hulls, owed: OwedSet::default(), cycle, interval, mints }
+    }
+}
+
+/// The progress of an operator whose every verdict still to come lies at or
+/// above its sink's pending floor (a sink that reads membership, off the
+/// LETPAST cycle): it holds the open tail from there, and nothing once the
+/// sink holds nothing.
+pub(crate) struct TailProgress {
+    caps: CapabilitySet<TDataTime>,
+}
+
+impl TailProgress {
+    pub(crate) fn new(capability: Capability<TDataTime>) -> Self {
+        TailProgress { caps: CapabilitySet::from_elem(capability) }
+    }
+}
+
+impl Progress for TailProgress {
+    fn flush(&self, stage: &mut OutputStage, give: impl FnMut(&Capability<TDataTime>, &mut Vec<TransmissionType>)) {
+        stage.flush_partitioned(&self.caps, give);
+    }
+
+    fn publish<'f>(
+        &mut self,
+        _time: AntichainRef<'f, TDataTime>,
+        _data: &[AntichainRef<'f, TDataTime>],
+        _view: &TimedView,
+        _clocks: &Clocks,
+        pending: Option<usize>,
+        _released: Vec<Run>,
+        _obs: &mut ObservationSequence,
+    ) {
+        downgrade_owed(&mut self.caps, pending);
+    }
+
+    fn held(&self) -> &CapabilitySet<TDataTime> {
+        &self.caps
     }
 }
 

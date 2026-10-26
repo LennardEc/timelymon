@@ -27,6 +27,7 @@ use timely::dataflow::operators::{Concat, ConnectLoop, Feedback, Inspect, Probe}
 use crate::dataflow_constructor::dataflow_constructor::MonitorStream;
 
 use crate::operators::future_temporal::future_operators::FutureOperators;
+use crate::operators::past_temporal::neg_since_agg::neg_since_agg;
 use crate::operators::past_temporal::past_operators::PastOperators;
 use crate::operators::relational::anti_join::{anti_join_let_past_stream, anti_join_stream};
 use crate::operators::relational::relational_operators::{keyed_halves, RelationalOperators};
@@ -82,6 +83,12 @@ pub(crate) enum TwinOperator {
     UntilAgg(TimeInterval, AggFunc),
     /// `AGG x; EVENTUALLY interval x`: one data port (alpha).
     EventuallyAgg(TimeInterval, AggFunc),
+    /// `AGG x; ((NOT x) SINCE interval x)`, a window from 0: NOT SINCE's
+    /// family read for membership. The alpha and the beta port.
+    NotSinceAgg(TimeInterval, AggFunc),
+    /// The same as the operator that follows the SINCE by its changes
+    /// (`neg_since_agg`).
+    NotSinceAggChanges(TimeInterval, AggFunc),
     /// `x AND NOT x`, the keyed store: the alpha and the beta port.
     AntiJoin,
     /// `x AND NOT x`, both halves of a key in one entry.
@@ -113,6 +120,8 @@ impl TwinOperator {
             | TwinOperator::SinceAgg(..)
             | TwinOperator::SinceAggLetPast(..)
             | TwinOperator::UntilAgg(..)
+            | TwinOperator::NotSinceAgg(..)
+            | TwinOperator::NotSinceAggChanges(..)
             | TwinOperator::AntiJoin
             | TwinOperator::AntiJoinEqual
             | TwinOperator::AntiJoinLetPast
@@ -211,6 +220,20 @@ pub(crate) fn run_twin(op: TwinOperator, script: &[(TwinStep, usize)], workers: 
                         alpha
                             .since_agg(beta, time_stream.broadcast(), &attrs, &attrs, interval, default_options(), agg, r, x, vec![])
                             .1
+                    }
+                    TwinOperator::NotSinceAgg(interval, agg) => {
+                        let alpha = alpha_stream.distribute_agg(LHS, &attrs, &attrs, &vec![]);
+                        let beta = beta_stream.distribute_agg(RHS, &attrs, &attrs, &vec![]);
+                        let (r, x) = ("r".to_string(), "x".to_string());
+                        alpha
+                            .neg_since_agg(beta, time_stream.broadcast(), &attrs, &attrs, interval, default_options(), agg, r, x, vec![])
+                            .1
+                    }
+                    TwinOperator::NotSinceAggChanges(interval, agg) => {
+                        let (r, x) = ("r".to_string(), "x".to_string());
+                        let options = default_options();
+                        let time = time_stream.broadcast();
+                        neg_since_agg(alpha_stream, beta_stream, time, &attrs, &attrs, interval, &options, agg, r, x, vec![]).1
                     }
                     TwinOperator::SinceAggLetPast(interval, agg, ports) => {
                         let (handle, feedback) = scope.feedback(TpOffset::By(1));
@@ -536,6 +559,8 @@ mod tests {
             TwinOperator::UntilAgg(unbounded, AggFunc::Sum),
             TwinOperator::EventuallyAgg(bounded, AggFunc::Sum),
             TwinOperator::EventuallyAgg(unbounded, AggFunc::Sum),
+            TwinOperator::NotSinceAgg(TimeInterval::new(0, TS::new(3)), AggFunc::Sum),
+            TwinOperator::NotSinceAgg(TimeInterval::new(0, TS::INFINITY), AggFunc::Cnt),
             TwinOperator::AntiJoin,
             TwinOperator::AntiJoinEqual,
             TwinOperator::AntiJoinLetPast,
@@ -585,6 +610,41 @@ mod tests {
         }
         // The scripts must reach the operator's verdicts, not only its silence.
         assert!(4 * seen >= scripts as usize, "{new:?}: the scripts gave {seen} verdicts");
+    }
+
+    /// `new` against `old` on `scripts` random scripts, by their verdicts at
+    /// one, two and four workers: for twins that send them differently.
+    fn assert_same_verdicts(new: TwinOperator, old: TwinOperator, scripts: u64) {
+        let mut seen = 0;
+        for seed in 0..scripts {
+            let script = random_script(seed, new.ports(), 8);
+            for workers in [1, 2, 4] {
+                let got = verdicts(&run_twin(new, &script, workers).unwrap());
+                if workers == 1 {
+                    seen += got.len();
+                }
+                let want = verdicts(&run_twin(old, &script, workers).unwrap());
+                if got != want {
+                    let differ = |s: &[(TwinStep, usize)]| {
+                        verdicts(&run_twin(new, s, workers).unwrap()) != verdicts(&run_twin(old, s, workers).unwrap())
+                    };
+                    let small = shrink(script.clone(), differ);
+                    panic!("{new:?} against {old:?} at {workers} workers: {got:?} != {want:?}; shrunk script {small:?}");
+                }
+            }
+        }
+        assert!(4 * seen >= scripts as usize, "{new:?}: the scripts gave {seen} verdicts");
+    }
+
+    /// The aggregation over NOT SINCE read for membership gives the verdicts
+    /// of the one that follows the SINCE by its changes, windows from 0.
+    #[test]
+    fn the_not_since_aggregation_has_the_changes_twins_verdicts() {
+        for interval in [TimeInterval::new(0, TS::new(3)), TimeInterval::new(0, TS::new(0)), TimeInterval::new(0, TS::INFINITY)] {
+            for agg in [AggFunc::Cnt, AggFunc::Sum, AggFunc::Max] {
+                assert_same_verdicts(TwinOperator::NotSinceAgg(interval, agg), TwinOperator::NotSinceAggChanges(interval, agg), 150);
+            }
+        }
     }
 
     /// A trace with the verdicts of the tuple (1) dropped from every message.

@@ -85,6 +85,16 @@ impl<'a, D, K: Sink> Cx<'a, D, K> {
             self.put(tuple, verdicts);
         }
     }
+
+    /// Where `tuple` holds now goes to a sink that reads membership.
+    pub(crate) fn membership(&mut self, tuple: &Valuation, holding: Holding) {
+        self.sink.put_membership(tuple, holding);
+    }
+
+    /// What the sink released: below it no membership can change any more.
+    pub(crate) fn released(&self) -> usize {
+        self.sink.released()
+    }
 }
 
 /// A temporal operator's family: what its keys hold and what the activation
@@ -251,7 +261,28 @@ pub(crate) trait Sink {
     }
     /// After the downgrade, with the capabilities still held.
     fn check_held(&self, _caps: &CapabilitySet<TDataTime>) {}
+    /// Whether the sink reads where a tuple holds (`put_membership`) instead
+    /// of its verdicts: the family then visits a key only where one of its
+    /// tuples can start or stop holding.
+    fn reads_membership(&self) -> bool {
+        false
+    }
+    /// Where `tuple` holds now. Below what the sink released (`released`) its
+    /// membership is final and was given before.
+    fn put_membership(&mut self, _tuple: &Valuation, _holding: Holding) {}
+    /// Before the release: the lowest time point at which the family may still
+    /// change a membership it gave (its agenda's lowest slot), and the highest
+    /// floor any input shows.
+    fn bound_membership(&mut self, _hold: Option<usize>, _seen: Option<usize>) {}
+    /// The time point below which everything the sink can emit went out.
+    fn released(&self) -> usize {
+        0
+    }
 }
+
+/// Where a tuple holds: stretches `[start, stop)`, a stop of `None` for one
+/// that has not stopped.
+pub(crate) type Holding = Vec<(usize, Option<usize>)>;
 
 /// Verdicts go out as they are: staged for the flush.
 pub(crate) struct Verdicts;

@@ -230,6 +230,11 @@ impl<K: AgendaKey> KeyAgenda<K> {
         Self::default()
     }
 
+    /// The lowest slot a key is filed at.
+    pub fn lowest_slot(&self) -> Option<usize> {
+        self.slots.first().map(|filed| filed.slot)
+    }
+
     /// Files `key`, which the agenda does not file yet, at `slot`; `None`
     /// leaves it out.
     pub fn file(&mut self, key: &Rc<K>, slot: Option<usize>) {
