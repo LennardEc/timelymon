@@ -191,6 +191,12 @@ pub(crate) trait Family {
     fn settled_gap(&self, _store: &mut KeyedStore<Valuation, Self::State>, tp: usize) -> Option<usize> {
         Some(tp)
     }
+
+    /// For a sink that asks (`Sink::asks`): whether `tuple` holds at `tp`,
+    /// a settled time point.
+    fn holds(&self, _store: &mut KeyedStore<Valuation, Self::State>, _tuple: &Valuation, _tp: usize, _obs: &mut ObservationSequence) -> bool {
+        false
+    }
 }
 
 /// A family's due windows, as the operator drives them: every message's time,
@@ -284,6 +290,13 @@ pub(crate) trait Sink {
     /// Before the release: the floor of the input the sink asks with, `None`
     /// once it is closed.
     fn bound_probe(&mut self, _floor: Option<usize>) {}
+    /// Whether the sink asks the family where a tuple holds (`answer`).
+    fn asks(&self) -> bool {
+        false
+    }
+    /// After the release: the questions it let go, answered by `holds`
+    /// (`Family::holds`).
+    fn answer(&mut self, _stage: &mut OutputStage, _holds: &mut dyn FnMut(&Valuation, usize) -> bool) {}
 }
 
 /// Where a tuple holds: stretches `[start, stop)`, a stop of `None` for one

@@ -208,6 +208,11 @@ impl<F: Family, K: Sink, P: Progress> TemporalOp<F, K, P> {
             self.sink.bound_membership(self.store.lowest_slot(), seen);
         }
         self.sink.release(&mut self.stage, &mut self.obs, time, &self.view, &self.clocks);
+        // A sink that asks has its questions answered off the keys.
+        if self.sink.asks() {
+            let TemporalOp { family, obs, store, sink, stage, .. } = self;
+            sink.answer(stage, &mut |tuple, tp| family.holds(store, tuple, tp, obs));
+        }
         // A held capability's operator releases up to the keys' gap when it
         // rose (`HeldRead::Released`).
         let bound = {

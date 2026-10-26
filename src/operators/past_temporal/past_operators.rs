@@ -1243,7 +1243,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         let dated = !interval.is_infinite() || interval.get_start() > 0;
         let sink = HoldingProbe::new(beta_in_b, out_in_b, dated);
         let due = NotSinceDue::Membership(MembershipDue::default());
-        let family = NotSince::membership(interval, rhs_key);
+        let family = NotSince::asked(interval, rhs_key);
 
         let mut builder = OperatorBuilder::new("Negative Since Join".to_owned(), time_stream.scope());
         let (output, output_stream) = builder.new_output();

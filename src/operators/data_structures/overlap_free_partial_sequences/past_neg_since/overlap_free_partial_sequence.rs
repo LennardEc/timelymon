@@ -93,6 +93,14 @@ pub trait OverlapFreePartialSequencesPast: AgendaSlot {
     /// The membership mode: drops what nothing at or above `released` reads
     /// (`prune_0`, `prune_a`), and where it can next drop something.
     fn prune_membership(&mut self, released: usize, obs_seq: &mut ObservationSequence) -> (CleanUp, Option<usize>);
+    /// The membership mode keeps many keys alive, most with no alpha or few:
+    /// the alphas give back what they hold beyond twice their length.
+    fn compact_alphas(&mut self) {
+        let alphas = &mut self.alphas().satisfactions;
+        if alphas.capacity() > 2 * alphas.len() {
+            alphas.shrink_to_fit();
+        }
+    }
 }
 
 /// The alpha half of the clean-up rule at `cut`, after the betas were drained:

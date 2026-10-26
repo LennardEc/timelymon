@@ -49,16 +49,25 @@ pub(crate) struct NotSince {
     lowers: bool,
     /// The sink reads membership (module doc).
     membership: bool,
+    /// In the membership mode, the sink asks where a valuation holds
+    /// (`Family::holds`) instead of being told: the keys tell nothing and are
+    /// filed nowhere, and a sweep prunes them all.
+    asked: bool,
 }
 
 impl NotSince {
     pub(crate) fn new(interval: TimeInterval, rhs_key: Projection) -> Self {
-        NotSince { interval, rhs_key, lowers: interval.get_start() > 0, membership: false }
+        NotSince { interval, rhs_key, lowers: interval.get_start() > 0, membership: false, asked: false }
     }
 
     /// For a sink that reads membership.
     pub(crate) fn membership(interval: TimeInterval, rhs_key: Projection) -> Self {
         NotSince { membership: true, ..Self::new(interval, rhs_key) }
+    }
+
+    /// For a sink that asks where a valuation holds.
+    pub(crate) fn asked(interval: TimeInterval, rhs_key: Projection) -> Self {
+        NotSince { membership: true, asked: true, ..Self::new(interval, rhs_key) }
     }
 
     /// Tells the sink where the subscribers of `key` hold (`tuple`'s alone,
@@ -176,12 +185,15 @@ impl NotSinceDue {
 /// point dated beyond its deadline ts(tp) + b, by deadline (an entry whose
 /// record moved on only costs a visit), the keys a passed deadline asks
 /// again in the next resolve, and the work since the last sweep over every
-/// key.
+/// key with the keys that sweep left: the next one comes once the work
+/// reaches them, so a sweep costs what came since and what it kept, also
+/// where nearly every fact brings a key.
 #[derive(Default)]
 pub(crate) struct MembershipDue {
     deadlines: BTreeMap<usize, Vec<Valuation>>,
     asked: Vec<Valuation>,
     work: usize,
+    kept: usize,
 }
 
 type NotSinceState = NotSinceKey;
@@ -194,7 +206,10 @@ impl Family for NotSince {
     const INPUTS: InputSet = InputSet::DATA;
 
     fn new_state(&self) -> Self::State {
-        let seq = init_overlap_free_partial_neg_since(self.interval);
+        let mut seq = init_overlap_free_partial_neg_since(self.interval);
+        if self.membership {
+            seq.compact_alphas();
+        }
         NotSinceKey { seq, membership: self.membership, next_change: None, deadline: None, prunable: None }
     }
 
@@ -205,7 +220,7 @@ impl Family for NotSince {
     /// In the membership mode an alpha can stop a record, which files its
     /// key.
     fn moves_slot(&self, port: Port) -> bool {
-        self.membership || port == Port::Beta
+        (self.membership && !self.asked) || port == Port::Beta
     }
 
     fn store_key<'t>(&self, port: Port, tuple: &'t Valuation) -> Cow<'t, Valuation> {
@@ -232,11 +247,16 @@ impl Family for NotSince {
             match port {
                 Port::Alpha => {
                     state.seq.insert_alphas(&ranges, cx.obs);
-                    self.tell(key, state, None, cx);
+                    state.seq.compact_alphas();
+                    if !self.asked {
+                        self.tell(key, state, None, cx);
+                    }
                 }
                 Port::Beta => {
                     state.seq.insert_betas(tuple, &ranges, cx.obs);
-                    self.tell(key, state, Some(tuple), cx);
+                    if !self.asked {
+                        self.tell(key, state, Some(tuple), cx);
+                    }
                 }
             }
             return;
@@ -300,14 +320,14 @@ impl Family for NotSince {
             });
             let due = cx.due.membership();
             due.work += visits;
-            if due.work >= store.len().max(1024) {
+            if due.work >= due.kept.max(1024) {
                 due.work = 0;
                 let mut lowest: Option<usize> = None;
                 store.retain(|_, state| {
                     // Only a key with a stop at or below the release can drop
-                    // anything.
+                    // anything; a key that tells nothing has no such hint.
                     let mut keep = true;
-                    if state.prunable.is_some_and(|p| p <= released) {
+                    if self.asked || state.prunable.is_some_and(|p| p <= released) {
                         let (clean, prunable) = state.seq.prune_membership(released, cx.obs);
                         keep = clean == CleanUp::Keep;
                         state.prunable = prunable;
@@ -320,6 +340,7 @@ impl Family for NotSince {
                     }
                     keep
                 });
+                cx.due.membership().kept = store.len();
                 // The timestamps below the lowest record left and the release
                 // are read no more, but for the dated time point that bounds
                 // the first one without a timestamp above them.
@@ -344,6 +365,17 @@ impl Family for NotSince {
                 cx.due.windows().lower(key, &state.seq.due_state(Some(&tuple)), cx.obs);
             }
         });
+    }
+
+    /// Off the records of `tuple`'s key, where its subscriber holds: at a
+    /// settled time point that is what the timestamps will ever say.
+    fn holds(&self, store: &mut KeyedStore<Valuation, Self::State>, tuple: &Valuation, tp: usize, obs: &mut ObservationSequence) -> bool {
+        let Some(state) = store.get_mut(&self.rhs_key.gather(tuple)) else {
+            return false;
+        };
+        state.seq.membership(Some(tuple), obs).holding.iter().any(|(_, stretches)| {
+            stretches.iter().any(|&(start, stop)| start <= tp && stop.map_or(true, |stop| tp < stop))
+        })
     }
 }
 
