@@ -71,7 +71,7 @@ pub(crate) fn option_min(option: Option<usize>, val: usize) -> Option<usize> {
     }
 }
 
-/// NOT SINCE's lower of two optional floors (`neg_since_state`), a missing
+/// The old NOT SINCE operators' lower of two optional floors, a missing
 /// one ignored.
 #[cfg(test)]
 pub(crate) fn option_pair_min(a: Option<usize>, b: Option<usize>) -> Option<usize> {
