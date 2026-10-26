@@ -115,6 +115,7 @@ impl TypeSystem {
                     let (lhs_attrs, lhs_sig) =
                         _inner(let_past_map.clone(), *lhs, base_to_expr.clone());
                     let (rhs_attrs, rhs_sig) = _inner(let_past_map, *rhs, base_to_expr);
+                    agree(&lhs_attrs, &lhs_sig, &rhs_attrs, &rhs_sig);
 
                     if lhs_sig.is_none() || rhs_sig.is_none() {
                         if lhs_sig.is_none() {
@@ -153,6 +154,7 @@ impl TypeSystem {
                     let (lhs_attrs, lhs_sig) =
                         _inner(let_past_map.clone(), *lhs, base_to_expr.clone());
                     let (rhs_attrs, rhs_sig) = _inner(let_past_map, *rhs, base_to_expr);
+                    agree(&lhs_attrs, &lhs_sig, &rhs_attrs, &rhs_sig);
 
                     if lhs_attrs == rhs_attrs {
                         let sig = match (lhs_sig, rhs_sig) {
@@ -195,7 +197,8 @@ impl TypeSystem {
                 Expr::Antijoin(lhs, rhs) => {
                     let (lhs_attrs, lhs_sig) =
                         _inner(let_past_map.clone(), *lhs, base_to_expr.clone());
-                    let (_, _) = _inner(let_past_map, *rhs, base_to_expr);
+                    let (rhs_attrs, rhs_sig) = _inner(let_past_map, *rhs, base_to_expr);
+                    agree(&lhs_attrs, &lhs_sig, &rhs_attrs, &rhs_sig);
                     (lhs_attrs, lhs_sig)
                 }
 
@@ -206,13 +209,20 @@ impl TypeSystem {
                     let let_key = (name.clone(), args.len());
                     let mut alpha_scope = let_past_map.clone();
                     alpha_scope.insert(let_key.clone());
-                    let (_, lhs_sig) = _inner(alpha_scope, *alpha, base_to_expr.clone());
+                    let (_, lhs_sig) = _inner(alpha_scope, *alpha.clone(), base_to_expr.clone());
 
+                    // The binding hides any outer predicate of its name and arity.
                     let mut base_to_expr = base_to_expr;
+                    base_to_expr.retain(|e, _| {
+                        !matches!(e, Fact(n, a) if *n == name && a.len() == args.len())
+                    });
                     base_to_expr.insert(Fact(name, args), lhs_sig.unwrap());
 
                     let mut let_past_map = let_past_map;
                     let_past_map.remove(&let_key);
+                    // Alpha once more with the binding's types: each recursive
+                    // use now meets what it is joined with, as in VeriMon.
+                    _inner(let_past_map.clone(), *alpha, base_to_expr.clone());
                     _inner(let_past_map, *beta, base_to_expr)
                 }
                 Expr::LetSimple(name, args, alpha, beta) => {
@@ -336,6 +346,34 @@ impl TypeSystem {
         )
         .1
         .unwrap()
+    }
+}
+
+/// A variable both sides of a join, union or anti-join bind has one type, as
+/// VeriMon's type check requires; otherwise the plan is refused (the
+/// pre-flight turns the panic into an exit-2 diagnostic).
+fn agree(
+    lhs_attrs: &[String],
+    lhs_sig: &Option<Vec<SigType>>,
+    rhs_attrs: &[String],
+    rhs_sig: &Option<Vec<SigType>>,
+) {
+    let (Some(lhs_sig), Some(rhs_sig)) = (lhs_sig, rhs_sig) else {
+        return;
+    };
+    for (var, lhs_type) in zip(lhs_attrs, lhs_sig) {
+        if let Some(rhs_type) = rhs_attrs
+            .iter()
+            .position(|v| v == var)
+            .and_then(|i| rhs_sig.get(i))
+        {
+            if rhs_type != lhs_type {
+                panic!(
+                    "the variable '{}' has the type {:?} on one side and {:?} on the other",
+                    var, lhs_type, rhs_type
+                );
+            }
+        }
     }
 }
 

@@ -190,7 +190,8 @@ pub struct ProgArgs {
 /// Main-thread pre-flight type check. Runs the same parse + plan + type
 /// resolution the dataflow builder would, on the main thread, capturing any
 /// panic. Recognized build-time errors (unknown predicate, SUM/AVG/MED over a
-/// string column, malformed signature) become a clean `Err(reason)` -> exit 2;
+/// string column, a variable of two types, malformed signature) become a clean
+/// `Err(reason)` -> exit 2;
 /// any other panic (an operator `infer_type` does not cover, or a top-level
 /// None) is a pre-flight COVERAGE gap, not a formula error, so it returns Ok
 /// and the normal build proceeds unchanged -- a valid formula is never rejected
@@ -229,6 +230,7 @@ fn preflight_type_check(policy: &str, options: &OperatorOptions) -> Result<(), S
             let genuine = msg.contains("undefined on the string column")
                 || msg.contains("Predicate not in Signature")
                 || msg.contains("No signature known")
+                || msg.contains("on one side and")
                 || msg.contains("Cst survived");
             if genuine {
                 Err(msg)
