@@ -39,7 +39,8 @@ use super::legacy_fold::{once as old_once, since as old_since, until as old_unti
 use super::range_insert::emitted_multiset;
 use super::record::{neighbours, violation, Direction, RunKey, RunRecord, Stretch};
 use super::rules::{
-    EarliestFirstTakeStretch, Eventually, NotSince, NotUntil, Once, Since, SinceTime, TakeFirst, TakeLast, TakeLastFarthestStretch, Until,
+    EarliestFirstTakeStretch, Eventually, LatestLast, NotSince, NotUntil, Once, Since, SinceTime, TakeFirst, TakeLast, TakeLastFarthestStretch,
+    Until,
 };
 use crate::operators::data_structures::overlap_free_partial_sequences::types as ofps;
 use crate::operators::data_structures::overlap_free_sequences::types as ofs;
@@ -540,12 +541,138 @@ const TWO_SIDED_OFPS: &[Domain] = &[Domain { n: 3, runs: 3, entries: 3 }, Domain
 
 #[test]
 fn once_time_folds_as_before() {
-    compare_folds::<ofs::PastSat0>("ONCE [0,b] time", ONE_SIDED_OFS, Sides::Up, &all_pendings, Applies::Extensions, &fold::<_, Once>, &|r, p| {
+    compare_folds::<ofs::PastSat0>("ONCE [0,b] time", ONE_SIDED_OFS, Sides::Up, &all_pendings, Applies::Extensions, &fold::<_, OnceByCount>, &|r, p| {
         plain(old_once::once_time_0_b(r, ups(p)))
     });
-    compare_folds::<ofs::PastSatA>("ONCE [a,b] time", TWO_SIDED_OFS, Sides::Both, &all_pendings, Applies::Extensions, &fold::<_, Once>, &|r, p| {
+    compare_folds::<ofs::PastSatA>("ONCE [a,b] time", TWO_SIDED_OFS, Sides::Both, &all_pendings, Applies::Extensions, &fold::<_, OnceByCount>, &|r, p| {
         plain(old_once::once_time_a_b(r, spans(p)))
     });
+}
+
+/// ONCE's fold rules before it kept the extensions of the runs a run
+/// swallows: after swallowing `n` runs the fold skips the next `n - 1`
+/// extensions, whichever runs they belong to.
+struct OnceByCount;
+
+impl FoldRules<ofs::PastSat0> for OnceByCount {
+    type Absorb = TakeLast;
+    type Other = Alone;
+    const CURSOR: Cursor = Cursor::ByCount;
+    const ORDER: Order = Order::OtherFirst;
+}
+
+impl FoldRules<ofs::PastSatA> for OnceByCount {
+    type Absorb = TakeLast;
+    type Other = Alone;
+    const CURSOR: Cursor = Cursor::ByCount;
+    const ORDER: Order = Order::OtherFirst;
+}
+
+impl GroupRules<ofs::PastSat0> for OnceByCount {
+    type Absorb = LatestLast;
+    const KEY: GroupKey = GroupKey::Equal;
+}
+
+impl GroupRules<ofs::PastSatA> for OnceByCount {
+    type Absorb = TakeLast;
+    const KEY: GroupKey = GroupKey::Overlapping;
+}
+
+/// ONCE's fold (`grouped`: after the grouping, as its time updates run it)
+/// against its rules before it kept the swallowed runs' extensions
+/// (`OnceByCount`, which the frozen loops equal, see
+/// `once_time_folds_as_before`): the two are equal on every case in which no
+/// extension raises its run up to the run above it, since only a run that
+/// swallows moves the cursor otherwise. On the cases that are well-formed and
+/// grow in order, today's rules lose no position (asserted), where the rules
+/// before lost some; with a window from 0, which has no other side, they also
+/// emit none twice and leave the list well-formed (asserted).
+fn compare_once_folds<R: Rec>(name: &str, domains: &[Domain], sides: Sides, grouped: bool)
+where
+    Once: FoldRules<R> + GroupRules<R>,
+    OnceByCount: FoldRules<R> + GroupRules<R>,
+{
+    let run = |rules_today: bool, runs: &mut Vec<R>, pending: &[Pending]| match (grouped, rules_today) {
+        (true, true) => fold_grouped::<_, Once>(runs, pending),
+        (true, false) => fold_grouped::<_, OnceByCount>(runs, pending),
+        (false, true) => fold_extend::<_, Once>(runs, pending).emitted,
+        (false, false) => fold_extend::<_, OnceByCount>(runs, pending).emitted,
+    };
+    let (mut all, mut grown, mut grown_before) = (Tally::default(), Tally::default(), Tally::default());
+    let (mut a, mut b) = (Vec::new(), Vec::new());
+    for d in domains {
+        let vals = values(sides, d.n + 1);
+        for runs in lists(&records::<R>(d.n), d.runs) {
+            let well_formed = violation(&runs, R::STRETCH).is_none();
+            for pending in pending_lists(&runs, d.entries, &vals, &all_pendings) {
+                a.clone_from(&runs);
+                b.clone_from(&runs);
+                let got = run(true, &mut a, &pending);
+                let before = run(false, &mut b, &pending);
+                if !raises_into_the_run_above(&runs, &pending) {
+                    assert!(
+                        got == before && same(&a, &b),
+                        "{name}: {runs:?} with {pending:?} raises no run into the run above, yet\n  new {got:?} -> {a:?}\n  before {before:?} -> {b:?}"
+                    );
+                }
+                let case = || format!("{runs:?} with {pending:?} emits {got:?} -> {a:?}");
+                let promise = promised(&runs, &pending);
+                all.record(&runs, well_formed, &a, &got, promise, case);
+                if well_formed && ascending_growth(&runs, &pending) {
+                    grown.record(&runs, well_formed, &a, &got, promise, case);
+                    grown_before.record(&runs, well_formed, &b, &before, promise, || format!("{runs:?} with {pending:?} emits {before:?} -> {b:?}"));
+                }
+            }
+        }
+    }
+    assert!(all.cases > 1000, "{name}: only {} cases", all.cases);
+    all.print(name);
+    grown.print(&format!("{name}, well-formed and growing in order"));
+    grown_before.print(&format!("{name}, well-formed and growing in order, by count"));
+    assert_eq!(grown.lost, 0, "{name}: {:?}", grown.examples);
+    assert!(grown_before.lost > 0, "{name}: the count cursor lost no position");
+    if matches!(sides, Sides::Up) {
+        assert_eq!((grown.duplicate, grown.ill_formed), (0, 0), "{name}: {:?}", grown.examples);
+    }
+}
+
+#[test]
+fn once_folds_keep_the_extensions_of_the_runs_they_swallow() {
+    compare_once_folds::<ofs::PastSat0>("ONCE [0,b] time, keeping", ONE_SIDED_OFS, Sides::Up, false);
+    compare_once_folds::<ofs::PastSat0>("ONCE [0,b] time update, keeping", ONE_SIDED_OFS, Sides::Up, true);
+    compare_once_folds::<ofs::PastSatA>("ONCE [a,b] time, keeping", TWO_SIDED_OFS, Sides::Both, false);
+    compare_once_folds::<ofs::PastSatA>("ONCE [a,b] time update, keeping", TWO_SIDED_OFS, Sides::Both, true);
+}
+
+/// The runs of the betas at 0, 2 and 4 hold their own positions. Run 0's
+/// extension to 3 swallows runs 1 and 2 (4 touches 3), and the merged run
+/// holds 0 to 4. The extensions of the runs it swallowed then apply to it:
+/// run 1's to 5, or, where only run 3 above them has one, run 3's own to 9.
+/// The count cursor skipped the next extension after the two swallowed runs,
+/// whichever run it belonged to, and lost 5 and 9.
+#[test]
+fn a_merged_once_run_keeps_the_extensions_of_the_runs_it_swallowed() {
+    let run = |tp, lowest, highest| ofs::PastSat0 { tp, lowest, highest };
+    let fields = |runs: &[ofs::PastSat0]| runs.iter().map(|r| r.fields()).collect::<Vec<_>>();
+    let three = vec![run(0, 0, 0), run(2, 2, 2), run(4, 4, 4)];
+    let to_3_and_5 = [Pending::up(0, 3), Pending::up(1, 5)];
+    let (mut kept, mut counted) = (three.clone(), three.clone());
+    assert_eq!(fold_extend::<_, Once>(&mut kept, &to_3_and_5).emitted, vec![1..2, 3..4, 5..6]);
+    assert_eq!(fields(&kept), vec![[4, 0, 5, 0, 0]]);
+    assert_eq!(fold_extend::<_, OnceByCount>(&mut counted, &to_3_and_5).emitted, vec![1..2, 3..4]);
+    assert_eq!(fields(&counted), vec![[4, 0, 4, 0, 0]]);
+
+    let four = vec![run(0, 0, 0), run(2, 2, 2), run(4, 4, 4), run(8, 8, 8)];
+    let to_4_and_9 = [Pending::up(0, 4), Pending::up(3, 9)];
+    let (mut kept, mut counted) = (four.clone(), four);
+    assert_eq!(fold_extend::<_, Once>(&mut kept, &to_4_and_9).emitted, vec![1..2, 3..4, 9..10]);
+    assert_eq!(fields(&kept), vec![[4, 0, 4, 0, 0], [8, 8, 9, 0, 0]]);
+    assert_eq!(fold_extend::<_, OnceByCount>(&mut counted, &to_4_and_9).emitted, vec![1..2, 3..4]);
+
+    let mut every = three;
+    let out = fold_extend::<_, Once>(&mut every, &[Pending::up(0, 3), Pending::up(1, 5), Pending::up(2, 6)]).emitted;
+    assert_eq!(out, vec![1..2, 3..4, 5..6, 6..7]);
+    assert_eq!(fields(&every), vec![[4, 0, 6, 0, 0]]);
 }
 
 #[test]
@@ -675,13 +802,13 @@ fn once_and_eventually_groups_merge_as_before() {
 
 #[test]
 fn once_and_eventually_time_updates_as_before() {
-    compare_folds::<ofs::PastSat0>("ONCE [0,b] time update", ONE_SIDED_OFS, Sides::Up, &all_pendings, Applies::Extensions, &group_fold::<_, Once>, &|r, p| {
+    compare_folds::<ofs::PastSat0>("ONCE [0,b] time update", ONE_SIDED_OFS, Sides::Up, &all_pendings, Applies::Extensions, &group_fold::<_, OnceByCount>, &|r, p| {
         let (left, mut grouped) = old_once::compress_updates_0b(ups(p), r);
         let mut out = old_once::once_time_0_b(r, left);
         out.append(&mut grouped);
         plain(out)
     });
-    compare_folds::<ofs::PastSatA>("ONCE [a,b] time update", TWO_SIDED_OFS, Sides::Both, &all_pendings, Applies::Extensions, &group_fold::<_, Once>, &|r, p| {
+    compare_folds::<ofs::PastSatA>("ONCE [a,b] time update", TWO_SIDED_OFS, Sides::Both, &all_pendings, Applies::Extensions, &group_fold::<_, OnceByCount>, &|r, p| {
         let (left, mut grouped) = old_once::compress_updates_ab(spans(p), r);
         let mut out = old_once::once_time_a_b(r, left);
         out.append(&mut grouped);

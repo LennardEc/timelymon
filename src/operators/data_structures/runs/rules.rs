@@ -11,10 +11,11 @@
 //! - SINCE keeps the farther end of the two alpha stretches and UNTIL the
 //!   swallowed run's start; NOT SINCE and NOT UNTIL keep none;
 //! - the side a family does not fold: a two-ended SINCE run that lowers
-//!   swallows the runs below it that it reaches, and a two-ended UNTIL run
-//!   that rises swallows those above it (whatever lies between is that run's,
-//!   so only the gap is emitted); every other run extends alone;
-//! - the cursor: ONCE by count; SINCE and two-ended UNTIL apply the
+//!   swallows the runs below it that it reaches, and a two-ended UNTIL or
+//!   EVENTUALLY run that rises swallows those above it (whatever lies between
+//!   is that run's, so only the gap is emitted); every other run extends
+//!   alone;
+//! - the cursor: ONCE, SINCE and two-ended UNTIL and EVENTUALLY apply the
 //!   extensions of the runs a run swallows to the merged run; NOT SINCE skips
 //!   them, reports it, and its caller computes the merged run's extension
 //!   anew; the other future families take every extension in turn;
@@ -201,8 +202,10 @@ macro_rules! fold_rules {
     };
 }
 
-fold_rules!(Once, ofs::PastSat0, TakeLast, Cursor::ByCount, Order::OtherFirst);
-fold_rules!(Once, ofs::PastSatA, TakeLast, Cursor::ByCount, Order::OtherFirst);
+// ONCE keeps the extensions of the runs a run swallows: they apply to the
+// merged run in turn, whether or not every swallowed run has one.
+fold_rules!(Once, ofs::PastSat0, TakeLast, Cursor::Keep, Order::OtherFirst);
+fold_rules!(Once, ofs::PastSatA, TakeLast, Cursor::Keep, Order::OtherFirst);
 fold_rules!(Eventually, ofs::FutureSat0, EarliestFirst, Cursor::Step, Order::OtherFirst);
 fold_rules!(NotSince, ofps::PastSat0, TakeLast, Cursor::ByIndex, Order::OtherFirst);
 fold_rules!(NotSince, ofps::PastSatA, TakeLast, Cursor::ByIndex, Order::OtherFirst);

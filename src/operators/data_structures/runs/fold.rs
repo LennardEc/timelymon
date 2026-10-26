@@ -206,9 +206,13 @@ impl Pending {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cursor {
     /// A run that swallowed `n` runs above it skips the next `n` pending
-    /// extensions minus one: when the extensions are those of consecutive runs, the last
-    /// swallowed run's extension then applies to the merged run and the
-    /// others are not applied. A run that swallowed none moves on by one.
+    /// extensions minus one, whichever runs they belong to: when the
+    /// extensions are those of consecutive runs, the last swallowed run's
+    /// extension then applies to the merged run and the others are not
+    /// applied; otherwise extensions are lost. A run that swallowed none
+    /// moves on by one. ONCE's rule until it kept them; only the tests'
+    /// copy of the rules before uses it.
+    #[cfg(test)]
     ByCount,
     /// The pending extensions of the runs a run swallowed, matched by their
     /// index, are not applied; [`fold_extend`] reports that it skipped some.
@@ -426,6 +430,7 @@ pub fn fold_extend<R: RunRecord, F: FoldRules<R>>(runs: &mut Vec<R>, pending: &[
         let e = extend_run::<R, F>(runs, at, p.lowest, p.highest, &mut emitted);
         removed += e.below + e.above;
         match F::CURSOR {
+            #[cfg(test)]
             Cursor::ByCount => k += e.above.max(1),
             Cursor::ByIndex => {
                 k += 1;
