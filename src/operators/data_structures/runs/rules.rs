@@ -204,7 +204,6 @@ macro_rules! fold_rules {
 fold_rules!(Once, ofs::PastSat0, TakeLast, Cursor::ByCount, Order::OtherFirst);
 fold_rules!(Once, ofs::PastSatA, TakeLast, Cursor::ByCount, Order::OtherFirst);
 fold_rules!(Eventually, ofs::FutureSat0, EarliestFirst, Cursor::Step, Order::OtherFirst);
-fold_rules!(Eventually, ofs::FutureSatA, TakeFirst, Cursor::Step, Order::OtherLastUnlessFolding);
 fold_rules!(NotSince, ofps::PastSat0, TakeLast, Cursor::ByIndex, Order::OtherFirst);
 fold_rules!(NotSince, ofps::PastSatA, TakeLast, Cursor::ByIndex, Order::OtherFirst);
 fold_rules!(Until, ofps::FutureSat0, EarliestFirstTakeStretch, Cursor::Step, Order::OtherFirst);
@@ -260,6 +259,19 @@ impl FoldRules<ofps::FutureSatA> for Until {
     type Other = Swallows<TakeLast>;
     const CURSOR: Cursor = Cursor::Keep;
     const ORDER: Order = Order::OtherFirst;
+}
+
+/// EVENTUALLY with a window from a above 0, in its time updates, likewise: a
+/// late timestamp can raise a run's last output into the run above it, whose
+/// own extension need not be pending (a beta placed from its timestamp's
+/// bounds, the one above it from its own). The run swallows the runs above
+/// it that the raise reaches and takes the last witness of the run it
+/// swallows, and their extensions then apply to it in turn.
+impl FoldRules<ofs::FutureSatA> for Eventually {
+    type Absorb = TakeFirst;
+    type Other = Swallows<TakeLast>;
+    const CURSOR: Cursor = Cursor::Keep;
+    const ORDER: Order = Order::OtherLastUnlessFolding;
 }
 
 macro_rules! group_rules {

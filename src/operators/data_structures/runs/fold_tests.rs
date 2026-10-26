@@ -33,12 +33,14 @@ use std::ops::Range;
 
 use super::fold::{
     extend_alone, extended, extends_alone, fold_extend, fold_grouped, group_extensions, insert_run, meets, meets_with, reaches, Alone, Branch,
-    Cursor, FoldRules, GroupRules, InsertRules, Order, Pending,
+    Cursor, FoldRules, GroupKey, GroupRules, InsertRules, Order, Pending,
 };
 use super::legacy_fold::{once as old_once, since as old_since, until as old_until};
 use super::range_insert::emitted_multiset;
 use super::record::{neighbours, violation, Direction, RunKey, RunRecord, Stretch};
-use super::rules::{EarliestFirstTakeStretch, Eventually, NotSince, NotUntil, Once, Since, SinceTime, TakeLastFarthestStretch, Until};
+use super::rules::{
+    EarliestFirstTakeStretch, Eventually, NotSince, NotUntil, Once, Since, SinceTime, TakeFirst, TakeLast, TakeLastFarthestStretch, Until,
+};
 use crate::operators::data_structures::overlap_free_partial_sequences::types as ofps;
 use crate::operators::data_structures::overlap_free_sequences::types as ofs;
 
@@ -551,9 +553,104 @@ fn eventually_time_folds_as_before() {
     compare_folds::<ofs::FutureSat0>("EVENTUALLY [0,b] time", ONE_SIDED_OFS, Sides::Down, &all_pendings, Applies::Extensions, &fold::<_, Eventually>, &|r, p| {
         plain(old_once::eventually_time_0_b(r, downs(p)))
     });
-    compare_folds::<ofs::FutureSatA>("EVENTUALLY [a,b] time", TWO_SIDED_OFS, Sides::Both, &all_pendings, Applies::Extensions, &fold::<_, Eventually>, &|r, p| {
+    compare_folds::<ofs::FutureSatA>("EVENTUALLY [a,b] time", TWO_SIDED_OFS, Sides::Both, &all_pendings, Applies::Extensions, &fold::<_, EventuallyRaisingAlone>, &|r, p| {
         plain(old_once::eventually_time_a_b(r, spans(p)))
     });
+}
+
+/// EVENTUALLY's fold rules with a window from a above 0 before a raise
+/// swallowed the runs above it: every run raises alone, and the extensions
+/// apply in turn.
+struct EventuallyRaisingAlone;
+
+impl FoldRules<ofs::FutureSatA> for EventuallyRaisingAlone {
+    type Absorb = TakeFirst;
+    type Other = Alone;
+    const CURSOR: Cursor = Cursor::Step;
+    const ORDER: Order = Order::OtherLastUnlessFolding;
+}
+
+impl GroupRules<ofs::FutureSatA> for EventuallyRaisingAlone {
+    type Absorb = TakeLast;
+    const KEY: GroupKey = GroupKey::Overlapping;
+}
+
+/// EVENTUALLY's fold with a window from a above 0 (`grouped`: after the
+/// grouping, as its time updates run it) against its rules before a raise
+/// swallowed the runs above it (`EventuallyRaisingAlone`, which the frozen
+/// loop equals, see `eventually_time_folds_as_before`): the two are equal on
+/// every case in which no extension raises its run up to the run above it.
+/// On the cases that are well-formed and grow in order, today's rules emit no
+/// position twice, lose none and leave the list well-formed (asserted); the
+/// rules before emitted positions twice there.
+fn compare_eventually_folds(name: &str, grouped: bool) {
+    let run = |rules_today: bool, runs: &mut Vec<ofs::FutureSatA>, pending: &[Pending]| match (grouped, rules_today) {
+        (true, true) => fold_grouped::<_, Eventually>(runs, pending),
+        (true, false) => fold_grouped::<_, EventuallyRaisingAlone>(runs, pending),
+        (false, true) => fold_extend::<_, Eventually>(runs, pending).emitted,
+        (false, false) => fold_extend::<_, EventuallyRaisingAlone>(runs, pending).emitted,
+    };
+    let (mut all, mut grown, mut grown_alone) = (Tally::default(), Tally::default(), Tally::default());
+    let (mut raised, mut grown_raised) = (0u64, 0u64);
+    let (mut a, mut b) = (Vec::new(), Vec::new());
+    for d in TWO_SIDED_OFS {
+        let vals = values(Sides::Both, d.n + 1);
+        for runs in lists(&records::<ofs::FutureSatA>(d.n), d.runs) {
+            let well_formed = violation(&runs, Stretch::Unused).is_none();
+            for pending in pending_lists(&runs, d.entries, &vals, &all_pendings) {
+                a.clone_from(&runs);
+                b.clone_from(&runs);
+                let got = run(true, &mut a, &pending);
+                let alone = run(false, &mut b, &pending);
+                let raises = raises_into_the_run_above(&runs, &pending);
+                if raises {
+                    raised += 1;
+                } else {
+                    assert!(
+                        got == alone && same(&a, &b),
+                        "{name}: {runs:?} with {pending:?} raises no run into the run above, yet\n  new {got:?} -> {a:?}\n  alone {alone:?} -> {b:?}"
+                    );
+                }
+                let case = || format!("{runs:?} with {pending:?} emits {got:?} -> {a:?}");
+                let promise = promised(&runs, &pending);
+                all.record(&runs, well_formed, &a, &got, promise, case);
+                if well_formed && ascending_growth(&runs, &pending) {
+                    grown.record(&runs, well_formed, &a, &got, promise, case);
+                    grown_alone.record(&runs, well_formed, &b, &alone, promise, || format!("{runs:?} with {pending:?} emits {alone:?} -> {b:?}"));
+                    grown_raised += u64::from(raises);
+                }
+            }
+        }
+    }
+    assert!(all.cases > 1000 && grown_raised > 0, "{name}: only {} cases, {grown_raised} of them grown with a raise into the run above", all.cases);
+    all.print(name);
+    grown.print(&format!("{name}, well-formed and growing in order"));
+    grown_alone.print(&format!("{name}, well-formed and growing in order, every run raising alone"));
+    eprintln!("fold_tests {name}: a raise reached the run above in {raised} cases, {grown_raised} of them grown in order");
+    assert_eq!((grown.duplicate, grown.lost, grown.ill_formed), (0, 0, 0), "{name}: {:?}", grown.examples);
+    assert!(grown_alone.duplicate > 0, "{name}: the runs raising alone emitted no position twice");
+}
+
+#[test]
+fn eventually_raises_swallow_the_runs_above_them() {
+    compare_eventually_folds("EVENTUALLY [a,b] time, raising", false);
+    compare_eventually_folds("EVENTUALLY [a,b] time update, raising", true);
+}
+
+/// The time update that printed a verdict twice: a beta at 11 placed from
+/// its timestamp's bounds holds position 7, the beta at 13 above it holds
+/// position 10; 11's own timestamp then raises its run to 10. Today the run
+/// swallows the one above and emits 8 and 9 only; raising alone emitted 10
+/// again.
+#[test]
+fn a_raised_eventually_run_swallows_the_run_above_it() {
+    let run = |lowest_tp, highest_tp, lowest, highest| ofs::FutureSatA { lowest_tp, highest_tp, lowest, highest };
+    let two = vec![run(11, 11, 7, 7), run(13, 13, 10, 10)];
+    let raise_to_10 = [Pending::both(0, 7, 10)];
+    let (mut merged, mut alone) = (two.clone(), two);
+    assert_eq!(fold_grouped::<_, Eventually>(&mut merged, &raise_to_10), vec![8..10]);
+    assert_eq!(merged.iter().map(|r| r.fields()).collect::<Vec<_>>(), vec![[11, 13, 7, 10, 0]]);
+    assert_eq!(fold_grouped::<_, EventuallyRaisingAlone>(&mut alone, &raise_to_10), vec![8..11]);
 }
 
 #[test]
@@ -596,7 +693,7 @@ fn once_and_eventually_time_updates_as_before() {
         out.append(&mut grouped);
         plain(out)
     });
-    compare_folds::<ofs::FutureSatA>("EVENTUALLY [a,b] time update", TWO_SIDED_OFS, Sides::Both, &all_pendings, Applies::Extensions, &group_fold::<_, Eventually>, &|r, p| {
+    compare_folds::<ofs::FutureSatA>("EVENTUALLY [a,b] time update", TWO_SIDED_OFS, Sides::Both, &all_pendings, Applies::Extensions, &group_fold::<_, EventuallyRaisingAlone>, &|r, p| {
         let (left, mut grouped) = old_once::compress_updates_ab(spans(p), r);
         let mut out = old_once::eventually_time_a_b(r, left);
         out.append(&mut grouped);
