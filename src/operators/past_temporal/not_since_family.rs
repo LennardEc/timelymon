@@ -68,9 +68,21 @@ impl NotSince {
         for (tuple, holding) in told.holding {
             cx.membership(&tuple, holding);
         }
-        let due = cx.due.membership();
-        for deadline in told.deadlines {
-            due.deadlines.entry(deadline).or_default().push(key.clone());
+        // The earliest deadline is filed once: when it passes, the key is
+        // asked again and files the next. A beta told alone can only add an
+        // earlier one.
+        let deadline = match tuple {
+            None => told.deadline,
+            Some(_) => match (state.deadline, told.deadline) {
+                (Some(was), Some(now)) => Some(was.min(now)),
+                (was, now) => was.or(now),
+            },
+        };
+        if deadline != state.deadline {
+            if let Some(d) = deadline {
+                cx.due.membership().deadlines.entry(d).or_default().push(key.clone());
+            }
+            state.deadline = deadline;
         }
         state.next_change = match (tuple, state.next_change, told.next_change) {
             (None, _, next) => next,
@@ -91,6 +103,9 @@ pub(crate) struct NotSinceKey {
     /// The membership mode: the lowest time point from which a stop of the
     /// key can become known (0: ask the key now).
     next_change: Option<usize>,
+    /// The membership mode: the deadline the key is filed under
+    /// (`Membership::deadline`).
+    deadline: Option<usize>,
     /// The membership mode: once the sink released beyond it, a sweep can
     /// drop a record of the key (`Membership::first_stop`, as last told or
     /// pruned; a beta told since only makes it early).
@@ -180,7 +195,7 @@ impl Family for NotSince {
 
     fn new_state(&self) -> Self::State {
         let seq = init_overlap_free_partial_neg_since(self.interval);
-        NotSinceKey { seq, membership: self.membership, next_change: None, prunable: None }
+        NotSinceKey { seq, membership: self.membership, next_change: None, deadline: None, prunable: None }
     }
 
     fn reads_timestamps(&self) -> bool {

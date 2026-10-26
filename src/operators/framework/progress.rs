@@ -2,6 +2,8 @@
 //! arrivals where needed, flushed under, and downgraded last in an activation
 //! to what it still owes.
 
+use std::collections::BTreeMap;
+
 use timely::dataflow::operators::{Capability, CapabilitySet, InputCapability};
 use timely::progress::frontier::AntichainRef;
 
@@ -18,7 +20,7 @@ use crate::progress::output::{OutputStage, EMISSION_CHECKS};
 use crate::progress::owed::{OwedSet, RuleFloor};
 use crate::progress::settled::{SettledView, TimedView, TopRule};
 use crate::timeunits::TimeInterval;
-use crate::types::{downgrade_owed, downgrade_owed_letpast, HeldCapabilityAdvance, TDataTime, TransmissionType};
+use crate::types::{downgrade_owed, downgrade_owed_letpast, HeldCapabilityAdvance, TDataTime, TransmissionRange, TransmissionType};
 
 pub(crate) trait Progress {
     /// A time message named the time points `lo..=hi`.
@@ -118,17 +120,37 @@ impl HullsProgress {
 /// sink holds nothing.
 pub(crate) struct TailProgress {
     caps: CapabilitySet<TDataTime>,
+    /// Each time point goes out as its own batch, stamped there.
+    per_point: bool,
 }
 
 impl TailProgress {
     pub(crate) fn new(capability: Capability<TDataTime>) -> Self {
-        TailProgress { caps: CapabilitySet::from_elem(capability) }
+        TailProgress { caps: CapabilitySet::from_elem(capability), per_point: false }
+    }
+
+    /// For a consumer released by time-point notifications (an aggregation),
+    /// which is notified at a time point without a timestamp only by a stamp
+    /// at it: one batch per time point, stamped exactly there.
+    pub(crate) fn per_point(capability: Capability<TDataTime>) -> Self {
+        TailProgress { per_point: true, ..Self::new(capability) }
     }
 }
 
 impl Progress for TailProgress {
-    fn flush(&self, stage: &mut OutputStage, give: impl FnMut(&Capability<TDataTime>, &mut Vec<TransmissionType>)) {
-        stage.flush_partitioned(&self.caps, give);
+    fn flush(&self, stage: &mut OutputStage, mut give: impl FnMut(&Capability<TDataTime>, &mut Vec<TransmissionType>)) {
+        if !self.per_point {
+            return stage.flush_partitioned(&self.caps, give);
+        }
+        let mut by_point: BTreeMap<usize, Vec<TransmissionType>> = BTreeMap::new();
+        for (tuple, ranges) in stage.drain() {
+            for tp in ranges.iter().flat_map(TransmissionRange::points) {
+                by_point.entry(tp).or_default().push((tuple.clone(), vec![TransmissionRange::Single(tp)]));
+            }
+        }
+        for (tp, mut batch) in by_point {
+            give(&self.caps.delayed(&TDataTime::TimePoint(tp)), &mut batch);
+        }
     }
 
     fn publish<'f>(

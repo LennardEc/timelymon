@@ -159,6 +159,26 @@ impl<F: Family, K: Sink, P: Progress> TemporalOp<F, K, P> {
         }
     }
 
+    /// The probe path: the facts of a message on the input the sink asks with
+    /// go to the sink as they are; the family's keys never see them.
+    pub(crate) fn on_probe(&mut self, message: &InputCapability<TDataTime>, facts: impl Iterator<Item = TransmissionType>) {
+        let Some((lo, _)) = message.time().bounds() else {
+            return;
+        };
+        self.clocks.all.name(lo);
+        for (tuple, ranges) in facts {
+            name_record(&mut self.clocks.data, &ranges);
+            self.sink.put_probe(tuple, ranges);
+        }
+    }
+
+    /// Before `end_activation`: the frontier of the input the sink asks with.
+    pub(crate) fn probe_frontier(&mut self, frontier: AntichainRef<'_, TDataTime>) {
+        let mut view = SettledView::new();
+        view.reread([frontier]);
+        self.sink.bound_probe(view.floor());
+    }
+
     /// The end of an activation: the keys the frontiers reach, what the sink
     /// releases, the ceiling cut, the flush and the due visit (in the
     /// operator's order), the end of the stream, the downgrade last, and the

@@ -5,9 +5,17 @@ use crate::dataflow_constructor::dataflow_constructor::{MonitorReturn, MonitorSt
 use crate::parser::formula_syntax_tree::{AggFunc, Constant};
 use crate::timeunits::TimeInterval;
 use crate::types::TDataTime::TimePoint;
-use crate::types::{get_first_and_last, OperatorOptions, TDataTime, TransmissionRange};
+use crate::types::{get_first_and_last, OperatorOptions, TDataTime, TransmissionRange, TransmissionType};
 use timely::dataflow::channels::pact::Pipeline;
-use timely::dataflow::operators::{Capability, FrontierNotificator, Operator};
+use timely::container::CapacityContainerBuilder;
+use timely::dataflow::operators::generic::builder_rc::OperatorBuilder;
+use timely::dataflow::operators::generic::OutputBuilder;
+use timely::dataflow::operators::{Capability, Exchange, FrontierNotificator, Operator};
+use timely::progress::operate::FrontierInterest;
+
+use crate::building_blocks::fast_hash::fast_hash_columns;
+use crate::operators::past_temporal::neg_since_state::indices_of;
+use crate::operators::support::support_operators::route_broadcast_all;
 use timely::progress::frontier::AntichainRef;
 use timely::progress::Timestamp;
 
@@ -19,7 +27,7 @@ use crate::operators::data_structures::types::CleanUp::Keep;
 use crate::operators::non_temporal_shared_functions::{get_common_variables, split_keys};
 use crate::operators::operator_templates::past_operators_template::PastOperatorsTemplate;
 use crate::operators::framework::{
-    past_window_capability, Aggregate, AggregateWindow, DatedOrder, EndPath, EosGate, HoldingAggregate, HullsProgress, LetPastProgress, PastAggregationProgress, Progress, Sink, SweepMode, TailProgress, TemporalOp, TimePath, Verdicts, VisitOrder, WalkRule,
+    past_window_capability, Aggregate, AggregateWindow, DatedOrder, EndPath, EosGate, HoldingAggregate, HoldingProbe, HullsProgress, LetPastProgress, PastAggregationProgress, Progress, Sink, SweepMode, TailProgress, TemporalOp, TimePath, Verdicts, VisitOrder, WalkRule,
 };
 use crate::operators::past_temporal::once_due::OnceDue;
 use crate::operators::past_temporal::once_family::Once;
@@ -481,6 +489,27 @@ pub trait PastOperators<'scope, T: Timestamp> {
         term: String,
         group_by: Vec<String>,
     ) -> MonitorReturn<'scope, T>;
+
+    /// `B AND ((NOT self) SINCE_interval rhs)`, attributes of the right operand
+    /// among B's and of `self` among the right operand's (the dataflow
+    /// constructor checks this): NOT SINCE's family read for where each
+    /// valuation of the right operand holds, asked by B's facts at their own
+    /// time points (`HoldingProbe`). Returns B's facts that satisfy the SINCE,
+    /// in `out_attrs` order (a permutation of B's attributes). The operands
+    /// are partitioned here.
+    #[allow(clippy::too_many_arguments)]
+    fn neg_since_join(
+        self,
+        rhs_stream: MonitorStream<'scope, T>,
+        b_stream: MonitorStream<'scope, T>,
+        time_stream: TimeStream<'scope, T>,
+        lhs_attrs: &[String],
+        rhs_attrs: &[String],
+        b_attrs: &[String],
+        out_attrs: &[String],
+        interval: TimeInterval,
+        options: OperatorOptions,
+    ) -> MonitorStream<'scope, T>;
 }
 
 impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTime> {
@@ -1162,6 +1191,90 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         // released: the open tail from there is owed.
         let progress = |capability, _| TailProgress::new(capability);
         (attrs, not_since_stream(self, rhs_stream, time_stream, interval, &options, names, family, due, sink, progress))
+    }
+
+    fn neg_since_join(
+        self,
+        rhs_stream: MonitorStream<'scope, TDataTime>,
+        b_stream: MonitorStream<'scope, TDataTime>,
+        time_stream: TimeStream<'scope, TDataTime>,
+        lhs_attrs: &[String],
+        rhs_attrs: &[String],
+        b_attrs: &[String],
+        out_attrs: &[String],
+        interval: TimeInterval,
+        options: OperatorOptions,
+    ) -> MonitorStream<'scope, TDataTime> {
+        let key_in_beta = indices_of(lhs_attrs, rhs_attrs);
+        let key_in_b = indices_of(lhs_attrs, b_attrs);
+        let beta_in_b = indices_of(rhs_attrs, b_attrs);
+        let out_in_b = indices_of(out_attrs, b_attrs);
+        let out_is_b = out_in_b.iter().enumerate().all(|(n, &i)| n == i);
+
+        // Partitioned by the key, A's variables (C binds them all); without
+        // key variables, C and B by C's valuation and A everywhere.
+        let peers = time_stream.scope().peers();
+        let (alpha_stream, beta_stream, b_stream) = if lhs_attrs.is_empty() {
+            let all_of_beta: Vec<usize> = (0..rhs_attrs.len()).collect();
+            let beta_in_b = beta_in_b.clone();
+            (
+                route_broadcast_all(self, peers),
+                rhs_stream.exchange(move |(t, _): &TransmissionType| fast_hash_columns(t, &all_of_beta)),
+                b_stream.exchange(move |(t, _): &TransmissionType| fast_hash_columns(t, &beta_in_b)),
+            )
+        } else {
+            let all_of_alpha: Vec<usize> = (0..lhs_attrs.len()).collect();
+            let key_in_beta = key_in_beta.clone();
+            (
+                self.exchange(move |(t, _): &TransmissionType| fast_hash_columns(t, &all_of_alpha)),
+                rhs_stream.exchange(move |(t, _): &TransmissionType| fast_hash_columns(t, &key_in_beta)),
+                b_stream.exchange(move |(t, _): &TransmissionType| fast_hash_columns(t, &key_in_b)),
+            )
+        };
+        let rhs_key = Projection::new(key_in_beta, rhs_attrs.len(), OutOfRange::Skip);
+        let beta_in_b = Projection::new(beta_in_b, b_attrs.len(), OutOfRange::Panic);
+        let out_in_b = (!out_is_b).then(|| Projection::new(out_in_b, b_attrs.len(), OutOfRange::Panic));
+
+        // As NOT SINCE's operator (`not_since_stream`), with B as a fourth
+        // input that only the sink reads.
+        let path = TimePath { dated: DatedOrder::BeforeWalk, sweep: SweepMode::Sweep, walk: WalkRule::FullAtZero, agenda: true };
+        let end = EndPath { cut_at_ceiling: false, visit: VisitOrder::AfterFlush, eos: EosGate::Never };
+        let obs = ObservationSequence::new(options.lookup());
+        let dated = !interval.is_infinite() || interval.get_start() > 0;
+        let sink = HoldingProbe::new(beta_in_b, out_in_b, dated);
+        let due = NotSinceDue::Membership(MembershipDue::default());
+        let family = NotSince::membership(interval, rhs_key);
+
+        let mut builder = OperatorBuilder::new("Negative Since Join".to_owned(), time_stream.scope());
+        let (output, output_stream) = builder.new_output();
+        let mut output = OutputBuilder::<TDataTime, CapacityContainerBuilder<Vec<TransmissionType>>>::from(output);
+        let mut time_input = builder.new_input(time_stream, Pipeline);
+        let mut alpha_input = builder.new_input(alpha_stream, Pipeline);
+        let mut beta_input = builder.new_input(beta_stream, Pipeline);
+        let mut b_input = builder.new_input(b_stream, Pipeline);
+        for input in 0..4 {
+            builder.set_notify_for(input, FrontierInterest::IfCapability);
+        }
+        builder.build(move |mut capabilities| {
+            // One batch per answered time point, stamped there: a consumer
+            // released by time-point notifications (an aggregation) is
+            // notified at a time point without a timestamp only by a stamp
+            // at it.
+            let progress = TailProgress::per_point(capabilities.pop().unwrap());
+            let mut op = TemporalOp::new("neg_since_join", family, due, path, end, obs, sink, progress);
+            move |frontiers| {
+                let mut output = output.activate();
+                time_input.for_each(|time, data| op.on_time(time.time(), TimeMessage::read(time.time(), data.drain(..))));
+                alpha_input.for_each(|time, data| op.on_data(Port::Alpha, &time, data.drain(..)));
+                beta_input.for_each(|time, data| op.on_data(Port::Beta, &time, data.drain(..)));
+                b_input.for_each(|time, data| op.on_probe(&time, data.drain(..)));
+                op.probe_frontier(frontiers[3].frontier());
+                op.end_activation(frontiers[0].frontier(), &[frontiers[1].frontier(), frontiers[2].frontier()], |cap, part| {
+                    output.session(cap).give_container(part)
+                });
+            }
+        });
+        output_stream
     }
 }
 

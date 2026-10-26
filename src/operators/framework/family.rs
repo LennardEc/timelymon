@@ -278,6 +278,12 @@ pub(crate) trait Sink {
     fn released(&self) -> usize {
         0
     }
+    /// A fact of the input the sink asks with (`TemporalOp::on_probe`), at
+    /// the time points of `ranges`.
+    fn put_probe(&mut self, _tuple: Valuation, _ranges: Vec<TransmissionRange>) {}
+    /// Before the release: the floor of the input the sink asks with, `None`
+    /// once it is closed.
+    fn bound_probe(&mut self, _floor: Option<usize>) {}
 }
 
 /// Where a tuple holds: stretches `[start, stop)`, a stop of `None` for one

@@ -20,12 +20,14 @@
 pub(crate) mod aggregate;
 pub(crate) mod family;
 pub(crate) mod holding_aggregate;
+pub(crate) mod holding_probe;
 pub(crate) mod progress;
 pub(crate) mod temporal;
 
 pub(crate) use family::{Clocks, Cx, DueVisits, Emitted, Family, FromStart, Sink, Verdicts};
 pub(crate) use aggregate::{Aggregate, AggregateWindow};
 pub(crate) use holding_aggregate::HoldingAggregate;
+pub(crate) use holding_probe::HoldingProbe;
 pub(crate) use progress::{
     past_window_capability, Entitlement, Eos, FutureProgress, HeldProgress, HeldRead, HullsProgress, LetPastProgress,
     PastAggregationProgress, Progress, RuleFloorProgress, TailProgress,

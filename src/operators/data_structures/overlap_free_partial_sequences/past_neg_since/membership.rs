@@ -16,7 +16,7 @@
 //! timestamp it can have. Where the timestamps cannot tell yet:
 //! - no time point is dated beyond the deadline ts(tp) + b yet: the record is
 //!   open, and the key is asked again once a timestamp passes it
-//!   (`Membership::deadlines`); until then every time point up to the highest
+//!   (`Membership::deadline`); until then every time point up to the highest
 //!   dated one holds, and the sink releases nothing beyond it;
 //! - time points without a timestamp lie right below the first dated beyond
 //!   the deadline, or `tp` has none: the record stops where it surely holds no
@@ -41,7 +41,8 @@ use crate::building_blocks::fast_hash::FastMap as HashMap;
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::AntiPartialSequence;
 use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_types::{PastSats0, PastSatsA};
-use crate::operators::data_structures::runs::parked::{one_by_one, Probe, StretchBound};
+use crate::core::run::Run;
+use crate::operators::data_structures::runs::parked::{Probe, StretchBound};
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::drain_expired_sats_prefix;
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::framework::family::Holding;
@@ -55,9 +56,10 @@ pub struct Membership {
     /// The lowest time point from which a record's stop may become known
     /// without a deadline passing.
     pub(crate) next_change: Option<usize>,
-    /// The deadlines ts(tp) + b of the records waiting for a timestamp beyond
-    /// them.
-    pub(crate) deadlines: Vec<usize>,
+    /// The earliest deadline, ts(tp) + b or ts(j) + a - 1, of a record waiting
+    /// for a time point dated beyond it: a passing one asks the key again,
+    /// which tells the next.
+    pub(crate) deadline: Option<usize>,
     /// Told for every subscriber: the earliest decided stop of a subscriber's
     /// first record, from where `prune_0` can drop something (0 without
     /// subscribers: the alphas may go); `None` while every first record is
@@ -148,7 +150,7 @@ pub(crate) fn membership_0(
                 (Some(n), Some(r)) => Some(n.min(r)),
                 (n, r) => n.or(r),
             };
-            out.deadlines.extend(stop.deadline);
+            out.deadline = min_present(out.deadline, stop.deadline);
             if n == 0 && stop.recheck.is_none() {
                 out.first_stop = match (out.first_stop, stop.at) {
                     (Some(f), Some(at)) => Some(f.min(at)),
@@ -295,14 +297,29 @@ pub(crate) fn membership_a(
     obs: &mut ObservationSequence,
 ) -> Membership {
     let mut out = Membership::default();
+    // A parked beta beyond the highest dated time point holds nowhere yet
+    // (its start lies beyond it too): the members of a run are read up to
+    // there, which under the identities is the highest time point named, and
+    // the key is asked again from the first one beyond.
+    let dated_to = obs.highest_resolved_tp();
     let mut one = |tuple: &Valuation, subs: &PastSatsA, out: &mut Membership| {
         let mut stretches = Vec::new();
-        for (j, _) in subs.parked.members() {
-            let reach = reach_a(j, alphas, a, b, obs);
-            out.next_change = min_present(out.next_change, reach.recheck);
-            out.deadlines.extend(reach.deadlines.into_iter().flatten());
-            out.first_stop = min_present(out.first_stop, reach.ended_by());
-            stretches.extend(reach.stretch);
+        for run in subs.parked.runs() {
+            let (lo, hi) = (run.betas.lo, run.betas.hi);
+            let read_to = dated_to.and_then(|d| (d >= lo).then_some(hi.min(d)));
+            if let Some(to) = read_to {
+                for j in lo..=to {
+                    let reach = reach_a(j, alphas, a, b, obs);
+                    out.next_change = min_present(out.next_change, reach.recheck);
+                    out.deadline = reach.deadlines.into_iter().fold(out.deadline, min_present);
+                    out.first_stop = min_present(out.first_stop, reach.ended_by());
+                    stretches.extend(reach.stretch);
+                }
+            }
+            if read_to.map_or(true, |to| to < hi) {
+                let beyond = read_to.map_or(lo, |to| to + 1);
+                out.next_change = min_present(out.next_change, Some(beyond + 1));
+            }
         }
         stretches.sort_unstable();
         out.holding.push((tuple.clone(), union(stretches)));
@@ -336,16 +353,23 @@ pub(crate) fn prune_a(
     obs: &mut ObservationSequence,
 ) -> (CleanUp, Option<usize>) {
     let mut first_stop: Option<usize> = None;
+    // The members beyond the highest dated time point are kept whole
+    // (`membership_a`).
+    let dated_to = obs.highest_resolved_tp();
     subscribers.retain(|_, subs| {
-        subs.parked.drop_dead(one_by_one(|j, _: &mut StretchBound| {
+        subs.parked.drop_dead(|rest: Run, _: &mut StretchBound| {
+            let j = rest.lo;
+            if dated_to.map_or(true, |d| j > d) {
+                return (rest.hi, Probe::<()>::Waiting);
+            }
             let ended = reach_a(j, alphas, a, b, obs).ended_by();
             if ended.is_some_and(|e| e <= released) {
-                Probe::<()>::Dead
+                (j, Probe::Dead)
             } else {
                 first_stop = min_present(first_stop, ended);
-                Probe::Waiting
+                (j, Probe::Waiting)
             }
-        }));
+        });
         subs.min_tp = subs.parked.first().map(|(tp, _)| tp);
         !subs.parked.is_empty()
     });

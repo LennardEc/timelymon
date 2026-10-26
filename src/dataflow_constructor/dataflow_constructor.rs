@@ -48,7 +48,6 @@ use crate::operators::merged_operators::merged_relational_operators::merged_anti
 use crate::operators::merged_operators::merged_relational_operators::merged_join::MergedJoinOperator;
 use crate::operators::merged_operators::merged_relational_operators::merged_union::MergedUnionOperator;
 use crate::operators::non_temporal_shared_functions::{get_wanted_indices, split_keys};
-use crate::operators::past_temporal::lazy_neg_since_join::lazy_neg_since_join;
 use crate::operators::future_temporal::neg_until_agg::neg_until_agg;
 use crate::operators::past_temporal::past_operators::PastOperators;
 use crate::operators::quantifiers::quantifier_operator::QuantifierOperators;
@@ -1416,8 +1415,8 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
         Some((sig, attrs, stream))
     }
 
-    /// `B AND ((NOT A) SINCE_I C)`, in either order, as the lazy negated SINCE
-    /// join (operators::past_temporal::lazy_neg_since_join): B free of
+    /// `B AND ((NOT A) SINCE_I C)`, in either order, as NOT SINCE's family asked
+    /// by B's facts (`PastOperators::neg_since_join`): B free of
     /// temporal operators and LET-bound predicates, C's variables among B's
     /// and A's among C's, outside LETPAST definitions (so never on a cycle).
     /// Signature and attribute order are the join's. None when the shape does
@@ -1460,17 +1459,16 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
         // and no C holds below the trace's start (TRUE and `x = c` hold from
         // there on, see `range_leaf`; an operator that puts verdicts before its
         // operand holds them back below it, see `operators::start_rule`).
-        let stream = lazy_neg_since_join(
-            b_stream,
-            alpha_stream,
+        let stream = alpha_stream.neg_since_join(
             beta_stream,
+            b_stream,
             self.broadcast_time_stream(),
-            &b_attrs,
             &alpha_attrs,
             &beta_attrs,
+            &b_attrs,
             &out_attrs,
             interval,
-            &options,
+            options.clone(),
         );
         Some((out_sig, out_attrs, stream))
     }
