@@ -28,7 +28,8 @@ use crate::dataflow_constructor::dataflow_constructor::MonitorStream;
 
 use crate::operators::future_temporal::future_operators::FutureOperators;
 use crate::operators::past_temporal::past_operators::PastOperators;
-use crate::operators::relational::relational_operators::RelationalOperators;
+use crate::operators::relational::anti_join::{anti_join_let_past_stream, anti_join_stream};
+use crate::operators::relational::relational_operators::{keyed_halves, RelationalOperators};
 use crate::operators::support::support_operators::SupportOperators;
 use crate::parser::formula_syntax_tree::{AggFunc, Constant};
 use crate::parser::formula_syntax_tree::Constant::Int;
@@ -258,7 +259,9 @@ pub(crate) fn run_twin(op: TwinOperator, script: &[(TwinStep, usize)], workers: 
                             beta_stream.distribute(RHS, Relational, DistributeOperatorType::AntiJoin, &attrs, &attrs);
                         // The time input is not read; it only closes.
                         drop(time_stream);
-                        alpha.anti_join(beta, &attrs, &attrs, default_options()).1
+                        // The keyed store, which `anti_join` takes only for
+                        // operands with different attributes.
+                        anti_join_stream(alpha, beta, keyed_halves(&attrs, &attrs), default_options())
                     }
                     TwinOperator::AntiJoinEqual => {
                         let alpha =
@@ -267,21 +270,22 @@ pub(crate) fn run_twin(op: TwinOperator, script: &[(TwinStep, usize)], workers: 
                             beta_stream.distribute(RHS, Relational, DistributeOperatorType::AntiJoin, &attrs, &attrs);
                         // The time input is not read; it only closes.
                         drop(time_stream);
-                        alpha.anti_join_equal_attrs(beta, &attrs, default_options()).1
+                        alpha.anti_join(beta, &attrs, &attrs, default_options()).1
                     }
                     TwinOperator::AntiJoinLetPast => {
                         let alpha =
                             alpha_stream.distribute(LHS, Relational, DistributeOperatorType::AntiJoin, &attrs, &attrs);
                         let beta =
                             beta_stream.distribute(RHS, Relational, DistributeOperatorType::AntiJoin, &attrs, &attrs);
-                        alpha.anti_join_let_past(beta, time_stream.broadcast(), &attrs, &attrs, default_options()).1
+                        let stash = keyed_halves(&attrs, &attrs);
+                        anti_join_let_past_stream(alpha, beta, time_stream.broadcast(), stash, default_options())
                     }
                     TwinOperator::AntiJoinEqualLetPast => {
                         let alpha =
                             alpha_stream.distribute(LHS, Relational, DistributeOperatorType::AntiJoin, &attrs, &attrs);
                         let beta =
                             beta_stream.distribute(RHS, Relational, DistributeOperatorType::AntiJoin, &attrs, &attrs);
-                        alpha.anti_join_equal_attrs_let_past(beta, time_stream.broadcast(), &attrs, default_options()).1
+                        alpha.anti_join_let_past(beta, time_stream.broadcast(), &attrs, &attrs, default_options()).1
                     }
                     TwinOperator::CrossProduct => {
                         let (alpha, beta) = (alpha_stream.partition_hashing(25), beta_stream.partition_hashing(25));

@@ -839,64 +839,11 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                 } else {
                     None
                 };
-                let (at, stream) = if at == at1 {
-                    if aj_in_cycle {
-                        lhs.distribute(LHS, Relational, DistributeOperatorType::AntiJoin, &at, &at1)
-                            .anti_join_equal_attrs_let_past(
-                                rhs.distribute(
-                                    RHS,
-                                    Relational,
-                                    DistributeOperatorType::AntiJoin,
-                                    &at,
-                                    &at1,
-                                ),
-                                aj_time.clone().unwrap(),
-                                &at,
-                                aj_options.clone(),
-                            )
-                    } else {
-                    lhs.distribute(LHS, Relational, DistributeOperatorType::AntiJoin, &at, &at1)
-                        .anti_join_equal_attrs(
-                            rhs.distribute(
-                                RHS,
-                                Relational,
-                                DistributeOperatorType::AntiJoin,
-                                &at,
-                                &at1,
-                            ),
-                            &at,
-                            aj_options.clone(),
-                        )
-                    }
-                } else if aj_in_cycle {
-                    lhs.distribute(LHS, Relational, DistributeOperatorType::AntiJoin, &at, &at1)
-                        .anti_join_let_past(
-                            rhs.distribute(
-                                RHS,
-                                Relational,
-                                DistributeOperatorType::AntiJoin,
-                                &at,
-                                &at1,
-                            ),
-                            aj_time.clone().unwrap(),
-                            &at,
-                            &at1,
-                            aj_options.clone(),
-                        )
-                } else {
-                    lhs.distribute(LHS, Relational, DistributeOperatorType::AntiJoin, &at, &at1)
-                        .anti_join(
-                            rhs.distribute(
-                                RHS,
-                                Relational,
-                                DistributeOperatorType::AntiJoin,
-                                &at,
-                                &at1,
-                            ),
-                            &at,
-                            &at1,
-                            aj_options.clone(),
-                        )
+                let lhs = lhs.distribute(LHS, Relational, DistributeOperatorType::AntiJoin, &at, &at1);
+                let rhs = rhs.distribute(RHS, Relational, DistributeOperatorType::AntiJoin, &at, &at1);
+                let (at, stream) = match aj_time {
+                    Some(time) => lhs.anti_join_let_past(rhs, time, &at, &at1, aj_options),
+                    None => lhs.anti_join(rhs, &at, &at1, aj_options),
                 };
                 (sig, at, stream)
             }

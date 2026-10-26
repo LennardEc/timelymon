@@ -32,7 +32,7 @@ mod owed_islands_test {
 
     #[derive(Clone, Copy, Debug)]
     enum Op {
-        /// `anti_join_equal_attrs`, attributes (x, y) on both sides
+        /// `anti_join`, attributes (x, y) on both sides: the paired store
         AntiJoinEqual,
         /// `anti_join`, lhs (x, y), rhs (x): the rhs tuples' first value
         AntiJoin,
@@ -96,7 +96,7 @@ mod owed_islands_test {
                     let xy: Vec<String> = vec!["x".into(), "y".into()];
                     let output = match op {
                         Op::AntiJoinEqual => {
-                            lhs_stream.anti_join_equal_attrs(rhs_stream, &xy, options).1
+                            lhs_stream.anti_join(rhs_stream, &xy, &xy, options).1
                         }
                         Op::AntiJoin => {
                             lhs_stream

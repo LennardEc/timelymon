@@ -184,9 +184,9 @@ fn pair(p: &Pair) -> Vec<i64> {
     vec![p.0, p.1]
 }
 
-/// `anti_join_equal_attrs`
+/// `anti_join` on equal attributes: the paired store
 #[test]
-fn anti_join_equal_attrs_keeps_its_island_claims_at_four_workers() {
+fn anti_join_paired_keeps_its_island_claims_at_four_workers() {
     check("A(x0,x1) AND NOT B(x0,x1)", &|tr, t| {
         tr.at("A", t).difference(&tr.at("B", t)).map(pair).collect()
     });

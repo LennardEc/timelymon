@@ -55,6 +55,9 @@ pub trait RelationalOperators<'scope, T: Timestamp> {
     ) -> (Vec<String>, MonitorStream<'scope, T>);
 
 
+    /// `lhs AND NOT rhs`. Operands with the same attributes keep both halves
+    /// of a tuple in one entry (`PairedHalves`), others key the negated side
+    /// by the shared columns (`KeyedHalves`).
     fn anti_join(
         self,
         rhs_stream: MonitorStream<'scope, T>,
@@ -63,31 +66,16 @@ pub trait RelationalOperators<'scope, T: Timestamp> {
         option: OperatorOptions,
     ) -> (Vec<String>, MonitorStream<'scope, T>);
 
-    fn anti_join_equal_attrs(
-        self,
-        rhs_stream: MonitorStream<'scope, T>,
-        attrs: &Vec<String>,
-        option: OperatorOptions,
-    ) -> (Vec<String>, MonitorStream<'scope, T>);
-
-    /// LETPAST twin. Takes the time stream, which the off-cycle version has no
-    /// use for: it is the only non-circular source of the domain bound that
-    /// ends the owed-tail ratchet. See `time_domain_ceiling`.
+    /// LETPAST twin, over the same stores. Takes the time stream, which the
+    /// off-cycle version has no use for: it is the only non-circular source of
+    /// the domain bound that ends the owed-tail ratchet. See
+    /// `time_domain_ceiling`.
     fn anti_join_let_past(
         self,
         rhs_stream: MonitorStream<'scope, T>,
         time_stream: TimeStream<'scope, T>,
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
-        option: OperatorOptions,
-    ) -> (Vec<String>, MonitorStream<'scope, T>);
-
-    /// LETPAST twin; see `anti_join_let_past`.
-    fn anti_join_equal_attrs_let_past(
-        self,
-        rhs_stream: MonitorStream<'scope, T>,
-        time_stream: TimeStream<'scope, T>,
-        attrs: &Vec<String>,
         option: OperatorOptions,
     ) -> (Vec<String>, MonitorStream<'scope, T>);
 
@@ -109,8 +97,8 @@ pub trait RelationalOperators<'scope, T: Timestamp> {
     ) -> (Vec<String>, MonitorStream<'scope, T>);
 }
 
-/// The owed set of an off-cycle two-input relational operator (`anti_join`,
-/// `anti_join_equal_attrs`, `cross_product`), written into `owed`: every
+/// The owed set of an off-cycle two-input relational operator (`anti_join`
+/// over either store, `cross_product`), written into `owed`: every
 /// time-point it may still emit for, published as the last statement of an
 /// activation.
 ///
@@ -478,25 +466,13 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
         rhs_attrs: &Vec<String>,
         option: OperatorOptions,
     ) -> (Vec<String>, MonitorStream<'scope, TDataTime>) {
-        let (_, lhs_key_indices, rhs_key_indices) =
-            common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
-        // An alpha's key in the beta map (see `KeyedHalves`).
-        let splitter = KeySplit::new(
-            Projection::new(lhs_key_indices, lhs_attrs.len(), OutOfRange::Skip),
-            rhs_key_indices,
-        );
-        (lhs_attrs.clone(), anti_join_stream(self, rhs_stream, KeyedHalves::new(splitter), option))
-    }
-
-    fn anti_join_equal_attrs(
-        self,
-        rhs_stream: MonitorStream<'scope, TDataTime>,
-        attrs: &Vec<String>,
-        option: OperatorOptions,
-    ) -> (Vec<String>, MonitorStream<'scope, TDataTime>) {
-        // The variant the battery formulas route to, since
+        // The store the battery formulas route to, since
         // `A(x0,x1) AND NOT phi(x0,x1)` has matching attributes.
-        (attrs.clone(), anti_join_stream(self, rhs_stream, PairedHalves::new(), option))
+        if lhs_attrs == rhs_attrs {
+            return (lhs_attrs.clone(), anti_join_stream(self, rhs_stream, PairedHalves::new(), option));
+        }
+        let stash = keyed_halves(lhs_attrs, rhs_attrs);
+        (lhs_attrs.clone(), anti_join_stream(self, rhs_stream, stash, option))
     }
 
     fn cross_product(
@@ -528,29 +504,23 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
         rhs_attrs: &Vec<String>,
         option: OperatorOptions,
     ) -> (Vec<String>, MonitorStream<'scope, TDataTime>) {
-        let (_, lhs_key_indices, rhs_key_indices) =
-            common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
-        // An alpha's key in the beta map (see `KeyedHalves`).
-        let splitter = KeySplit::new(
-            Projection::new(lhs_key_indices, lhs_attrs.len(), OutOfRange::Skip),
-            rhs_key_indices,
-        );
-        let stash = KeyedHalves::new(splitter);
+        if lhs_attrs == rhs_attrs {
+            let stash = PairedHalves::new();
+            return (lhs_attrs.clone(), anti_join_let_past_stream(self, rhs_stream, time_stream, stash, option));
+        }
+        let stash = keyed_halves(lhs_attrs, rhs_attrs);
         (lhs_attrs.clone(), anti_join_let_past_stream(self, rhs_stream, time_stream, stash, option))
     }
+}
 
-
-    fn anti_join_equal_attrs_let_past(
-        self,
-        rhs_stream: MonitorStream<'scope, TDataTime>,
-        time_stream: TimeStream<'scope, TDataTime>,
-        attrs: &Vec<String>,
-        option: OperatorOptions,
-    ) -> (Vec<String>, MonitorStream<'scope, TDataTime>) {
-        (attrs.clone(), anti_join_let_past_stream(self, rhs_stream, time_stream, PairedHalves::new(), option))
-    }
-
-
+/// The keyed store of `lhs AND NOT rhs`: an alpha's key in the beta map, the
+/// columns it shares with the negated side.
+pub(crate) fn keyed_halves(lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> KeyedHalves {
+    let (_, lhs_key_indices, rhs_key_indices) = common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
+    KeyedHalves::new(KeySplit::new(
+        Projection::new(lhs_key_indices, lhs_attrs.len(), OutOfRange::Skip),
+        rhs_key_indices,
+    ))
 }
 
 pub fn join_matching_tuples<D: Eq + Clone>(
@@ -1088,7 +1058,7 @@ mod relational_owed_set {
         a
     }
 
-    /// The traced t11_rand transition (anti_join_equal_attrs, 4 workers): both
+    /// The traced t11_rand transition (anti_join, the paired store, 4 workers): both
     /// tails gone, nothing delivered past 292. The fold alone is `open(293)`,
     /// which the held `{[293,294], open(296)}` can host only as `open(296)`;
     /// the runs of islands are claimed on their own.

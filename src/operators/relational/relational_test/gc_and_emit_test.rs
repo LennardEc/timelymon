@@ -11,7 +11,7 @@ mod gc_and_emit_test {
     use timely::dataflow::operators::{Capture};
 
     // R10 guard: verdicts released by the beta-frontier unpark path of
-    // anti_join_equal_attrs must be timestamped at the minimal time-point of
+    // anti_join over the paired store must be timestamped at the minimal time-point of
     // their payload (the sibling anti_join convention, capability.delayed),
     // not at the operator capability's current time. Downstream per-tp GC
     // (e.g. cross_product's) reasons from the invariant "a message's timely
@@ -19,7 +19,7 @@ mod gc_and_emit_test {
     // keeps the invariant only accidentally and stamps verdicts with an
     // unrelated earlier time.
     #[test]
-    fn anti_join_equal_attrs_unparked_verdicts_carry_min_tp_time() {
+    fn anti_join_paired_unparked_verdicts_carry_min_tp_time() {
         let (send, recv) = std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 
@@ -28,8 +28,9 @@ mod gc_and_emit_test {
             let (mut lhs_input, mut rhs_input) = worker.dataflow::<TDataTime, _, _>(|scope| {
                 let (lhs_input, lhs_stream) = crate::operators::test_infrastructure::new_test_input::<TransmissionType>(&scope);
                 let (rhs_input, rhs_stream) = crate::operators::test_infrastructure::new_test_input::<TransmissionType>(&scope);
-                let (_, output) = lhs_stream.anti_join_equal_attrs(
+                let (_, output) = lhs_stream.anti_join(
                     rhs_stream,
+                    &vec!["x".into(), "y".into()],
                     &vec!["x".into(), "y".into()],
                     default_options(),
                 );
