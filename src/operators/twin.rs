@@ -637,10 +637,18 @@ mod tests {
     }
 
     /// The aggregation over NOT SINCE read for membership gives the verdicts
-    /// of the one that follows the SINCE by its changes, windows from 0.
+    /// of the one that follows the SINCE by its changes.
     #[test]
     fn the_not_since_aggregation_has_the_changes_twins_verdicts() {
-        for interval in [TimeInterval::new(0, TS::new(3)), TimeInterval::new(0, TS::new(0)), TimeInterval::new(0, TS::INFINITY)] {
+        let windows = [
+            TimeInterval::new(0, TS::new(3)),
+            TimeInterval::new(0, TS::new(0)),
+            TimeInterval::new(0, TS::INFINITY),
+            TimeInterval::new(1, TS::new(3)),
+            TimeInterval::new(2, TS::new(2)),
+            TimeInterval::new(2, TS::INFINITY),
+        ];
+        for interval in windows {
             for agg in [AggFunc::Cnt, AggFunc::Sum, AggFunc::Max] {
                 assert_same_verdicts(TwinOperator::NotSinceAgg(interval, agg), TwinOperator::NotSinceAggChanges(interval, agg), 150);
             }

@@ -10,7 +10,7 @@
 //! move its key's slot. [0,*) reads no timestamp: its time points stay
 //! unnamed.
 //!
-//! For a sink that reads membership (`Sink::reads_membership`, windows from 0)
+//! For a sink that reads membership (`Sink::reads_membership`)
 //! the same records answer where each subscriber holds instead, and nothing
 //! is extended (`past_neg_since::membership`). A key is told to the sink when
 //! a fact reaches it, and visited again only where one of its stops can
@@ -56,9 +56,8 @@ impl NotSince {
         NotSince { interval, rhs_key, lowers: interval.get_start() > 0, membership: false }
     }
 
-    /// For a sink that reads membership; windows from 0.
+    /// For a sink that reads membership.
     pub(crate) fn membership(interval: TimeInterval, rhs_key: Projection) -> Self {
-        assert_eq!(interval.get_start(), 0, "NOT SINCE reads membership for windows from 0 only");
         NotSince { membership: true, ..Self::new(interval, rhs_key) }
     }
 

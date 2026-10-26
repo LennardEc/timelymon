@@ -72,11 +72,13 @@ impl Dates {
     }
 
     /// The highest dated time point below `tp`.
+    #[cfg(test)]
     pub(crate) fn last_dated_before(&self, tp: usize) -> Option<usize> {
         self.tp_ts.range(..tp).next_back().map(|(&dated, _)| dated)
     }
 
     /// The lowest dated time point above `tp`.
+    #[cfg(test)]
     pub(crate) fn first_dated_after(&self, tp: usize) -> Option<usize> {
         self.tp_ts.range(tp + 1..).next().map(|(&dated, _)| dated)
     }

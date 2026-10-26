@@ -463,7 +463,7 @@ pub trait PastOperators<'scope, T: Timestamp> {
     ) -> MonitorReturn<'scope, T>;
 
     /// `result_var <- agg_f term; group_by ((NOT self) SINCE_interval rhs)`,
-    /// windows from 0: NOT SINCE's family read for where each valuation of
+    /// NOT SINCE's family read for where each valuation of
     /// the right operand holds, into a `HoldingAggregate`. The operands come
     /// partitioned as for the other grouped temporal aggregations
     /// (`distribute_agg`).
@@ -1151,8 +1151,10 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         let mut attrs = split_keys(rhs_attrs.clone(), &group_by_indices).0;
         attrs.insert(0, result_var);
         let group_key = Projection::new(group_by_indices, rhs_attrs.len(), OutOfRange::Panic);
-        // A window with an end reads timestamps for where a valuation stops.
-        let sink = HoldingAggregate::new(agg_f, group_key, term_index, !interval.is_infinite());
+        // A window with an end, or one starting above 0, reads timestamps for
+        // where a valuation stops or starts.
+        let dated = !interval.is_infinite() || interval.get_start() > 0;
+        let sink = HoldingAggregate::new(agg_f, group_key, term_index, dated);
         let due = NotSinceDue::Membership(MembershipDue::default());
         let family = NotSince::membership(interval, rhs_key);
         let names = ("Negative Since Aggregation", "neg_since_agg");

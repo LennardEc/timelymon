@@ -28,11 +28,20 @@
 //! when the timestamps reach it. An alpha that arrives later visits its key,
 //! and a stop at or below what the sink released rests on settled evidence
 //! only.
+//!
+//! A window starting above 0 places nothing: its betas stay parked, and each
+//! parked beta j witnesses alone (`reach_a`). It holds from the first time
+//! point surely dated at least ts(j) + a after it, to its stop as above, and
+//! nowhere if an alpha comes first. As the plain NOT SINCE's, a beta without a
+//! timestamp waits for its own. Where no time point is dated at ts(j) + a or
+//! later yet, the key is asked again once one is; until then the sink releases
+//! nothing beyond the highest dated one.
 
 use crate::building_blocks::fast_hash::FastMap as HashMap;
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::AntiPartialSequence;
-use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_types::PastSats0;
+use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_types::{PastSats0, PastSatsA};
+use crate::operators::data_structures::runs::parked::{one_by_one, Probe, StretchBound};
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::drain_expired_sats_prefix;
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::framework::family::Holding;
@@ -203,6 +212,144 @@ pub(crate) fn prune_0(
         !subs.satisfactions.is_empty()
     });
     let lowest = subscribers.values().filter_map(|subs| subs.satisfactions.first().map(|r| r.tp)).min();
+    let through = lowest.map_or(released, |l| l.min(released));
+    if through > 0 {
+        alphas.forget_alpha_through(through);
+    }
+    if subscribers.is_empty() && alphas.holds_no_alpha() {
+        (CleanUp::CleanUp, None)
+    } else if subscribers.is_empty() {
+        (CleanUp::Keep, Some(0))
+    } else {
+        (CleanUp::Keep, first_stop)
+    }
+}
+
+fn min_present(a: Option<usize>, b: Option<usize>) -> Option<usize> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    }
+}
+
+/// Where the parked beta at `j` makes its subscriber hold, a window [a,b]
+/// with a > 0 (`b` of `None`: [a,*)), and when to ask again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Reach {
+    /// `[start, stop)`, a stop of `None` while it has not stopped; `None`
+    /// where the beta holds nowhere (yet).
+    stretch: Option<(usize, Option<usize>)>,
+    recheck: Option<usize>,
+    /// The start's deadline ts(j) + a - 1 and the stop's ts(j) + b.
+    deadlines: [Option<usize>; 2],
+}
+
+impl Reach {
+    /// For a reach the timestamps can no longer move: where it has ended at
+    /// the latest (0 for one that holds nowhere).
+    fn ended_by(&self) -> Option<usize> {
+        if self.recheck.is_some() || self.deadlines.iter().any(Option::is_some) {
+            return None;
+        }
+        match self.stretch {
+            None => Some(0),
+            Some((_, stop)) => stop,
+        }
+    }
+}
+
+/// The reach of the parked beta at `j` (module doc).
+fn reach_a(j: usize, alphas: &AntiPartialSequence, a: usize, b: Option<usize>, obs: &mut ObservationSequence) -> Reach {
+    let never = Reach { stretch: None, recheck: None, deadlines: [None, None] };
+    let Some(ts) = resolved_ts(obs, j) else {
+        return Reach { recheck: Some(j + 1), ..never };
+    };
+    let Some(from) = ts.checked_add(a - 1) else {
+        return never;
+    };
+    // The first time point dated at ts + a or later; time points without a
+    // timestamp right below it may still be, and are asked about again.
+    let (start, start_recheck) = match obs.first_resolved_beyond(from) {
+        None => return Reach { deadlines: [Some(from), None], ..never },
+        Some(q) => {
+            let undated_from = obs.undated_run_below(q).max(j + 1);
+            (q, (undated_from < q).then_some(undated_from))
+        }
+    };
+    let stop = stop_of(j, alphas, b, obs);
+    let stretch = match stop.at {
+        Some(at) if at <= start => None,
+        at => Some((start, at)),
+    };
+    Reach { stretch, recheck: min_present(start_recheck, stop.recheck), deadlines: [None, stop.deadline] }
+}
+
+/// The membership of `tuple`'s subscriber, or of every subscriber, a window
+/// starting above 0: from its parked betas.
+pub(crate) fn membership_a(
+    subscribers: &HashMap<Valuation, PastSatsA>,
+    alphas: &AntiPartialSequence,
+    a: usize,
+    b: Option<usize>,
+    tuple: Option<&Valuation>,
+    obs: &mut ObservationSequence,
+) -> Membership {
+    let mut out = Membership::default();
+    let mut one = |tuple: &Valuation, subs: &PastSatsA, out: &mut Membership| {
+        let mut stretches = Vec::new();
+        for (j, _) in subs.parked.members() {
+            let reach = reach_a(j, alphas, a, b, obs);
+            out.next_change = min_present(out.next_change, reach.recheck);
+            out.deadlines.extend(reach.deadlines.into_iter().flatten());
+            out.first_stop = min_present(out.first_stop, reach.ended_by());
+            stretches.extend(reach.stretch);
+        }
+        stretches.sort_unstable();
+        out.holding.push((tuple.clone(), union(stretches)));
+    };
+    match tuple {
+        Some(t) => {
+            if let Some(subs) = subscribers.get(t) {
+                one(t, subs, &mut out);
+            }
+        }
+        None => {
+            for (t, subs) in subscribers {
+                one(t, subs, &mut out);
+            }
+            if subscribers.is_empty() {
+                out.first_stop = Some(0);
+            }
+        }
+    }
+    out
+}
+
+/// `prune_0` for a window starting above 0: the parked betas whose reach
+/// ended at or below `released` go, wherever they lie in the list.
+pub(crate) fn prune_a(
+    subscribers: &mut HashMap<Valuation, PastSatsA>,
+    alphas: &mut AntiPartialSequence,
+    a: usize,
+    b: Option<usize>,
+    released: usize,
+    obs: &mut ObservationSequence,
+) -> (CleanUp, Option<usize>) {
+    let mut first_stop: Option<usize> = None;
+    subscribers.retain(|_, subs| {
+        subs.parked.drop_dead(one_by_one(|j, _: &mut StretchBound| {
+            let ended = reach_a(j, alphas, a, b, obs).ended_by();
+            if ended.is_some_and(|e| e <= released) {
+                Probe::<()>::Dead
+            } else {
+                first_stop = min_present(first_stop, ended);
+                Probe::Waiting
+            }
+        }));
+        subs.min_tp = subs.parked.first().map(|(tp, _)| tp);
+        !subs.parked.is_empty()
+    });
+    let lowest = subscribers.values().filter_map(|subs| subs.parked.first().map(|(tp, _)| tp)).min();
     let through = lowest.map_or(released, |l| l.min(released));
     if through > 0 {
         alphas.forget_alpha_through(through);

@@ -1,13 +1,11 @@
-//! The aggregation over a negated SINCE followed by its changes
-//! (operators::past_temporal::neg_since_agg) must give the plain plan's
-//! aggregates, an aggregation over the SINCE's verdicts: on random traces
-//! (repeated timestamps, gaps), under every feed order, settled time point by
-//! time point or watermarked, and worker count, against the plain plan in
-//! order at one worker; and with time points without a timestamp, against the
-//! plain plan under the same feed where the window starts at 0. Where it
-//! starts above 0, the plain plan's C waits for its own time point's
-//! timestamp, which there never comes, while the fused aggregation answers
-//! from the timestamp's bounds; outside the timestamp contract the two differ.
+//! The aggregation over a negated SINCE read off NOT SINCE's family
+//! (`PastOperators::neg_since_agg`) must give the plain plan's aggregates, an
+//! aggregation over the SINCE's verdicts: on random traces (repeated
+//! timestamps, gaps), under every feed order, settled time point by time point
+//! or watermarked, and worker count, against the plain plan in order at one
+//! worker; and with time points without a timestamp, against the plain plan
+//! under the same feed. There a C of a window starting above 0 waits for its
+//! own time point's timestamp, in both.
 #[cfg(test)]
 mod tests {
     use super::super::neg_since_harness::{run, trace, Feed};
@@ -99,7 +97,7 @@ mod tests {
                         );
                     }
                 }
-                if !ts_is_tp && policy.contains("SINCE [0,") {
+                if !ts_is_tp {
                     let feed = Feed::MissingTimestamps(seed);
                     let reference = run(policy, &rounds, 1, feed, false, false);
                     for workers in [1, 2] {

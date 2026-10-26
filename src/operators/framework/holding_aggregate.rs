@@ -10,9 +10,10 @@
 //! tuples that start or stop, and the groups with a value, per step.
 //!
 //! A step ends at the inputs' settled prefix, where the family may still
-//! change a membership (`bound_membership`), and, for a window with an end
-//! that reads timestamps, after the last dated time point: a time point
-//! beyond it may still lie outside a window that has not stopped. Once every
+//! change a membership (`bound_membership`), and, for a window with an end or
+//! one starting above 0, after the last dated time point: a time point beyond
+//! it may still lie outside a window that has not stopped, or inside one
+//! that has not started. Once every
 //! input is closed, it ends after the highest time point any input named or
 //! the highest floor any input showed (every time point below it exists).
 //!
@@ -42,7 +43,7 @@ pub(crate) struct HoldingAggregate {
     group_key: Projection,
     /// The term's column.
     term_index: usize,
-    /// The window has an end and reads timestamps: a step ends after the last
+    /// The window has an end or starts above 0: a step ends after the last
     /// dated time point.
     dated_end: bool,
     groups: HashMap<Valuation, GroupTerms>,
