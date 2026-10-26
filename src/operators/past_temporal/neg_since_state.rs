@@ -26,21 +26,15 @@
 //! that contains one contains it), and an A at or below every C, present and
 //! still to come (C's frontier), is in no such interval.
 
-use std::collections::BTreeMap;
-#[cfg(test)]
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-#[cfg(test)]
 use crate::building_blocks::fast_hash::FastMap as HashMap;
-#[cfg(test)]
 use crate::core::high_water::min_present;
-#[cfg(test)]
 use crate::types::Valuation;
 
 /// Per key (a valuation of A): the time points of A, and per valuation of C
 /// those of C.
 #[derive(Default)]
-#[cfg(test)]
 pub(crate) struct KeyState {
     pub(crate) alphas: BTreeSet<usize>,
     pub(crate) betas: HashMap<Valuation, BTreeSet<usize>>,
@@ -80,13 +74,11 @@ impl Dates {
     }
 
     /// The highest dated time point below `tp`.
-    #[cfg(test)]
     pub(crate) fn last_dated_before(&self, tp: usize) -> Option<usize> {
         self.tp_ts.range(..tp).next_back().map(|(&dated, _)| dated)
     }
 
     /// The lowest dated time point above `tp`.
-    #[cfg(test)]
     pub(crate) fn first_dated_after(&self, tp: usize) -> Option<usize> {
         self.tp_ts.range(tp + 1..).next().map(|(&dated, _)| dated)
     }
@@ -98,7 +90,6 @@ impl Dates {
 
     /// The greatest timestamp `tp` can have, None while no dated time point
     /// at or after it is known.
-    #[cfg(test)]
     pub(crate) fn upper(&self, tp: usize) -> Option<usize> {
         self.tp_ts.range(tp..).next().map(|(_, &ts)| ts)
     }
@@ -142,7 +133,6 @@ impl Window {
     }
 
     /// The latest C at or before `i` whose distance to `i` surely reaches `a`.
-    #[cfg(test)]
     pub(crate) fn witness(&self, i: usize, betas: &BTreeSet<usize>, dates: &Dates) -> Option<usize> {
         let last = if self.a == 0 {
             i
@@ -158,7 +148,6 @@ impl Window {
     /// Whether `i` surely lies within `b` of the witness `j`. None while the
     /// greatest timestamp `i` can have is unknown. A time point is at distance
     /// 0 from itself, dated or not.
-    #[cfg(test)]
     pub(crate) fn reaches(&self, i: usize, j: usize, dates: &Dates) -> Option<bool> {
         let Some(b) = self.b else {
             return Some(true);
@@ -173,7 +162,6 @@ impl Window {
     }
 
     /// The least timestamp a question from `floor` on can have.
-    #[cfg(test)]
     pub(crate) fn floor_ts(&self, floor: usize, dates: &Dates) -> usize {
         if self.tp_eq_ts {
             floor
@@ -184,7 +172,6 @@ impl Window {
 
     /// The highest C time point that reaches every question from `floor` on
     /// (lower bound a): of the C's up to it only the latest can be a witness.
-    #[cfg(test)]
     pub(crate) fn reaching_all(&self, floor: usize, dates: &Dates) -> Option<usize> {
         if self.a == 0 {
             Some(floor)
@@ -199,7 +186,6 @@ impl Window {
     /// `floor` on: every such question's timestamp exceeds the window. Bounds
     /// that only grow as timestamps arrive (j's own may still be missing):
     /// the greatest timestamp j can have, the least a question can.
-    #[cfg(test)]
     pub(crate) fn closed_before(&self, j: usize, floor: usize, dates: &Dates) -> bool {
         let Some(b) = self.b else {
             return false;
@@ -217,7 +203,6 @@ impl Window {
 /// Whether the SINCE holds at `i` for the valuation `beta` of C, with A, C and
 /// the timestamps up to `i` complete, and `i`'s greatest timestamp final
 /// (`Dates::upper_is_final`) where the window has an upper bound.
-#[cfg(test)]
 pub(crate) fn holds(state: &KeyState, beta: &Valuation, i: usize, window: &Window, dates: &Dates) -> bool {
     let Some(betas) = state.betas.get(beta) else {
         return false;
@@ -231,21 +216,8 @@ pub(crate) fn holds(state: &KeyState, beta: &Valuation, i: usize, window: &Windo
     !(j < i && state.alphas.range(j + 1..=i).next().is_some())
 }
 
-pub(crate) fn indices_of(attrs: &[String], within: &[String]) -> Vec<usize> {
-    attrs
-        .iter()
-        .map(|a| {
-            within
-                .iter()
-                .position(|w| w == a)
-                .unwrap_or_else(|| panic!("negated SINCE: `{a}` is not among {within:?}"))
-        })
-        .collect()
-}
-
 /// Prunes one key for questions from `floor` on, with C still delivering
 /// from `beta_floor` (None: C is closed). Returns whether the key is empty.
-#[cfg(test)]
 pub(crate) fn prune_key(
     state: &mut KeyState,
     floor: usize,

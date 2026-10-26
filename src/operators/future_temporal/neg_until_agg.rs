@@ -50,7 +50,8 @@ use crate::dataflow_constructor::dataflow_constructor::{MonitorReturn, MonitorSt
 use crate::operators::aggregation::aggregation::{get_group_by_indices, get_term_index};
 use crate::operators::aggregation::group_terms::{emit_step, GroupTerms};
 use crate::operators::non_temporal_shared_functions::split_keys;
-use crate::operators::past_temporal::neg_since_state::{indices_of, Dates, Window};
+use crate::operators::non_temporal_shared_functions::indices_of;
+use crate::operators::past_temporal::neg_since_state::{Dates, Window};
 use crate::operators::support::support_operators::SupportOperators;
 use crate::parser::formula_syntax_tree::AggFunc;
 use crate::progress::output::OutputStage;

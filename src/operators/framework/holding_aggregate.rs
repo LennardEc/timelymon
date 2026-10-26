@@ -30,7 +30,7 @@ use super::{Clocks, Sink};
 use crate::building_blocks::fast_hash::{FastMap as HashMap, FastSet as HashSet};
 use crate::core::projection::Projection;
 use crate::operators::aggregation::group_terms::{emit_step, GroupTerms};
-use crate::operators::data_structures::observation_sequence::ObservationSequence;
+use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 use crate::operators::framework::family::Holding;
 use crate::parser::formula_syntax_tree::AggFunc;
 use crate::progress::output::OutputStage;
@@ -46,6 +46,9 @@ pub(crate) struct HoldingAggregate {
     /// The window has an end or starts above 0: a step ends after the last
     /// dated time point.
     dated_end: bool,
+    /// A future window ending at `b` (`None`: without an end): a time point
+    /// is decided once no C still to come can reach it (`future`).
+    future: Option<Option<usize>>,
     groups: HashMap<Valuation, GroupTerms>,
     /// Per tuple, where it holds from `released` on; a tuple held with
     /// nothing ahead has none.
@@ -72,6 +75,7 @@ impl HoldingAggregate {
             group_key,
             term_index,
             dated_end,
+            future: None,
             groups: HashMap::default(),
             members: HashMap::default(),
             held: HashSet::default(),
@@ -81,6 +85,14 @@ impl HoldingAggregate {
             floor_seen: 0,
             done: false,
         }
+    }
+
+    /// For a future window ending at `b` (`None`: without an end), whose
+    /// family tells each reach once, final (`add_membership`): a time point
+    /// is decided once the last complete time point's timestamp exceeds its
+    /// own plus `b`, or for a window without an end at the end of the stream.
+    pub(crate) fn future(agg_f: AggFunc, group_key: Projection, term_index: usize, b: Option<usize>) -> Self {
+        HoldingAggregate { future: Some(b), ..Self::new(agg_f, group_key, term_index, false) }
     }
 
     /// The step's starts and stops of `tuple` in `[from, end)`, against whether
@@ -145,6 +157,25 @@ impl Sink for HoldingAggregate {
         }
     }
 
+    fn add_membership(&mut self, tuple: &Valuation, holding: Holding) {
+        let mut all: Holding = self.members.get(tuple).cloned().unwrap_or_default();
+        all.extend(holding);
+        all.sort_unstable_by_key(|&(start, _)| start);
+        let mut merged: Holding = Vec::with_capacity(all.len());
+        for (start, stop) in all {
+            match merged.last_mut() {
+                Some((_, last)) if last.map_or(true, |e| e >= start) => {
+                    *last = match (*last, stop) {
+                        (Some(e), Some(s)) => Some(e.max(s)),
+                        _ => None,
+                    };
+                }
+                _ => merged.push((start, stop)),
+            }
+        }
+        self.put_membership(tuple, merged);
+    }
+
     fn bound_membership(&mut self, hold: Option<usize>, seen: Option<usize>) {
         self.hold = hold;
         if let Some(seen) = seen {
@@ -181,6 +212,18 @@ impl Sink for HoldingAggregate {
         // is closed, ever.
         if self.dated_end {
             end = end.min(obs.undated_run_below(end));
+        }
+        // A future window: a time point is decided once no C still to come
+        // can reach it, below the complete prefix once the last complete
+        // time point's timestamp exceeds its own plus b.
+        if let (Some(b), false) = (self.future, closed) {
+            let known = target.checked_sub(1).and_then(|last| obs.new_associated_interval_tp(last)).map(|(lo, _)| lo);
+            end = match (b, known) {
+                (Some(b), Some(known)) if known > b => {
+                    obs.first_resolved_beyond(known - b - 1).unwrap_or(target).min(target)
+                }
+                _ => self.released,
+            };
         }
 
         let from = self.released;

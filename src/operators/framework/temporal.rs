@@ -193,6 +193,7 @@ impl<F: Family, K: Sink, P: Progress> TemporalOp<F, K, P> {
         for (view, frontier) in self.ports.iter_mut().zip(data) {
             view.reread([frontier.clone()]);
         }
+        self.clocks.time_view.reread([time.clone()]);
         {
             let TemporalOp { family, obs, store, due, clocks, ports, sink, stage, .. } = self;
             family.resolve(store, &mut Cx::new(obs, due, clocks, ports, sink, stage));
@@ -202,9 +203,7 @@ impl<F: Family, K: Sink, P: Progress> TemporalOp<F, K, P> {
         // where the family may still change one, and learns how far the
         // inputs' floors reached.
         if self.sink.reads_membership() {
-            let mut time_view = SettledView::new();
-            time_view.reread([time.clone()]);
-            let seen = self.ports.iter().map(SettledView::floor).chain([time_view.floor()]).flatten().max();
+            let seen = self.ports.iter().map(SettledView::floor).chain([self.clocks.time_view.floor()]).flatten().max();
             self.sink.bound_membership(self.store.lowest_slot(), seen);
         }
         self.sink.release(&mut self.stage, &mut self.obs, time, &self.view, &self.clocks);

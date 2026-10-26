@@ -97,3 +97,11 @@ fn transfer_non_key_attrs_to(attrs: &mut Vec<String>, vec: Vec<String>, key_indi
     let (_keys, mut non_keys) = split_keys(vec, key_indices);
     attrs.append(&mut non_keys);
 }
+
+/// The position of each of `attrs` among `within`, in the order of `attrs`.
+pub(crate) fn indices_of(attrs: &[String], within: &[String]) -> Vec<usize> {
+    attrs
+        .iter()
+        .map(|a| within.iter().position(|w| w == a).unwrap_or_else(|| panic!("`{a}` is not among {within:?}")))
+        .collect()
+}

@@ -26,6 +26,10 @@ use crate::types::{TransmissionRange, Valuation};
 use crate::building_blocks::fast_hash::FastMap as HashMap;
 use crate::state::agenda::AgendaSlot;
 use std::ops::Range;
+use crate::operators::data_structures::overlap_free_partial_sequences::future_neg_until::membership::{
+    forget_alphas_below, tell_below_0, tell_below_a,
+};
+use crate::operators::framework::family::Holding;
 
 /// A key of NOT UNTIL. Its slot (`AgendaSlot`) is the time point of its
 /// earliest pending beta.
@@ -79,6 +83,15 @@ pub trait OverlapFreePartialSequencesFuture: AgendaSlot {
     ) -> CleanUp;
     fn get_information(self: &mut Self, keys: Option<Vec<Constant>>) -> Vec<(usize, usize, usize)>;
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize>;
+    /// The membership mode (`membership`): where the subscribers hold by the
+    /// betas below `complete` (every one: `None`), told once; those betas
+    /// leave the key.
+    fn tell_below(&mut self, complete: Option<usize>, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Holding)>;
+    /// The membership mode: forgets the alphas no beta at or above `complete`
+    /// reads.
+    fn forget_alphas_below(&mut self, complete: usize) {
+        forget_alphas_below(self.alphas(), complete);
+    }
 
     /// The due window of the state a visit would remove first (see
     /// `until_due`): the earliest of the windows of each subscriber's first
@@ -355,6 +368,11 @@ impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequence0A {
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize> {
         self.satisfactions.has_gap(tp)
     }
+
+    fn tell_below(&mut self, complete: Option<usize>, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Holding)> {
+        let b = Some(self.interval.get_raw_end());
+        tell_below_0(&mut self.subscribers, &self.satisfactions, b, complete, obs_seq)
+    }
 }
 
 impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequence0Inf {
@@ -451,6 +469,10 @@ impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequence0Inf {
 
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize> {
         self.satisfactions.has_gap(tp)
+    }
+
+    fn tell_below(&mut self, complete: Option<usize>, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Holding)> {
+        tell_below_0(&mut self.subscribers, &self.satisfactions, None, complete, obs_seq)
     }
 }
 
@@ -560,6 +582,11 @@ impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequenceAInf {
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize> {
         self.satisfactions.has_gap(tp)
     }
+
+    fn tell_below(&mut self, complete: Option<usize>, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Holding)> {
+        let a = self.interval.get_start();
+        tell_below_a(&mut self.subscribers, &self.satisfactions, a, None, complete, obs_seq)
+    }
 }
 
 impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequenceAB {
@@ -644,6 +671,11 @@ impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequenceAB {
 
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize> {
         self.satisfactions.has_gap(tp)
+    }
+
+    fn tell_below(&mut self, complete: Option<usize>, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Holding)> {
+        let (a, b) = (self.interval.get_start(), Some(self.interval.get_raw_end()));
+        tell_below_a(&mut self.subscribers, &self.satisfactions, a, b, complete, obs_seq)
     }
 }
 

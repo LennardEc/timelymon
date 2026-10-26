@@ -48,7 +48,6 @@ use crate::operators::merged_operators::merged_relational_operators::merged_anti
 use crate::operators::merged_operators::merged_relational_operators::merged_join::MergedJoinOperator;
 use crate::operators::merged_operators::merged_relational_operators::merged_union::MergedUnionOperator;
 use crate::operators::non_temporal_shared_functions::{get_wanted_indices, split_keys};
-use crate::operators::future_temporal::neg_until_agg::neg_until_agg;
 use crate::operators::past_temporal::past_operators::PastOperators;
 use crate::operators::quantifiers::quantifier_operator::QuantifierOperators;
 use crate::operators::relational::relational_operators::RelationalOperators;
@@ -1365,9 +1364,9 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
         Some((sig, attrs, stream))
     }
 
-    /// `r <- f t; g ((NOT A) UNTIL_I C)` with g not empty as one operator that
-    /// follows the UNTIL by where each valuation of C holds
-    /// (operators::future_temporal::neg_until_agg), on the terms of
+    /// `r <- f t; g ((NOT A) UNTIL_I C)` with g not empty as NOT UNTIL's family
+    /// read for where each valuation of C holds
+    /// (`FutureOperators::neg_until_agg`), on the terms of
     /// `neg_since_agg`: lazy, outside LETPAST definitions, without
     /// `--tp-eq-ts`, A's, t's and g's variables among C's. None when the shape
     /// does not apply; the streams built for the check are memoized, so the
@@ -1400,13 +1399,15 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
         let group_by_indices = get_group_by_indices(&beta_attrs, group_by);
         let mut sig = split_keys(beta_sig.clone(), &group_by_indices).0;
         sig.insert(0, aggregation_result_type(beta_sig[term_index].clone(), &agg_f));
-        let (attrs, stream) = neg_until_agg(
-            alpha_stream,
-            beta_stream,
+        let alpha = alpha_stream.distribute_agg(LHS, &alpha_attrs, &beta_attrs, group_by);
+        let beta = beta_stream.distribute_agg(RHS, &alpha_attrs, &beta_attrs, group_by);
+        let (attrs, stream) = alpha.neg_until_agg(
+            beta,
             self.broadcast_time_stream(),
             &alpha_attrs,
             &beta_attrs,
             *interval,
+            options.clone(),
             agg_f,
             result_var.clone(),
             term_var.clone(),

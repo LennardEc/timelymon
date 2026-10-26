@@ -16,7 +16,7 @@ use std::borrow::Cow;
 use std::ops::Range;
 
 use crate::core::projection::Projection;
-use crate::operators::data_structures::observation_sequence::ObservationSequence;
+use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_neg_until::overlap_free_anti_partial_sequence::{
     init_overlap_free_future_neg_until, OverlapFreePartialSequencesFuture,
 };
@@ -28,7 +28,7 @@ use crate::operators::future_temporal::until_due::dedup_window;
 use crate::operators::quantifiers::dedup_store::{AmortisedWalk, DedupStore};
 use crate::operators::skipped_sweep::SweepState;
 use crate::progress::frontiers::{InputSet, Port};
-use crate::progress::settled::TimedView;
+use crate::progress::settled::{SettledView, TimedView};
 use crate::state::agenda::{AgendaSlot, Banded, Stale};
 use crate::state::store::{Entry, KeyedStore};
 use crate::timeunits::TimeInterval;
@@ -39,11 +39,21 @@ pub(crate) struct NotUntil {
     /// The key of a beta: its columns the alpha shares, in their order; a
     /// position past the tuple is left out.
     rhs_key: Projection,
+    /// The sink reads membership: each beta's reach is told once, when
+    /// everything below it is complete (`future_neg_until::membership`), and
+    /// the beta leaves; nothing is extended, deduplicated or filed under a
+    /// due window.
+    membership: bool,
 }
 
 impl NotUntil {
     pub(crate) fn new(interval: TimeInterval, rhs_key: Projection) -> Self {
-        NotUntil { interval, rhs_key }
+        NotUntil { interval, rhs_key, membership: false }
+    }
+
+    /// For a sink that reads membership.
+    pub(crate) fn membership(interval: TimeInterval, rhs_key: Projection) -> Self {
+        NotUntil { membership: true, ..Self::new(interval, rhs_key) }
     }
 
     /// The due windows of NOT UNTIL, paced by one timestamp (the operator
@@ -54,6 +64,9 @@ impl NotUntil {
             windows: DueWindows::new(DueClean::new(self.interval).swept(), HistoryCut::new(self.interval)),
             emitted: DedupStore::with_policy(AmortisedWalk::default()),
             b: (!self.interval.is_infinite()).then(|| self.interval.get_raw_end()),
+            membership: self.membership,
+            work: 0,
+            kept: 0,
         }
     }
 }
@@ -68,6 +81,12 @@ pub(crate) struct NotUntilDue {
     emitted: DedupStore<AmortisedWalk>,
     /// The window's end; an unbounded window keeps its records.
     b: Option<usize>,
+    /// The membership mode: the windows and the records stay unused, and a
+    /// sweep drops the keys left with nothing once the work since the last
+    /// one reaches the keys it kept.
+    membership: bool,
+    work: usize,
+    kept: usize,
 }
 
 impl NotUntilDue {
@@ -129,6 +148,20 @@ impl Family for NotUntil {
         ranges: Vec<TransmissionRange>,
         cx: &mut Cx<'_, Self::Due, K>,
     ) {
+        // The membership mode: a fact only goes into the key; the resolve
+        // tells what it makes hold once everything below it is complete.
+        if self.membership {
+            cx.due.work += 1;
+            match port {
+                Port::Alpha => {
+                    state.insert_alphas(&ranges, cx.obs);
+                }
+                Port::Beta => {
+                    state.insert_betas(tuple, &ranges, cx.obs);
+                }
+            }
+            return;
+        }
         match port {
             // A new key is filed under its window; an existing key now holds a
             // presence that the betas above it read.
@@ -159,7 +192,51 @@ impl Family for NotUntil {
     /// `compute_sats` admits an entry only when its position is settled on
     /// the alpha plane, per record; the walk visits the keys anchored below
     /// the open tail, so a key above a straggler stretch is considered at all.
+    ///
+    /// In the membership mode the keys with a beta below the complete prefix
+    /// (A, C and the timestamps; every input closed: everything) tell its
+    /// reach and forget it, and the alphas below the prefix but the last. Once
+    /// the work since the last sweep reaches the keys it kept, the keys left
+    /// with nothing go.
     fn resolve<K: Sink>(&self, store: &mut KeyedStore<Valuation, Self::State>, cx: &mut Cx<'_, Self::Due, K>) {
+        if self.membership {
+            let floors = cx.ports.iter().map(SettledView::floor).chain([cx.clocks.time_view.floor()]);
+            let complete = floors.flatten().min();
+            if complete != Some(0) {
+                store.walk_through(complete.map_or(usize::MAX, |c| c - 1), Stale::Drop, |_, state| {
+                    for (tuple, holding) in state.tell_below(complete, cx.obs) {
+                        cx.add_membership(&tuple, holding);
+                    }
+                    if let Some(c) = complete {
+                        state.forget_alphas_below(c);
+                    }
+                });
+            }
+            if cx.due.work >= cx.due.kept.max(1024) {
+                cx.due.work = 0;
+                store.retain(|_, state| {
+                    if let Some(c) = complete {
+                        state.forget_alphas_below(c);
+                    }
+                    state.slot().is_some() || !state.alphas().holds_no_alpha()
+                });
+                cx.due.kept = store.len();
+                // A window with an end: a reach still to come starts no lower
+                // than the first time point dated at ts(c - 1) - b or later,
+                // and the decided time points the sink still reads lie there
+                // or above; the timestamps below go but for the dated time
+                // point right below, which bounds the undated ones above it.
+                let below = complete.zip(cx.due.b).and_then(|(c, b)| {
+                    let (lowest, _) = c.checked_sub(1).and_then(|last| cx.obs.new_associated_interval_tp(last))?;
+                    let from = lowest.checked_sub(b)?.checked_sub(1)?;
+                    cx.obs.first_resolved_beyond(from)
+                });
+                if let Some(dated) = below.and_then(|tp| cx.obs.undated_run_below(tp).checked_sub(1)) {
+                    cx.obs.clean_up_tp(dated);
+                }
+            }
+            return;
+        }
         let ports = cx.ports;
         let cut = ports[0].cut(cx.clocks.data.highest().unwrap_or(0) + 1);
         store.walk_through(cut.scan_end(), Stale::Drop, |_, state| {
@@ -188,14 +265,20 @@ impl Family for NotUntil {
     }
 }
 
+/// In the membership mode the due windows hold no key and nothing is visited:
+/// the resolve tells and forgets, and its sweep prunes.
 impl DueVisits<NotUntilState> for NotUntilDue {
     fn register_time(&mut self, time: &TDataTime) {
-        self.windows.register_time(time);
+        if !self.membership {
+            self.windows.register_time(time);
+        }
     }
 
     /// The timestamp can make the end of a window known.
     fn dated(&mut self, ts: usize, store: &mut KeyedStore<Valuation, NotUntilState>, obs: &mut ObservationSequence) {
-        self.windows.dated(ts, store, obs);
+        if !self.membership {
+            self.windows.dated(ts, store, obs);
+        }
     }
 
     /// The keys whose due window the settled set covers. After a pass, each
@@ -204,6 +287,9 @@ impl DueVisits<NotUntilState> for NotUntilDue {
     /// history every such beta has arrived.
     fn clean(&mut self, view: &TimedView, store: &mut KeyedStore<Valuation, NotUntilState>, obs: &mut ObservationSequence)
         -> Emitted {
+        if self.membership {
+            return Vec::new();
+        }
         if let Some(cut) = self.windows.clean(view, store, obs) {
             if let Some(b) = self.b.filter(|_| self.emitted.walk_due()) {
                 let pruned_below = self.windows.history().as_ref().map_or(0, |p| p.pruned_below);

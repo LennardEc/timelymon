@@ -33,6 +33,9 @@ pub(crate) struct Clocks {
     pub time: HighWater<TimeInput>,
     pub all: HighWater<AllInputs>,
     pub data: HighWater<DataInputs>,
+    /// The time input's settled set alone, reread at the end of every
+    /// activation before `resolve`.
+    pub time_view: SettledView,
 }
 
 /// What a hook reaches besides its key's state: the operator's shared state,
@@ -89,6 +92,12 @@ impl<'a, D, K: Sink> Cx<'a, D, K> {
     /// Where `tuple` holds now goes to a sink that reads membership.
     pub(crate) fn membership(&mut self, tuple: &Valuation, holding: Holding) {
         self.sink.put_membership(tuple, holding);
+    }
+
+    /// Stretches `tuple` holds on besides those told before go to a sink that
+    /// reads membership.
+    pub(crate) fn add_membership(&mut self, tuple: &Valuation, holding: Holding) {
+        self.sink.add_membership(tuple, holding);
     }
 
     /// What the sink released: below it no membership can change any more.
@@ -276,6 +285,9 @@ pub(crate) trait Sink {
     /// Where `tuple` holds now. Below what the sink released (`released`) its
     /// membership is final and was given before.
     fn put_membership(&mut self, _tuple: &Valuation, _holding: Holding) {}
+    /// Stretches `tuple` holds on besides those it was told, final: what a
+    /// family that tells each one once adds (NOT UNTIL's reaches).
+    fn add_membership(&mut self, _tuple: &Valuation, _holding: Holding) {}
     /// Before the release: the lowest time point at which the family may still
     /// change a membership it gave (its agenda's lowest slot), and the highest
     /// floor any input shows.

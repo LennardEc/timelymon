@@ -22,7 +22,7 @@ use crate::core::high_water::{DataInputs, HighWater};
 use crate::core::projection::{OutOfRange, Projection};
 use crate::core::run::Run;
 use crate::progress::frontiers::{Frontiers, InputSet, Port};
-use crate::operators::framework::{Aggregate, AggregateWindow, DatedOrder, EndPath, Entitlement, Eos, EosGate, FromStart, FutureProgress, HeldProgress, HeldRead, RuleFloorProgress, SweepMode, TemporalOp, TimePath, Verdicts, VisitOrder, WalkRule};
+use crate::operators::framework::{Aggregate, AggregateWindow, DatedOrder, EndPath, Entitlement, Eos, EosGate, FromStart, FutureProgress, HeldProgress, HeldRead, HoldingAggregate, RuleFloorProgress, SweepMode, TailProgress, TemporalOp, TimePath, Verdicts, VisitOrder, WalkRule};
 use crate::operators::future_temporal::until_family::Until;
 use crate::operators::future_temporal::eventually_family::Eventually;
 use crate::operators::future_temporal::not_until_family::NotUntil;
@@ -95,6 +95,26 @@ pub trait FutureOperators<'scope, T: Timestamp> {
         rhs_attrs: &Vec<String>,
         interval: TimeInterval,
         options: OperatorOptions,
+    ) -> MonitorReturn<'scope, T>;
+
+    /// `result_var <- agg_f term; group_by ((NOT self) UNTIL_interval rhs)`:
+    /// NOT UNTIL's family read for where each valuation of the right operand
+    /// holds, each C's reach told once, into a `HoldingAggregate` with the
+    /// future rule. The operands come partitioned as for the other grouped
+    /// temporal aggregations (`distribute_agg`).
+    #[allow(clippy::too_many_arguments)]
+    fn neg_until_agg(
+        self,
+        rhs_stream: MonitorStream<'scope, T>,
+        time_stream: TimeStream<'scope, T>,
+        lhs_attrs: &Vec<String>,
+        rhs_attrs: &Vec<String>,
+        interval: TimeInterval,
+        options: OperatorOptions,
+        agg_f: AggFunc,
+        result_var: String,
+        term: String,
+        group_by: Vec<String>,
     ) -> MonitorReturn<'scope, T>;
 }
 
@@ -625,6 +645,68 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         );
 
         (rhs_attrs.clone(), output_stream)
+    }
+
+    fn neg_until_agg(
+        self,
+        rhs_stream: MonitorStream<'scope, TDataTime>,
+        time_stream: TimeStream<'scope, TDataTime>,
+        lhs_attrs: &Vec<String>,
+        rhs_attrs: &Vec<String>,
+        interval: TimeInterval,
+        options: OperatorOptions,
+        agg_f: AggFunc,
+        result_var: String,
+        term: String,
+        group_by: Vec<String>,
+    ) -> MonitorReturn<'scope, TDataTime> {
+        let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
+        let rhs_key = Projection::new(rhs_index_location, rhs_attrs.len(), OutOfRange::Skip);
+        let group_by_indices = get_group_by_indices(rhs_attrs, &group_by);
+        let term_index = get_term_index(rhs_attrs, term).expect("the term is a variable of the right operand");
+        let mut attrs = split_keys(rhs_attrs.clone(), &group_by_indices).0;
+        attrs.insert(0, result_var);
+        let group_key = Projection::new(group_by_indices, rhs_attrs.len(), OutOfRange::Panic);
+        let b = (!interval.is_infinite()).then(|| interval.get_raw_end());
+        // As NOT UNTIL's operator, the family read for membership: the resolve
+        // tells each C's reach once everything below it is complete.
+        let path = TimePath { dated: DatedOrder::BeforeWalk, sweep: SweepMode::Sweep, walk: WalkRule::FullAtZero, agenda: true };
+        let end = EndPath { cut_at_ceiling: false, visit: VisitOrder::AfterFlush, eos: EosGate::Never };
+        let obs = ObservationSequence::new(options.lookup());
+        let output_stream = self.future_ternary_frontier(
+            rhs_stream,
+            time_stream,
+            Pipeline,
+            Pipeline,
+            Pipeline,
+            "Negative Until Aggregation",
+            move |capability, _| {
+                let family = NotUntil::membership(interval, rhs_key);
+                let due = family.due();
+                let sink = HoldingAggregate::future(agg_f, group_key, term_index, b);
+                // Every aggregate still to come lies at or above what the sink
+                // released: the open tail from there is owed.
+                let progress = TailProgress::new(capability);
+                let mut op = TemporalOp::new("neg_until_agg", family, due, path, end, obs, sink, progress);
+                move |(time_input, time_frontier), (lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
+                    time_input.for_each_time(|time, data| {
+                        op.on_time(time.time(), TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))));
+                    });
+                    lhs_input.for_each_time(|time, data| {
+                        op.on_data(Port::Alpha, &time, data.flat_map(|d| d.drain(..)));
+                    });
+                    rhs_input.for_each_time(|time, data| {
+                        op.on_data(Port::Beta, &time, data.flat_map(|d| d.drain(..)));
+                    });
+                    op.end_activation(
+                        time_frontier.frontier(),
+                        &[lhs_frontier.frontier(), rhs_frontier.frontier()],
+                        |cap, part| output.session(cap).give_container(part),
+                    );
+                }
+            },
+        );
+        (attrs, output_stream)
     }
 }
 

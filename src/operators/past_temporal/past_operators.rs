@@ -14,7 +14,7 @@ use timely::dataflow::operators::{Capability, Exchange, FrontierNotificator, Ope
 use timely::progress::operate::FrontierInterest;
 
 use crate::building_blocks::fast_hash::fast_hash_columns;
-use crate::operators::past_temporal::neg_since_state::indices_of;
+use crate::operators::non_temporal_shared_functions::indices_of;
 use crate::operators::support::support_operators::route_broadcast_all;
 use timely::progress::frontier::AntichainRef;
 use timely::progress::Timestamp;

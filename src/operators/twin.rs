@@ -28,6 +28,7 @@ use crate::dataflow_constructor::dataflow_constructor::MonitorStream;
 
 use crate::operators::future_temporal::future_operators::FutureOperators;
 use crate::operators::past_temporal::neg_since_agg::neg_since_agg;
+use crate::operators::future_temporal::neg_until_agg::neg_until_agg;
 use crate::operators::past_temporal::past_operators::PastOperators;
 use crate::operators::relational::anti_join::{anti_join_let_past_stream, anti_join_stream};
 use crate::operators::relational::relational_operators::{keyed_halves, RelationalOperators};
@@ -89,6 +90,12 @@ pub(crate) enum TwinOperator {
     /// The same as the operator that follows the SINCE by its changes
     /// (`neg_since_agg`).
     NotSinceAggChanges(TimeInterval, AggFunc),
+    /// `AGG x; ((NOT x) UNTIL interval x)`: NOT UNTIL's family read for
+    /// membership. The alpha and the beta port.
+    NotUntilAgg(TimeInterval, AggFunc),
+    /// The same as the operator that follows each C's reach
+    /// (`neg_until_agg`).
+    NotUntilAggReaches(TimeInterval, AggFunc),
     /// `x AND NOT x`, the keyed store: the alpha and the beta port.
     AntiJoin,
     /// `x AND NOT x`, both halves of a key in one entry.
@@ -122,6 +129,8 @@ impl TwinOperator {
             | TwinOperator::UntilAgg(..)
             | TwinOperator::NotSinceAgg(..)
             | TwinOperator::NotSinceAggChanges(..)
+            | TwinOperator::NotUntilAgg(..)
+            | TwinOperator::NotUntilAggReaches(..)
             | TwinOperator::AntiJoin
             | TwinOperator::AntiJoinEqual
             | TwinOperator::AntiJoinLetPast
@@ -234,6 +243,19 @@ pub(crate) fn run_twin(op: TwinOperator, script: &[(TwinStep, usize)], workers: 
                         let options = default_options();
                         let time = time_stream.broadcast();
                         neg_since_agg(alpha_stream, beta_stream, time, &attrs, &attrs, interval, &options, agg, r, x, vec![]).1
+                    }
+                    TwinOperator::NotUntilAgg(interval, agg) => {
+                        let alpha = alpha_stream.distribute_agg(LHS, &attrs, &attrs, &vec![]);
+                        let beta = beta_stream.distribute_agg(RHS, &attrs, &attrs, &vec![]);
+                        let (r, x) = ("r".to_string(), "x".to_string());
+                        alpha
+                            .neg_until_agg(beta, time_stream.broadcast(), &attrs, &attrs, interval, default_options(), agg, r, x, vec![])
+                            .1
+                    }
+                    TwinOperator::NotUntilAggReaches(interval, agg) => {
+                        let (r, x) = ("r".to_string(), "x".to_string());
+                        let time = time_stream.broadcast();
+                        neg_until_agg(alpha_stream, beta_stream, time, &attrs, &attrs, interval, agg, r, x, vec![]).1
                     }
                     TwinOperator::SinceAggLetPast(interval, agg, ports) => {
                         let (handle, feedback) = scope.feedback(TpOffset::By(1));
@@ -651,6 +673,25 @@ mod tests {
         for interval in windows {
             for agg in [AggFunc::Cnt, AggFunc::Sum, AggFunc::Max] {
                 assert_same_verdicts(TwinOperator::NotSinceAgg(interval, agg), TwinOperator::NotSinceAggChanges(interval, agg), 150);
+            }
+        }
+    }
+
+    /// The aggregation over NOT UNTIL read for membership gives the verdicts
+    /// of the one that follows each C's reach.
+    #[test]
+    fn the_not_until_aggregation_has_the_reaches_twins_verdicts() {
+        let windows = [
+            TimeInterval::new(0, TS::new(3)),
+            TimeInterval::new(0, TS::new(0)),
+            TimeInterval::new(0, TS::INFINITY),
+            TimeInterval::new(1, TS::new(3)),
+            TimeInterval::new(2, TS::new(2)),
+            TimeInterval::new(2, TS::INFINITY),
+        ];
+        for interval in windows {
+            for agg in [AggFunc::Cnt, AggFunc::Sum, AggFunc::Max] {
+                assert_same_verdicts(TwinOperator::NotUntilAgg(interval, agg), TwinOperator::NotUntilAggReaches(interval, agg), 150);
             }
         }
     }
