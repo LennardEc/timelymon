@@ -10,7 +10,8 @@ produce the same verdicts.
 
 Comparison method -- canonical (tp, tuple) MULTISET, never `diff`:
     -m 0 output renders one line per time point,
-        @ts (time point N): (tup) (tup) ...
+        (time point N): (tup) (tup) ...
+    (an older binary printed `@ts ` in front, which is read too),
     and the intra-line tuple order is nondeterministic (HashMap iteration
     inside the monitor), so a raw file diff yields false positives. Each
     line is parsed and (tp, tuple) pairs are counted; the fused and unfused
@@ -79,7 +80,7 @@ DEFAULT_FORMULAS = [
     ("event_inf_join", "B(x0,x1) AND (EVENTUALLY [0,*) A(x0,x1))"),
 ]
 
-VERDICT_RE = re.compile(r"^@(\S+) \(time point (\d+)\):\s*(.*)$")
+VERDICT_RE = re.compile(r"^(?:@(\S+) )?\(time point (\d+)\):\s*(.*)$")
 
 
 def die(msg: str) -> None:

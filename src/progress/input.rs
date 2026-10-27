@@ -1,12 +1,12 @@
 //! The monitor's input source as one struct: both input handles, the
 //! capabilities of the live stretches, the source guard and the timestamps it
-//! gave. Every path that gives the dataflow facts, timestamps or claims goes
+//! gave the time points still open. Every path that gives the dataflow facts, timestamps or claims goes
 //! through [`InputFeeder`]: the three input loops of `src/bin/main.rs`
 //! (latency `-l`, stdin and file) and `verify`'s schedule runner. A fact line
 //! and a timestamp line (`tp=x, ts=y`, no fact) go through the same admission
 //! and timestamp steps.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::RangeInclusive;
 
 use timely::dataflow::operators::vec::unordered_input::UnorderedHandle;
@@ -37,24 +37,6 @@ pub struct FactFed {
     pub gave_ts: bool,
 }
 
-/// The timestamps the source gave the time points, as `-m 0` prints them.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Timestamps {
-    /// Without `--tp-eq-ts`: each time point's first timestamp.
-    Map(HashMap<usize, usize>),
-    /// Under it: every time point of the trace has its number.
-    Identity(TraceDomain),
-}
-
-impl Timestamps {
-    pub fn get(&self, tp: usize) -> Option<usize> {
-        match self {
-            Timestamps::Map(map) => map.get(&tp).copied(),
-            Timestamps::Identity(trace) => trace.contains(tp).then_some(tp),
-        }
-    }
-}
-
 /// The source of a monitor run: worker 0 holds one, every other worker holds
 /// none (its handles and capabilities drop at the end of its closure).
 pub struct InputFeeder {
@@ -62,9 +44,11 @@ pub struct InputFeeder {
     time: TimeHandle,
     islands: IslandInputs,
     guard: SourceGuard,
-    /// Without `--tp-eq-ts`: tp -> ts for every time point whose timestamp
-    /// was given (main's `tp_to_ts`; std HashMap, as there).
-    timestamps: HashMap<usize, usize>,
+    /// Without `--tp-eq-ts`: tp -> ts for every time point at or above the
+    /// watermark whose timestamp was given, so that a time point keeps its
+    /// first. The guard drops a line below the watermark, so a watermark
+    /// drops the timestamps below it too.
+    timestamps: BTreeMap<usize, usize>,
     /// Under `--tp-eq-ts`, the time points of the trace. The time points that
     /// join it together (a fact, a timestamp line, an ELAPSED claim or a
     /// WATERMARK names one outside it, and every one between it and the trace
@@ -94,7 +78,7 @@ impl InputFeeder {
             time,
             islands: IslandInputs::new(data_cap, time_cap),
             guard: SourceGuard::new(tp_eq_ts),
-            timestamps: HashMap::with_capacity(8),
+            timestamps: BTreeMap::new(),
             trace: tp_eq_ts.then(TraceDomain::default),
             signature,
         }
@@ -278,6 +262,7 @@ impl InputFeeder {
         }
         if self.guard.admit_watermark(t) {
             self.islands.watermark(t);
+            self.timestamps = self.timestamps.split_off(&t);
             true
         } else {
             false
@@ -299,16 +284,10 @@ impl InputFeeder {
     }
 
     /// The end of the input: the guard's summary on stderr, then the
-    /// timestamps given and the counters. The handles and capabilities drop
-    /// here.
-    pub fn finish(self) -> (Timestamps, SourceCounters) {
+    /// counters. The handles and capabilities drop here.
+    pub fn finish(self) -> SourceCounters {
         self.guard.report();
-        let counters = self.guard.counters();
-        let timestamps = match self.trace {
-            Some(trace) => Timestamps::Identity(trace),
-            None => Timestamps::Map(self.timestamps),
-        };
-        (timestamps, counters)
+        self.guard.counters()
     }
 }
 
@@ -365,9 +344,8 @@ pub fn release_drain(worker: &mut Worker) {
 
 #[cfg(test)]
 mod tests {
-    use super::{warm_up_timestamps, FactFed, InputFeeder, Timestamps};
+    use super::{warm_up_timestamps, FactFed, InputFeeder};
     use crate::parser::csv_parser::Segment;
-    use crate::progress::TraceDomain;
     use crate::parser::formula_syntax_tree::{Arg, Constant, Formula};
     use crate::parser::signature_parser::{PredSig, SigType};
     use crate::types::TDataTime;
@@ -385,7 +363,6 @@ mod tests {
         time: Vec<(TDataTime, Vec<usize>)>,
         data: Vec<(TDataTime, Vec<Formula>)>,
         counters: super::SourceCounters,
-        timestamps: Timestamps,
     }
 
     fn run(
@@ -397,7 +374,7 @@ mod tests {
         let (data_send, data_recv) = std::sync::mpsc::channel();
         let time_send = std::sync::Arc::new(std::sync::Mutex::new(time_send));
         let data_send = std::sync::Arc::new(std::sync::Mutex::new(data_send));
-        let (timestamps, counters) = timely::execute(timely::Config::thread(), move |worker| {
+        let counters = timely::execute(timely::Config::thread(), move |worker| {
             let time_send = time_send.lock().unwrap().clone();
             let data_send = data_send.lock().unwrap().clone();
             let (data, data_cap, time, time_cap) = worker.dataflow::<TDataTime, _, _>(|scope| {
@@ -429,7 +406,6 @@ mod tests {
             time: messages(time_recv.iter().collect()),
             data: messages(data_recv.iter().collect()),
             counters,
-            timestamps,
         }
     }
 
@@ -469,7 +445,6 @@ mod tests {
             vec![(TimePoint(1), fact("A", &[1, 1])), (TimePoint(2), fact("A", &[2, 2]))]
         );
         assert!(got.counters.is_clean());
-        assert_eq!([1, 2, 3].map(|tp| got.timestamps.get(tp)), [Some(10), Some(20), Some(30)]);
     }
 
     /// A timestamp line at a time point a claim settled, or below the
@@ -494,7 +469,6 @@ mod tests {
         });
         assert_eq!(spelled(&got.time), vec![(true, 5, 5, vec![5]), (false, 6, 7, vec![6])]);
         assert!(got.data.is_empty());
-        assert_eq!([5, 6, 7, 8].map(|tp| got.timestamps.get(tp)), [Some(5), Some(6), Some(7), None]);
     }
 
     #[test]
@@ -542,7 +516,6 @@ mod tests {
         assert_eq!(got.time, vec![(TimePoint(2), vec![20])]);
         assert_eq!(got.data, vec![(TimePoint(2), vec![fact("A", &[1, 2])])]);
         assert!(got.counters.is_clean());
-        assert_eq!(got.timestamps.get(2), Some(20));
         let got = run(true, Vec::new(), |f| {
             f.fact(1, None, fact("A", &[1, 2]));
             f.elapsed(1);
@@ -598,10 +571,6 @@ mod tests {
             ]
         );
         assert!(got.counters.is_clean(), "{:?}", got.counters);
-        let mut trace = TraceDomain::default();
-        trace.name_range(2, far);
-        assert_eq!(got.timestamps, Timestamps::Identity(trace));
-        assert_eq!((got.timestamps.get(far), got.timestamps.get(1)), (Some(far), None));
     }
 
     /// A WATERMARK names the highest time point it settles: before any fact
@@ -630,7 +599,22 @@ mod tests {
             assert!(f.watermark(40_000_000_000));
         });
         assert!(got.time.is_empty(), "without the flag a claim gives no timestamp");
-        assert_eq!(got.timestamps, Timestamps::Map(Default::default()));
+    }
+
+    /// A watermark forgets the timestamps below it: a line there is dropped,
+    /// so none is asked for again. Above it a time point keeps its first.
+    #[test]
+    fn a_watermark_forgets_the_timestamps_below_it() {
+        let got = run(false, Vec::new(), |f| {
+            for tp in 0..6 {
+                assert_eq!(f.timestamp_line(tp, 10 * tp), FactFed { admitted: true, gave_ts: true });
+            }
+            assert!(f.watermark(4));
+            assert_eq!(f.timestamps.keys().copied().collect::<Vec<_>>(), [4, 5]);
+            assert_eq!(f.timestamp_line(5, 51), FactFed { admitted: true, gave_ts: false });
+            assert_eq!(f.timestamp_line(3, 31), FactFed::default());
+        });
+        assert_eq!(got.time.into_iter().map(|(_, ts)| ts).collect::<Vec<_>>(), (0..6).map(|tp| vec![10 * tp]).collect::<Vec<_>>());
     }
 
     #[test]

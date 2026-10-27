@@ -127,7 +127,7 @@ def evaluate(shape, ts_of, facts):
     return out
 
 
-OUT = re.compile(r"^@\S+ \(time point (\d+)\):\s*(.*)$")
+OUT = re.compile(r"^(?:@\S+ )?\(time point (\d+)\):\s*(.*)$")
 TUP = re.compile(r"\(([^)]*)\)")
 
 

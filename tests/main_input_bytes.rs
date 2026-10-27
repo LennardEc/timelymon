@@ -8,7 +8,8 @@
 //! order of verdicts printed after the same input is not compared. A run of
 //! verdict lines no other line separates (SETTLED, `#progress`, `Event count`)
 //! is compared as a multiset, and so are the tuples of one `-m 0` line. A
-//! verdict that moves past any such line still differs.
+//! verdict that moves past any such line still differs. A `-m 0` line is
+//! read without the `@ts ` a baseline that printed timestamps puts in front.
 //!
 //! `TIMELYMON_BASELINE_SPELLING` says how the baseline spells ELAPSED claims:
 //! - unset or `old`: `>ELAPSED tp @ ts<`, as a baseline before the claims
@@ -288,11 +289,16 @@ fn is_verdict(line: &str) -> bool {
     line.rfind(VERDICT_SEPARATOR).is_some_and(|at| &line[..at] != "SETTLED" && !line.starts_with('#'))
 }
 
-/// A `-m 0` line (`@ts (time point tp): (..) (..)`) with its tuples sorted;
-/// any other line as it is. A tuple ends at the `)` that closes its `(`,
-/// outside quotes.
+/// A `-m 0` line (`(time point tp): (..) (..)`, from a baseline that
+/// printed timestamps `@ts (time point tp): ..`) without the timestamp and
+/// with its tuples sorted; any other line as it is. A tuple ends at the `)`
+/// that closes its `(`, outside quotes.
 fn with_sorted_tuples(line: &str) -> String {
-    let Some(at) = line.find("): ").filter(|_| line.starts_with('@') && line.contains("(time point ")) else {
+    let line = match line.strip_prefix('@').and_then(|rest| rest.split_once(' ')) {
+        Some((_, rest)) if rest.starts_with("(time point ") => rest,
+        _ => line,
+    };
+    let Some(at) = line.find("): ").filter(|_| line.starts_with("(time point ")) else {
         return line.to_string();
     };
     let (head, rest) = line.split_at(at + 3);
@@ -354,12 +360,15 @@ fn order_is_left_out_only_inside_a_block() {
     assert_eq!(blocks(base.as_bytes()), blocks(swapped.as_bytes()));
     assert_ne!(blocks(base.as_bytes()), blocks(moved.as_bytes()));
 
-    let line = "@8 (time point 4): (1,0) ('a) (b',2) (5,1)\n@9 (time point 5): true\n";
-    let reordered = "@8 (time point 4): (5,1) (1,0) ('a) (b',2)\n@9 (time point 5): true\n";
-    let lines_swapped = "@9 (time point 5): true\n@8 (time point 4): (1,0) ('a) (b',2) (5,1)\n";
+    let line = "(time point 4): (1,0) ('a) (b',2) (5,1)\n(time point 5): true\n";
+    let reordered = "(time point 4): (5,1) (1,0) ('a) (b',2)\n(time point 5): true\n";
+    let lines_swapped = "(time point 5): true\n(time point 4): (1,0) ('a) (b',2) (5,1)\n";
+    let with_timestamps = "@8 (time point 4): (5,1) (1,0) ('a) (b',2)\n@? (time point 5): true\n";
     assert_eq!(blocks(line.as_bytes()), blocks(reordered.as_bytes()));
+    assert_eq!(blocks(line.as_bytes()), blocks(with_timestamps.as_bytes()));
     assert_ne!(blocks(line.as_bytes()), blocks(lines_swapped.as_bytes()));
-    assert_eq!(with_sorted_tuples("@8 (time point 4): (5,1) ('a) (b',2) (1,0)"), "@8 (time point 4): ('a) (b',2) (1,0) (5,1)");
+    assert_eq!(with_sorted_tuples("(time point 4): (5,1) ('a) (b',2) (1,0)"), "(time point 4): ('a) (b',2) (1,0) (5,1)");
+    assert_eq!(with_sorted_tuples("@8 (time point 4): (5,1) (1,0)"), "(time point 4): (1,0) (5,1)");
 
     let other = "Event count 1\n(1,0): Time point(s) 1\nEvent count 2\n(2,0): Time point(s) 1\n";
     let across = "Event count 1\n(2,0): Time point(s) 1\nEvent count 2\n(1,0): Time point(s) 1\n";

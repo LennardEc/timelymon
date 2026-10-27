@@ -84,7 +84,7 @@ def canon(path):
     if not os.path.exists(path):
         return ("empty", 0)
     for line in open(path):
-        m = re.match(r"@(\d+) \(time point (\d+)\): (.*)", line.strip())
+        m = re.match(r"(?:@(\d+) )?\(time point (\d+)\): (.*)", line.strip())
         if not m:
             continue
         for tup in re.findall(r"\(([^)]*)\)", m.group(3)):

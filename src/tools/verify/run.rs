@@ -204,7 +204,7 @@ pub fn run_in_process(
                 }
             }
         }
-        Some(feeder.finish().1)
+        Some(feeder.finish())
     })
     .unwrap_or_else(|e| panic!("cannot start {workers} timely worker(s): {e}"));
     let mut counters = None;

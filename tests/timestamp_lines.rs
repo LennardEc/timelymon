@@ -41,7 +41,7 @@ fn run(policy: &str, input: &str, file: bool, workers: &str, flags: &[&str]) -> 
     let (code, stdout, stderr) = run_raw(policy, input, file, workers, &flags);
     let verdicts = stdout
         .lines()
-        .filter(|l| l.starts_with('@'))
+        .filter(|l| l.starts_with("(time point "))
         .map(|l| {
             let (head, tuples) = l.split_once(": ").unwrap();
             let mut tuples: Vec<&str> = tuples.split_whitespace().collect();
@@ -101,16 +101,16 @@ const EMPTY_TP: &str = "A, tp=0, ts=0, x0=1, x1=1\ntp=1, ts=5\nA, tp=2, ts=9, x0
 #[test]
 fn an_empty_time_point_named_by_a_timestamp_line_gets_its_verdicts() {
     let cases: [(&str, &[&str]); 4] = [
-        ("PREVIOUS [0,10] A(x0,x1)", &["@5 (time point 1): (1,1)"]),
+        ("PREVIOUS [0,10] A(x0,x1)", &["(time point 1): (1,1)"]),
         (
             "ONCE [0,6] A(x0,x1)",
-            &["@0 (time point 0): (1,1)", "@5 (time point 1): (1,1)", "@9 (time point 2): (2,2)"],
+            &["(time point 0): (1,1)", "(time point 1): (1,1)", "(time point 2): (2,2)"],
         ),
         (
             "EVENTUALLY [0,5] A(x0,x1)",
-            &["@0 (time point 0): (1,1)", "@5 (time point 1): (2,2)", "@9 (time point 2): (2,2)"],
+            &["(time point 0): (1,1)", "(time point 1): (2,2)", "(time point 2): (2,2)"],
         ),
-        ("NEXT [0,5] A(x0,x1)", &["@5 (time point 1): (2,2)"]),
+        ("NEXT [0,5] A(x0,x1)", &["(time point 1): (2,2)"]),
     ];
     for (policy, want) in cases {
         gives_everywhere(policy, EMPTY_TP, &[], want);
@@ -133,31 +133,31 @@ fn file_and_stdin_give_a_time_point_the_first_timestamp_its_lines_carry() {
     let cases: [(&str, &[&str], &[&str]); 4] = [
         (
             "PREVIOUS [0,10] A(x0,x1)",
-            &["@5 (time point 1): (1,1)", "@9 (time point 2): (3,3) (4,4)"],
-            &["@5 (time point 1): (1,1)", "@9 (time point 2): (3,3)"],
+            &["(time point 1): (1,1)", "(time point 2): (3,3) (4,4)"],
+            &["(time point 1): (1,1)", "(time point 2): (3,3)"],
         ),
         (
             "ONCE [0,6] A(x0,x1)",
             &[
-                "@0 (time point 0): (1,1)",
-                "@5 (time point 1): (1,1) (3,3) (4,4)",
-                "@9 (time point 2): (2,2) (3,3) (4,4)",
+                "(time point 0): (1,1)",
+                "(time point 1): (1,1) (3,3) (4,4)",
+                "(time point 2): (2,2) (3,3) (4,4)",
             ],
-            &["@0 (time point 0): (1,1)", "@5 (time point 1): (1,1) (3,3)", "@9 (time point 2): (2,2) (3,3)"],
+            &["(time point 0): (1,1)", "(time point 1): (1,1) (3,3)", "(time point 2): (2,2) (3,3)"],
         ),
         (
             "EVENTUALLY [0,5] A(x0,x1)",
             &[
-                "@0 (time point 0): (1,1) (3,3) (4,4)",
-                "@5 (time point 1): (2,2) (3,3) (4,4)",
-                "@9 (time point 2): (2,2)",
+                "(time point 0): (1,1) (3,3) (4,4)",
+                "(time point 1): (2,2) (3,3) (4,4)",
+                "(time point 2): (2,2)",
             ],
-            &["@0 (time point 0): (1,1) (3,3)", "@5 (time point 1): (2,2) (3,3)", "@9 (time point 2): (2,2)"],
+            &["(time point 0): (1,1) (3,3)", "(time point 1): (2,2) (3,3)", "(time point 2): (2,2)"],
         ),
         (
             "NEXT [0,5] A(x0,x1)",
-            &["@0 (time point 0): (3,3) (4,4)", "@5 (time point 1): (2,2)"],
-            &["@0 (time point 0): (3,3)", "@5 (time point 1): (2,2)"],
+            &["(time point 0): (3,3) (4,4)", "(time point 1): (2,2)"],
+            &["(time point 0): (3,3)", "(time point 1): (2,2)"],
         ),
     ];
     for (policy, want_later_fact, want_timestamp_line) in cases {
@@ -175,14 +175,14 @@ fn file_and_stdin_give_a_time_point_the_first_timestamp_its_lines_carry() {
 fn under_tp_eq_ts_a_timestamp_line_names_its_time_point() {
     let input = "A, tp=0, ts=0, x0=1, x1=1\ntp=1, ts=1\nA, tp=2, ts=2, x0=2, x1=2\ntp=4, ts=4\ntp=6, ts=7\n";
     let once: &[&str] = &[
-        "@0 (time point 0): (1,1)",
-        "@1 (time point 1): (1,1)",
-        "@2 (time point 2): (1,1) (2,2)",
-        "@3 (time point 3): (2,2)",
-        "@4 (time point 4): (2,2)",
+        "(time point 0): (1,1)",
+        "(time point 1): (1,1)",
+        "(time point 2): (1,1) (2,2)",
+        "(time point 3): (2,2)",
+        "(time point 4): (2,2)",
     ];
     gives_everywhere("ONCE [0,2] A(x0,x1)", input, &["--tp-eq-ts"], once);
-    gives_everywhere("PREVIOUS [1,1] A(x0,x1)", input, &["--tp-eq-ts"], &["@1 (time point 1): (1,1)", "@3 (time point 3): (2,2)"]);
+    gives_everywhere("PREVIOUS [1,1] A(x0,x1)", input, &["--tp-eq-ts"], &["(time point 1): (1,1)", "(time point 3): (2,2)"]);
     let (_, _, stderr) = run("ONCE [0,2] A(x0,x1)", input, false, "1", &["--tp-eq-ts"]);
     assert!(
         stderr.contains("warning: timestamp line at tp 6 has ts 7, but --tp-eq-ts promises ts = tp — dropped")
@@ -199,7 +199,7 @@ fn under_tp_eq_ts_a_timestamp_line_names_its_time_point() {
 #[test]
 fn the_warm_up_names_no_time_point_the_feed_drops() {
     let input = "A, tp=0, ts=0, x0=1, x1=1\ntp=1, ts=1\nA, tp=2, ts=2, x0=2, x1=2\ntp=4, ts=4\ntp=6, ts=7\n";
-    let want: Vec<String> = (0..=4).map(|tp| format!("@{tp} (time point {tp}): ")).collect();
+    let want: Vec<String> = (0..=4).map(|tp| format!("(time point {tp}): ")).collect();
     let (code, got, stderr) = run("TRUE", input, false, "1", &["--tp-eq-ts"]);
     assert_eq!((code, got), (Some(0), want.clone()), "stdin: {stderr}");
     for _ in 0..10 {
@@ -211,8 +211,8 @@ fn the_warm_up_names_no_time_point_the_feed_drops() {
 /// A timestamp line at a time point a claim settled is late, as a fact line
 /// there is: dropped with a warning, so the claimed time point keeps the
 /// timestamp it had (here none). Its verdict is the one that holds whatever
-/// timestamp it has between its neighbours' (0 and 9), printed at `@?`: the
-/// fact at 0 lies within 9 of it. A later timestamp line for a time point
+/// timestamp it has between its neighbours' (0 and 9): the fact at 0 lies
+/// within 9 of it. A later timestamp line for a time point
 /// that has one is ignored, as a fact line with another `ts=` is.
 #[test]
 fn a_late_or_second_timestamp_line_is_handled_as_a_fact_line_is() {
@@ -222,7 +222,7 @@ fn a_late_or_second_timestamp_line_is_handled_as_a_fact_line_is() {
         assert_eq!(code, Some(0), "{label}: {stderr}");
         assert_eq!(
             got,
-            ["@0 (time point 0): (1,1)", "@? (time point 1): (1,1)", "@9 (time point 2): (1,1) (2,2)"],
+            ["(time point 0): (1,1)", "(time point 1): (1,1)", "(time point 2): (1,1) (2,2)"],
             "{label}"
         );
         assert!(
@@ -307,7 +307,7 @@ fn a_time_point_at_the_largest_usize_is_refused() {
         for (label, file, flags) in MODES {
             let (code, got, stderr) = run("ONCE [0,*) A(x0,x1)", &input, *file, workers, flags);
             assert_eq!(code, Some(0), "{label} / -w {workers}: {stderr}");
-            assert_eq!(got, ["@5 (time point 18446744073709551614): (1,1)"], "{label} / -w {workers}: {stderr}");
+            assert_eq!(got, ["(time point 18446744073709551614): (1,1)"], "{label} / -w {workers}: {stderr}");
             for line in refused {
                 assert!(stderr.contains(line), "{label} / -w {workers}: `{line}` is reported: {stderr}");
             }
@@ -340,7 +340,7 @@ fn a_trace_up_to_the_top_of_the_domain_ends_its_run() {
             let flags: Vec<&str> = flags.iter().chain(&["--tp-eq-ts"]).copied().collect();
             let (code, got, stderr) = run("ONCE [0,3] A(x0,x1)", input, *file, workers, &flags);
             assert_eq!(code, Some(0), "{label} / -w {workers}: {stderr}");
-            assert_eq!(got, ["@18446744073709551614 (time point 18446744073709551614): (1,1)"], "{label} / -w {workers}: {stderr}");
+            assert_eq!(got, ["(time point 18446744073709551614): (1,1)"], "{label} / -w {workers}: {stderr}");
         }
     }
 }

@@ -191,7 +191,7 @@ mod tests {
                         }
                     }
                 }
-                let (_, counters) = feeder.finish();
+                let counters = feeder.finish();
                 assert!(counters.is_clean(), "{counters:?}");
             } else if worker.index() == 0 {
                 let mut give_time = |round: usize| {
@@ -844,7 +844,7 @@ mod tests {
                     }
                 }
             }
-            let (_, counters) = feeder.finish();
+            let counters = feeder.finish();
             assert!(counters.is_clean(), "{counters:?}");
             worker.step();
         })

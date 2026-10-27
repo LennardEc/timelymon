@@ -36,7 +36,7 @@ use ooomonitor::parser::csv_parser::{
     Segment,
 };
 use ooomonitor::parser::signature_parser::parse_signature;
-use ooomonitor::progress::{release_drain, warm_up_timestamps, InputFeeder, Timestamps};
+use ooomonitor::progress::{release_drain, warm_up_timestamps, InputFeeder};
 
 #[derive(Debug, StructOpt)]
 #[structopt(
@@ -371,13 +371,12 @@ fn main() {
 
     // (monitorability checked above)
 
-    let (res, timestamps) = if let Some(path_data) = some_path_data {
+    let res = if let Some(path_data) = some_path_data {
         if args.progress {
             eprintln!("error: --progress reports stdin input; file input runs without it");
             std::process::exit(2);
         }
-        let (r, tpts) = execute_from_file(new_policy.clone(), path_data.clone(), options.clone());
-        (r, tpts)
+        execute_from_file(new_policy.clone(), path_data.clone(), options.clone())
     } else {
         if args.latency_marker && args.eager_steps {
             eprintln!("error: --eager-steps steps on stdin input; -l steps after every line itself");
@@ -387,12 +386,11 @@ fn main() {
             eprintln!("error: --progress reports stdin input; -l answers every line itself");
             std::process::exit(2);
         }
-        let (r, tpts) = if args.latency_marker {
+        if args.latency_marker {
             execute_with_latency_markers(new_policy.clone(), options.clone())
         } else {
             execute_from_stdin(new_policy.clone(), options.clone(), args.eager_steps, args.progress)
-        };
-        (r, tpts)
+        }
     };
 
     if res.is_empty() {
@@ -418,12 +416,7 @@ fn main() {
             })
             .collect::<Vec<String>>()
             .join(" ");
-
-        let ts = timestamps
-            .get(*tp)
-            .map(|v| v.to_string())
-            .unwrap_or_else(|| "?".to_string());
-        rendered.push_str(&format!("@{ts} (time point {tp}): {}\n", out));
+        rendered.push_str(&format!("(time point {tp}): {}\n", out));
     }
 
     let write_result = match options.get_output_file() {
@@ -462,12 +455,10 @@ fn stop_at_refused_line(message: &str) -> ! {
 fn execute_with_latency_markers(
     policy: String,
     options: OperatorOptions,
-) -> (Vec<(usize, Vec<Valuation>)>, Timestamps) {
+) -> Vec<(usize, Vec<Valuation>)> {
     let (send, recv) = std::sync::mpsc::channel();
     let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 
-    let (tp_send, tp_recv) = std::sync::mpsc::channel();
-    let tp_send = std::sync::Arc::new(std::sync::Mutex::new(tp_send));
 
     let output_mode = options.get_output_mode();
     let batch_delimiter = options.get_batch_delimiter();
@@ -483,7 +474,6 @@ fn execute_with_latency_markers(
         move |worker| {
             let mut event_count = 0usize;
             let send = send.lock().unwrap().clone();
-            let tp_send = tp_send.lock().unwrap().clone();
             let (input, cap, time_input, time_cap, _probe) = worker
                 .dataflow::<TDataTime, _, _>(|scope| {
                     let ((time_input, time_cap), time_stream) = scope.new_unordered_input();
@@ -564,20 +554,13 @@ fn execute_with_latency_markers(
                         println!("Event count {event_count}");
                     }
                 }
-                let (timestamps, _) = feeder.finish();
-
-                if output_mode == 0 {
-                    let _ = tp_send.send(timestamps);
-                }
+                feeder.finish();
             }
         },
     );
 
     if output_mode == 0 {
         x.unwrap();
-        // Worker 0 sends the timestamps it gave, once.
-        let timestamps = tp_recv.recv().unwrap_or(Timestamps::Map(HashMap::new()));
-
         let mut tmp_res: HashMap<usize, Vec<Valuation>> = HashMap::new();
         for event in recv {
             if let Event::Messages(_time, data) = event {
@@ -593,10 +576,10 @@ fn execute_with_latency_markers(
         }
 
         let res = tmp_res.into_iter().collect();
-        return (res, timestamps);
+        return res;
     }
 
-    (vec![], Timestamps::Map(HashMap::new()))
+    vec![]
 }
 
 /// Stdin is read in chunks of this many bytes, larger than `Stdin`'s own
@@ -642,12 +625,10 @@ fn execute_from_stdin(
     options: OperatorOptions,
     eager: bool,
     progress: bool,
-) -> (Vec<(usize, Vec<Valuation>)>, Timestamps) {
+) -> Vec<(usize, Vec<Valuation>)> {
     let (send, recv) = std::sync::mpsc::channel();
     let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 
-    let (tp_send, tp_recv) = std::sync::mpsc::channel();
-    let tp_send = std::sync::Arc::new(std::sync::Mutex::new(tp_send));
 
     let output_mode = options.get_output_mode();
     let tp_eq_ts = options.tp_eq_ts();
@@ -662,7 +643,6 @@ fn execute_from_stdin(
         move |worker| {
             let mut threshold = 0;
             let send = send.lock().unwrap().clone();
-            let tp_send = tp_send.lock().unwrap().clone();
             let (input, cap, time_input, time_cap, _probe) = worker
                 .dataflow::<TDataTime, _, _>(|scope| {
                     let ((time_input, time_cap), time_stream) =
@@ -824,20 +804,13 @@ fn execute_from_stdin(
                 } else {
                     worker.step();
                 }
-                let (timestamps, _) = feeder.finish();
-
-                if output_mode == 0 {
-                    let _ = tp_send.send(timestamps);
-                }
+                feeder.finish();
             }
         },
     );
 
     if output_mode == 0 {
         x.unwrap();
-        // Worker 0 sends the timestamps it gave, once.
-        let timestamps = tp_recv.recv().unwrap_or(Timestamps::Map(HashMap::new()));
-
         let mut tmp_res: HashMap<usize, Vec<Valuation>> = HashMap::new();
         for event in recv {
             if let Event::Messages(_time, data) = event {
@@ -853,22 +826,20 @@ fn execute_from_stdin(
         }
 
         let res = tmp_res.into_iter().collect();
-        return (res, timestamps);
+        return res;
     }
 
-    (vec![], Timestamps::Map(HashMap::new()))
+    vec![]
 }
 
 fn execute_from_file(
     policy: String,
     path_data: PathBuf,
     options: OperatorOptions,
-) -> (Vec<(usize, Vec<Valuation>)>, Timestamps) {
+) -> Vec<(usize, Vec<Valuation>)> {
     let (send, recv) = std::sync::mpsc::channel();
     let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 
-    let (tp_send, tp_recv) = std::sync::mpsc::channel();
-    let tp_send = std::sync::Arc::new(std::sync::Mutex::new(tp_send));
     let output_mode = options.get_output_mode();
     let tp_eq_ts = options.tp_eq_ts();
 
@@ -877,7 +848,6 @@ fn execute_from_file(
         move |worker| {
             let mut threshold = 0;
             let send = send.lock().unwrap().clone();
-            let tp_send = tp_send.lock().unwrap().clone();
 
             let (input, cap, time_input, time_cap, _probe) = worker
                 .dataflow::<TDataTime, _, _>(|scope| {
@@ -962,20 +932,13 @@ fn execute_from_file(
                 }
 
                 worker.step();
-                let (timestamps, _) = feeder.finish();
-
-                if output_mode == 0 {
-                    let _ = tp_send.send(timestamps);
-                }
+                feeder.finish();
             }
         },
     );
 
     if output_mode == 0 {
         x.unwrap();
-        // Worker 0 sends the timestamps it gave, once.
-        let timestamps = tp_recv.recv().unwrap_or(Timestamps::Map(HashMap::new()));
-
         let mut tmp_res: HashMap<usize, Vec<Valuation>> = HashMap::new();
         for event in recv {
             if let Event::Messages(_, data) = event {
@@ -991,8 +954,8 @@ fn execute_from_file(
         }
 
         let res = tmp_res.into_iter().collect();
-        return (res, timestamps);
+        return res;
     }
 
-    (vec![], Timestamps::Map(HashMap::new()))
+    vec![]
 }

@@ -81,7 +81,7 @@ SHAPES = [
 def canon(path):
     pairs = []
     for line in open(path):
-        m = re.match(r"@(\d+) \(time point (\d+)\): (.*)", line.strip())
+        m = re.match(r"(?:@(\d+) )?\(time point (\d+)\): (.*)", line.strip())
         if not m:
             continue
         tp = int(m.group(2))

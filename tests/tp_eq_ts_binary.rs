@@ -397,10 +397,10 @@ fn tp_eq_ts_binary_aggregation_over_a_held_back_operand_scales() {
     assert_eq!(merged_ranges(&stdout).into_iter().collect::<Vec<_>>(), expected, "`{policy}`");
 }
 
-/// `-m 0` under the flag prints every verdict with its time point's number as
-/// its timestamp, also at an empty time point; no map of timestamps is kept.
+/// `-m 0` under the flag prints every verdict of the trace with its time
+/// point, also at an empty time point.
 #[test]
-fn tp_eq_ts_binary_mode_0_prints_the_number_as_the_timestamp() {
+fn tp_eq_ts_binary_mode_0_prints_every_time_point_of_the_trace() {
     let input = "A, tp=3, ts=3, x0=1, x1=1\nA, tp=6, ts=6, x0=1, x1=1\n";
     let mut child = Command::new(env!("CARGO_BIN_EXE_timelymon"))
         .args(["ONCE [0,2] A(x0,x1)", "--sig-file", signature(), "-w", "1", "-m", "0", "--tp-eq-ts"])
@@ -412,7 +412,7 @@ fn tp_eq_ts_binary_mode_0_prints_the_number_as_the_timestamp() {
     child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
     let output = child.wait_with_output().unwrap();
     assert!(output.status.success());
-    let expected: String = (3..=6).map(|tp| format!("@{tp} (time point {tp}): (1,1)\n")).collect();
+    let expected: String = (3..=6).map(|tp| format!("(time point {tp}): (1,1)\n")).collect();
     assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
 }
 
