@@ -1152,7 +1152,9 @@ mod tests {
 
     /// `neighbours` and `insertion_point` answer every query on every list as
     /// the frozen searches do: 6,764 lists of up to four stretches on 0..=8
-    /// per type, ten queries each, the one-run lists included.
+    /// per type, ten queries each, the one-run lists included. A lone ONCE or
+    /// EVENTUALLY `[0, b]` run is placed by its key, where the frozen search
+    /// placed it by its first output; those lists are checked against the key.
     #[test]
     fn neighbours_equal_the_frozen_searches() {
         let mut cases = 0usize;
@@ -1166,11 +1168,24 @@ mod tests {
                 }
             };
         }
-        // ONCE and EVENTUALLY: one witness, ordered alone by its first output
-        same!(lists(|lo, hi| os::PastSat0 { tp: hi, lowest: lo, highest: hi }), once::find_neighbours_generic);
-        same!(lists(|_, hi| os::PastSat0 { tp: hi, lowest: hi + 1, highest: hi + 2 }), once::find_neighbours_generic);
-        same!(lists(|lo, hi| os::FutureSat0 { tp: lo, lowest: lo, highest: hi }), once::find_neighbours_generic);
-        same!(lists(|lo, _| os::FutureSat0 { tp: lo, lowest: lo + 1, highest: lo + 1 }), once::find_neighbours_generic);
+        // ONCE and EVENTUALLY: one witness, a lone run placed by its key
+        macro_rules! by_key {
+            ($runs:expr) => {
+                let runs = $runs;
+                same!(runs.iter().filter(|l| l.len() != 1).cloned(), once::find_neighbours_generic);
+                for lone in runs.iter().filter(|l| l.len() == 1) {
+                    for tp in queries() {
+                        let at = if lone[0].tp >= tp { (None, Some(0)) } else { (Some(0), None) };
+                        assert_eq!(neighbours(lone, tp), at, "tp {tp}");
+                        cases += 1;
+                    }
+                }
+            };
+        }
+        by_key!(lists(|lo, hi| os::PastSat0 { tp: hi, lowest: lo, highest: hi }));
+        by_key!(lists(|_, hi| os::PastSat0 { tp: hi, lowest: hi + 1, highest: hi + 2 }));
+        by_key!(lists(|lo, hi| os::FutureSat0 { tp: lo, lowest: lo, highest: hi }));
+        by_key!(lists(|lo, _| os::FutureSat0 { tp: lo, lowest: lo + 1, highest: lo + 1 }));
         // ...and both witnesses
         same!(lists(|lo, hi| os::PastSatA { lowest_tp: lo, highest_tp: hi, lowest: lo + 1, highest: hi + 1 }), once::find_neighbours_generic);
         same!(lists(|lo, hi| os::FutureSatA { lowest_tp: lo, highest_tp: hi, lowest: lo, highest: hi }), once::find_neighbours_generic);
