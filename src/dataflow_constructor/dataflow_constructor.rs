@@ -51,6 +51,7 @@ use crate::operators::non_temporal_shared_functions::{get_wanted_indices, split_
 use crate::operators::past_temporal::past_operators::PastOperators;
 use crate::operators::quantifiers::quantifier_operator::QuantifierOperators;
 use crate::operators::relational::relational_operators::RelationalOperators;
+use crate::operators::source::repeats::facts_sent_once;
 use crate::operators::source::source::SourceBase;
 use crate::operators::support::support_operators::SupportOperators;
 use crate::parser::formula_syntax_tree::Constant::{Flt, Int};
@@ -249,7 +250,8 @@ pub fn create_dataflow<'scope, T: Timestamp>(
     let blue_prints = extract_base_blue_prints(optimized_plan.clone());
     let mut type_system = TypeSystem::build_type_system(options.get_signature_file());
     let infused_signature = type_system.infuse_signature(blue_prints);
-    let mapping = SourceBase::source_base(data_stream.clone(), infused_signature);
+    let sent_once = facts_sent_once(&optimized_plan);
+    let mapping = SourceBase::source_base(data_stream.clone(), infused_signature, &sent_once);
 
     let mut dataflow_constructor = DataflowConstructor {
         data_stream,

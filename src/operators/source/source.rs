@@ -18,9 +18,13 @@ use timely::dataflow::Stream;
 use timely::progress::Timestamp;
 
 pub trait SourceBase<'scope, T: Timestamp> {
+    /// An output per blueprint fact; a repeated fact at a time point goes
+    /// out once on the outputs of the facts in `sent_once`
+    /// (`repeats::facts_sent_once`), and as often as it comes on the others.
     fn source_base(
         self,
         blue_print: Vec<(Vec<SigType>, Expr)>,
+        sent_once: &HashSet<Expr>,
     ) -> HashMap<Expr, (Vec<SigType>, MonitorStream<'scope, T>)>;
 }
 
@@ -28,6 +32,7 @@ impl<'scope> SourceBase<'scope, TDataTime> for Stream<'scope, TDataTime, Vec<For
     fn source_base(
         self,
         blue_print: Vec<(Vec<SigType>, Expr)>,
+        sent_once: &HashSet<Expr>,
     ) -> HashMap<Expr, (Vec<SigType>, MonitorStream<'scope, TDataTime>)> {
         let mut expr_to_output = HashMap::default();
         // Hash the full fact (name + argument constants) so tuples of one
@@ -125,6 +130,14 @@ impl<'scope> SourceBase<'scope, TDataTime> for Stream<'scope, TDataTime, Vec<For
             })
             .collect();
 
+        // An output shared by several facts drops repeats when one of them
+        // asks for it.
+        let mut once = vec![false; i];
+        for (_, blue, output_id) in &expr_to_id {
+            once[*output_id] |= sent_once.contains(blue);
+        }
+        let keeps_any = once.contains(&true);
+
         // create blue print to output handle
         let outputs = unary_frontier_n_out(
             self,
@@ -146,13 +159,15 @@ impl<'scope> SourceBase<'scope, TDataTime> for Stream<'scope, TDataTime, Vec<For
                 // The input frontier as a settled set, reread while a time
                 // point waits for its stash to be cleared.
                 let mut view = SettledView::new();
-                let mut dedup: Vec<TpStash<Formula>> =
-                    Vec::from_iter(iter::repeat_with(|| TpStash::new(8)).take(i));
+                // The facts sent at each open time point, for the outputs
+                // that drop repeats.
+                let mut dedup: Vec<Option<TpStash<Formula>>> =
+                    once.iter().map(|&once| once.then(|| TpStash::new(8))).collect();
 
                 move |(input, input_frontier), mut outputs| {
                     input.for_each_time(|time, data| {
                         let tp_opt = time.time().bounds().map(|(lo, _)| lo);
-                        if let Some(tp) = tp_opt {
+                        if let (true, Some(tp)) = (keeps_any, tp_opt) {
                             notifier.notify_at(tp);
                         }
 
@@ -169,7 +184,7 @@ impl<'scope> SourceBase<'scope, TDataTime> for Stream<'scope, TDataTime, Vec<For
                                                     }
                                                 }
 
-                                                if dedup[*output_id].insert_new(tp, &d) {
+                                                if goes_out(&mut dedup[*output_id], tp, &d) {
                                                     outputs[*output_id].session(&time).give((tmp, vec![Single(tp)]));
                                                 }
                                             }
@@ -196,7 +211,7 @@ impl<'scope> SourceBase<'scope, TDataTime> for Stream<'scope, TDataTime, Vec<For
                                                 }
 
                                                 if let Some(tp) = tp_opt {
-                                                    if dedup[*output_id].insert_new(tp, &d) {
+                                                    if goes_out(&mut dedup[*output_id], tp, &d) {
                                                         outputs[*output_id].session(&time).give((new_vars, vec![Single(tp)]));
                                                     }
                                                 }
@@ -213,7 +228,7 @@ impl<'scope> SourceBase<'scope, TDataTime> for Stream<'scope, TDataTime, Vec<For
                     if notifier.has_pending() {
                         view.reread(iter::once(input_frontier.frontier()));
                         notifier.for_each_settled(&view, |tp| {
-                            for inners in dedup.iter_mut() {
+                            for inners in dedup.iter_mut().flatten() {
                                 inners.remove(tp);
                             }
                         });
@@ -228,6 +243,12 @@ impl<'scope> SourceBase<'scope, TDataTime> for Stream<'scope, TDataTime, Vec<For
 
         expr_to_output
     }
+}
+
+/// Whether the fact `d` at `tp` goes out on an output: always on one that
+/// keeps no record (`sent` is `None`), else when it is new at `tp`.
+fn goes_out(sent: &mut Option<TpStash<Formula>>, tp: usize, d: &Formula) -> bool {
+    sent.as_mut().map_or(true, |sent| sent.insert_new(tp, d))
 }
 
 #[derive(PartialEq, Debug)]
