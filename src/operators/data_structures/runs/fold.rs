@@ -557,6 +557,13 @@ pub trait InsertRules<R: RunRecord> {
     /// Past: whether and when the run below lowers to the new run's first
     /// output.
     const PRED_LOWERS: Lowering = Lowering::Never;
+    /// Past: whether that lowering swallows the runs further down that the
+    /// new run's first output reaches, as a lowering fold does, instead of
+    /// extending the run alone.
+    const LOWERING_SWALLOWS: bool = false;
+    /// Past: the run below, lowering, takes in the witnesses of a run further
+    /// down that it swallows.
+    fn absorb_below(_run: &mut R, _swallowed: &R) {}
     /// The run below takes in the new run's witnesses.
     fn admit_pred(run: &mut R, new: &R);
     /// The run above takes in the new run's witnesses (past: before it raises
@@ -716,9 +723,21 @@ fn succ_takes_in<R: RunRecord, I: InsertRules<R>>(run: &mut R, new: &R, out: &mu
     }
 }
 
+/// How a lowering insert takes in the witnesses of the runs below that it
+/// swallows: by its family's [`InsertRules::absorb_below`].
+struct InsertBelow<I>(PhantomData<I>);
+
+impl<R: RunRecord, I: InsertRules<R>> Absorb<R> for InsertBelow<I> {
+    fn absorb(into: &mut R, swallowed: &R) {
+        I::absorb_below(into, swallowed);
+    }
+}
+
 /// Inserts the run of a new beta under `I` (see [`InsertRules`]); returns
 /// the positions emitted. A run that meets no neighbour goes in by its
-/// search key and emits all its outputs.
+/// search key and emits all its outputs. A past run below the new one that
+/// lowers to its first output swallows, under `I::LOWERING_SWALLOWS`, the
+/// runs further down that this output reaches first.
 pub fn insert_run<R: RunRecord, I: InsertRules<R>>(runs: &mut Vec<R>, new: R) -> Vec<Range<usize>> {
     let m = meets(runs, &new);
     let mut out = Vec::new();
@@ -727,17 +746,32 @@ pub fn insert_run<R: RunRecord, I: InsertRules<R>>(runs: &mut Vec<R>, new: R) ->
             out.push(new.lowest_out()..new.highest_out() + 1);
             runs.insert(m.own_index(), new);
         }
-        (Some(p), None, Direction::Past) => pred_takes_in::<R, I>(&mut runs[p], &new, &mut out),
+        (Some(p), None, Direction::Past) => {
+            let lowers = I::PRED_LOWERS != Lowering::Never && new.lowest_out() < runs[p].lowest_out();
+            let at = if I::LOWERING_SWALLOWS && lowers {
+                absorb_below::<R, InsertBelow<I>>(runs, p, new.lowest_out(), &mut out)
+            } else {
+                p
+            };
+            pred_takes_in::<R, I>(&mut runs[at], &new, &mut out)
+        }
         (None, Some(s), Direction::Past) => {
             lower(&mut runs[s], new.lowest_out(), &mut out);
             absorb_above::<R, I::Absorb>(runs, s, new.highest_out(), &mut out);
             succ_takes_in::<R, I>(&mut runs[s], &new, &mut out);
         }
         (Some(p), Some(_), Direction::Past) => {
+            // A bridge whose first output lies below the run below's lowers
+            // that run too, swallowing the runs further down it reaches.
+            let lowers = I::LOWERING_SWALLOWS && I::PRED_LOWERS != Lowering::Never && new.lowest_out() < runs[p].lowest_out();
+            let p = if lowers { absorb_below::<R, InsertBelow<I>>(runs, p, new.lowest_out(), &mut out) } else { p };
             let own = runs[p].clone();
             absorb_above::<R, I::Absorb>(runs, p, new.highest_out(), &mut out);
             raise(&mut runs[p], new.highest_out(), &mut out);
             I::admit_bridge(&mut runs[p], &own, &new);
+            if lowers {
+                lower(&mut runs[p], new.lowest_out(), &mut out);
+            }
         }
         (Some(p), None, Direction::Future) => {
             let at = absorb_below::<R, I::Absorb>(runs, p, new.lowest_out(), &mut out);

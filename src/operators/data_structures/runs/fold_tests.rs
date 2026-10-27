@@ -33,8 +33,9 @@ use std::ops::Range;
 
 use super::fold::{
     extend_alone, extended, extends_alone, fold_extend, fold_grouped, group_extensions, insert_run, meets, meets_with, reaches, Alone, Branch,
-    Cursor, FoldRules, GroupKey, GroupRules, InsertRules, Order, Pending,
+    Cursor, Emit, FoldRules, GroupKey, GroupRules, InsertRules, Lowering, Order, Pending,
 };
+use std::marker::PhantomData;
 use super::legacy_fold::{once as old_once, since as old_since, until as old_until};
 use super::range_insert::emitted_multiset;
 use super::record::{neighbours, violation, Direction, RunKey, RunRecord, Stretch};
@@ -579,14 +580,14 @@ impl GroupRules<ofs::PastSatA> for OnceByCount {
 }
 
 /// ONCE's fold (`grouped`: after the grouping, as its time updates run it)
-/// against its rules before it kept the swallowed runs' extensions
-/// (`OnceByCount`, which the frozen loops equal, see
-/// `once_time_folds_as_before`): the two are equal on every case in which no
-/// extension raises its run up to the run above it, since only a run that
+/// against its rules before it kept the swallowed runs' extensions and before
+/// a two-ended run's lowering swallowed the runs below it (`OnceByCount`,
+/// which the frozen loops equal, see `once_time_folds_as_before`): the two
+/// are equal on every case in which no extension raises its run up to the run
+/// above it or lowers it down to the run below it, since only a run that
 /// swallows moves the cursor otherwise. On the cases that are well-formed and
-/// grow in order, today's rules lose no position (asserted), where the rules
-/// before lost some; with a window from 0, which has no other side, they also
-/// emit none twice and leave the list well-formed (asserted).
+/// grow in order, today's rules lose no position, emit none twice and leave
+/// the list well-formed (asserted), where the rules before lost some.
 fn compare_once_folds<R: Rec>(name: &str, domains: &[Domain], sides: Sides, grouped: bool)
 where
     Once: FoldRules<R> + GroupRules<R>,
@@ -609,10 +610,10 @@ where
                 b.clone_from(&runs);
                 let got = run(true, &mut a, &pending);
                 let before = run(false, &mut b, &pending);
-                if !raises_into_the_run_above(&runs, &pending) {
+                if !raises_into_the_run_above(&runs, &pending) && !lowers_into_the_run_below(&runs, &pending) {
                     assert!(
                         got == before && same(&a, &b),
-                        "{name}: {runs:?} with {pending:?} raises no run into the run above, yet\n  new {got:?} -> {a:?}\n  before {before:?} -> {b:?}"
+                        "{name}: {runs:?} with {pending:?} meets no neighbouring run, yet\n  new {got:?} -> {a:?}\n  before {before:?} -> {b:?}"
                     );
                 }
                 let case = || format!("{runs:?} with {pending:?} emits {got:?} -> {a:?}");
@@ -628,12 +629,22 @@ where
     assert!(all.cases > 1000, "{name}: only {} cases", all.cases);
     all.print(name);
     grown.print(&format!("{name}, well-formed and growing in order"));
-    grown_before.print(&format!("{name}, well-formed and growing in order, by count"));
-    assert_eq!(grown.lost, 0, "{name}: {:?}", grown.examples);
-    assert!(grown_before.lost > 0, "{name}: the count cursor lost no position");
-    if matches!(sides, Sides::Up) {
-        assert_eq!((grown.duplicate, grown.ill_formed), (0, 0), "{name}: {:?}", grown.examples);
-    }
+    grown_before.print(&format!("{name}, well-formed and growing in order, the rules before"));
+    assert_eq!((grown.duplicate, grown.lost, grown.ill_formed), (0, 0, 0), "{name}: {:?}", grown.examples);
+    assert!(grown_before.lost > 0, "{name}: the rules before lost no position");
+}
+
+/// Whether some extension lowers its run down to the outputs of the run
+/// right below it, as that run's own extension, applied before, leaves them:
+/// the cases in which a two-ended past run's lowering swallows a run.
+fn lowers_into_the_run_below<R: RunRecord>(runs: &[R], pending: &[Pending]) -> bool {
+    pending.iter().any(|p| match (p.lowest, p.index.checked_sub(1).and_then(|i| runs.get(i))) {
+        (Some(lowest), Some(below)) => {
+            let raised = pending.iter().find(|q| q.index + 1 == p.index).and_then(|q| q.highest);
+            reaches(below.highest_out().max(raised.unwrap_or(0)), lowest)
+        }
+        _ => false,
+    })
 }
 
 #[test]
@@ -1231,9 +1242,98 @@ fn once_inserts_as_before() {
     compare_inserts::<ofs::PastSat0>("ONCE [0,b] insert", 6, &insert::<_, Once>, &|r, b| {
         old_once::once_insert_0_b(r, b.tp, b.lowest, b.highest)
     });
-    compare_inserts::<ofs::PastSatA>("ONCE [a,b] insert", 6, &insert::<_, Once>, &|r, b| {
+    compare_inserts::<ofs::PastSatA>("ONCE [a,b] insert", 6, &insert::<_, LoweringAlone<Once>>, &|r, b| {
         old_once::once_insert_a_b(r, b.highest_tp, b.lowest, b.highest)
     });
+}
+
+/// A family's insert rules as they were before the run below the new one,
+/// lowering to its first output, swallowed the runs further down that this
+/// output reaches: that run lowers alone.
+struct LoweringAlone<F>(PhantomData<F>);
+
+impl<R: RunRecord, F: InsertRules<R>> InsertRules<R> for LoweringAlone<F> {
+    type Absorb = F::Absorb;
+    const PRED_RAISE: Emit = F::PRED_RAISE;
+    const PRED_LOWERS: Lowering = F::PRED_LOWERS;
+    fn admit_pred(run: &mut R, new: &R) {
+        F::admit_pred(run, new);
+    }
+    fn admit_succ(run: &mut R, new: &R, out: &mut Vec<Range<usize>>) {
+        F::admit_succ(run, new, out);
+    }
+    fn admit_bridge(run: &mut R, own: &R, new: &R) {
+        F::admit_bridge(run, own, new);
+    }
+    fn lowered(run: &mut R, new: &R) {
+        F::lowered(run, new);
+    }
+}
+
+/// Whether the insert of `new` takes today's lowering: the run below, which
+/// `new` meets, lowers to `new`'s first output down into the run right below
+/// it, or `new` bridges it and the run above and starts below it (the rules
+/// before did not lower a bridge).
+fn insert_lowering_applies<R: RunRecord>(runs: &[R], new: &R) -> bool {
+    let m = meets(runs, new);
+    match (m.pred, m.succ) {
+        (Some(p), None) if p > 0 => new.lowest_out() < runs[p].lowest_out() && reaches(runs[p - 1].highest_out(), new.lowest_out()),
+        (Some(p), Some(_)) => new.lowest_out() < runs[p].lowest_out(),
+        _ => false,
+    }
+}
+
+/// A family's inserts against its rules before the run below a new beta,
+/// lowering, swallowed the runs it reaches, and before a bridge lowered at
+/// all (`LoweringAlone`, which the frozen loops equal): the two are equal on
+/// every case in which today's lowering does not apply. On the well-formed
+/// lists with the beta outside every run, today's rules emit no position
+/// twice, lose none and leave the list well-formed (asserted), where the
+/// rules before did each.
+fn compare_lowering_inserts<R: Rec, I: InsertRules<R>>(name: &str, n: usize) {
+    let all_records = records::<R>(n);
+    let fresh: Vec<R> = all_records.iter().filter(|r| r.witnesses().0 == r.witnesses().1).cloned().collect();
+    let (mut all, mut apart, mut apart_before) = (Tally::default(), Tally::default(), Tally::default());
+    let mut swallowing = 0u64;
+    let (mut x, mut y) = (Vec::new(), Vec::new());
+    for runs in lists(&all_records, 3) {
+        let well_formed = violation(&runs, R::STRETCH).is_none();
+        for b in &fresh {
+            x.clone_from(&runs);
+            y.clone_from(&runs);
+            let got = insert_run::<R, I>(&mut x, b.clone());
+            let before = insert_run::<R, LoweringAlone<I>>(&mut y, b.clone());
+            if insert_lowering_applies(&runs, b) {
+                swallowing += 1;
+            } else {
+                assert!(
+                    got == before && same(&x, &y),
+                    "{name}: {runs:?} with {b:?} lowers into no run, yet\n  new {got:?} -> {x:?}\n  before {before:?} -> {y:?}"
+                );
+            }
+            let promise = span(b.lowest_out(), b.highest_out());
+            let case = || format!("{runs:?} with {b:?} emits {got:?} -> {x:?}");
+            all.record(&runs, well_formed, &x, &got, promise, case);
+            let tp = b.witnesses().0;
+            if well_formed && runs.iter().all(|r| tp < r.witnesses().0 || tp > r.witnesses().1) {
+                apart.record(&runs, well_formed, &x, &got, promise, case);
+                apart_before.record(&runs, well_formed, &y, &before, promise, || format!("{runs:?} with {b:?} emits {before:?} -> {y:?}"));
+            }
+        }
+    }
+    assert!(all.cases > 1000 && swallowing > 0, "{name}: only {} cases, {swallowing} of them swallowing", all.cases);
+    all.print(name);
+    apart.print(&format!("{name}, well-formed and the beta outside every run"));
+    apart_before.print(&format!("{name}, well-formed and the beta outside every run, lowering alone"));
+    eprintln!("fold_tests {name}: a lowering reached a run further down in {swallowing} cases");
+    assert_eq!((apart.duplicate, apart.lost, apart.ill_formed), (0, 0, 0), "{name}: {:?}", apart.examples);
+    assert!(apart_before.duplicate > 0 && apart_before.lost > 0, "{name}: the run lowering alone lost and doubled nothing");
+}
+
+#[test]
+fn lowering_inserts_swallow_the_runs_below_them() {
+    compare_lowering_inserts::<ofs::PastSatA, Once>("ONCE [a,b] insert, lowering", 6);
+    compare_lowering_inserts::<ofps::PastSatA, Since>("SINCE [a,*] insert, lowering", 4);
 }
 
 /// Whether a new beta meets the run below it and not the run above it: the
@@ -1364,7 +1464,7 @@ fn meets_with_reads_the_held_run_as_written() {
 #[test]
 fn since_and_until_inserts_as_before() {
     compare_inserts::<ofps::PastSat0>("SINCE [0,*] insert", 5, &insert::<_, Since>, &|r, b| old_since::insert_into_satisfactions(r, b));
-    compare_inserts::<ofps::PastSatA>("SINCE [a,*] insert", 4, &insert::<_, Since>, &|r, b| old_since::insert_into_satisfactions_a(r, b));
+    compare_inserts::<ofps::PastSatA>("SINCE [a,*] insert", 4, &insert::<_, LoweringAlone<Since>>, &|r, b| old_since::insert_into_satisfactions_a(r, b));
     compare_inserts::<ofps::FutureSat0>("UNTIL [0,*] insert", 5, &insert::<_, Until>, &|r, b| old_until::insert_into_satisfactions(r, b));
     compare_inserts::<ofps::FutureSatA>("UNTIL [a,*] insert", 4, &insert::<_, Until>, &|r, b| old_until::insert_into_satisfactions_a(r, b));
 }

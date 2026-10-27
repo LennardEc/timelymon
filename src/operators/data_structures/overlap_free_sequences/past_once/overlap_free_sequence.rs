@@ -832,9 +832,8 @@ fn clean_up_a_b(
     }
 }
 
-// A bounded ONCE key's runs are well-formed between operations (those of a
-// window starting above 0 not yet, below); its parked betas check
-// themselves (`Parked`).
+// A bounded ONCE key's runs are well-formed between operations; its parked
+// betas check themselves (`Parked`).
 
 impl CheckedRuns for BetaSatisfaction0 {
     fn check(&self) {
@@ -843,9 +842,7 @@ impl CheckedRuns for BetaSatisfaction0 {
 }
 
 impl CheckedRuns for BetaSatisfactionA {
-    // The runs are not checked yet: a time update that lowers a run's first
-    // output does not fold the run below it, so two runs can end up with
-    // touching outputs (the tests and the verify matrix show it; none
-    // overlapping there). The merge primitive will fold them.
-    fn check(&self) {}
+    fn check(&self) {
+        check_runs(&self.satisfactions, Stretch::Unused);
+    }
 }

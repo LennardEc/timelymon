@@ -110,6 +110,11 @@ impl Absorb<ofs::FutureSatA> for TakeFirst {
         into.lowest_tp = swallowed.lowest_tp;
     }
 }
+impl Absorb<ofs::PastSatA> for TakeFirst {
+    fn absorb(into: &mut ofs::PastSatA, swallowed: &ofs::PastSatA) {
+        into.lowest_tp = swallowed.lowest_tp;
+    }
+}
 
 /// SINCE: the run takes the last witness of the run above it that it
 /// swallows, and keeps the farther end of the two alpha stretches (a merged
@@ -205,7 +210,6 @@ macro_rules! fold_rules {
 // ONCE keeps the extensions of the runs a run swallows: they apply to the
 // merged run in turn, whether or not every swallowed run has one.
 fold_rules!(Once, ofs::PastSat0, TakeLast, Cursor::Keep, Order::OtherFirst);
-fold_rules!(Once, ofs::PastSatA, TakeLast, Cursor::Keep, Order::OtherFirst);
 fold_rules!(Eventually, ofs::FutureSat0, EarliestFirst, Cursor::Step, Order::OtherFirst);
 fold_rules!(NotSince, ofps::PastSat0, TakeLast, Cursor::ByIndex, Order::OtherFirst);
 fold_rules!(NotSince, ofps::PastSatA, TakeLast, Cursor::ByIndex, Order::OtherFirst);
@@ -264,6 +268,18 @@ impl FoldRules<ofps::FutureSatA> for Until {
     const ORDER: Order = Order::OtherFirst;
 }
 
+/// ONCE with a window from a above 0, in its time updates, the mirror: a late
+/// timestamp can lower a run's first output into the run below it. The run
+/// swallows the runs below it that the lowering reaches and takes the first
+/// witness of the run it swallows; the extensions of the runs it swallows
+/// above it apply to it in turn.
+impl FoldRules<ofs::PastSatA> for Once {
+    type Absorb = TakeLast;
+    type Other = Swallows<TakeFirst>;
+    const CURSOR: Cursor = Cursor::Keep;
+    const ORDER: Order = Order::OtherFirst;
+}
+
 /// EVENTUALLY with a window from a above 0, in its time updates, likewise: a
 /// late timestamp can raise a run's last output into the run above it, whose
 /// own extension need not be pending (a beta placed from its timestamp's
@@ -310,8 +326,12 @@ impl InsertRules<ofs::PastSatA> for Once {
     /// known; once every timestamp is known it starts at or above it, and the
     /// lowering does nothing.
     const PRED_LOWERS: Lowering = Lowering::AfterRaise;
+    const LOWERING_SWALLOWS: bool = true;
     fn admit_pred(run: &mut ofs::PastSatA, new: &ofs::PastSatA) {
         run.highest_tp = max(new.highest_tp, run.highest_tp);
+    }
+    fn absorb_below(run: &mut ofs::PastSatA, swallowed: &ofs::PastSatA) {
+        TakeFirst::absorb(run, swallowed);
     }
     fn admit_succ(run: &mut ofs::PastSatA, new: &ofs::PastSatA, _out: &mut Vec<Range<usize>>) {
         run.lowest_tp = min(run.lowest_tp, new.lowest_tp);
@@ -361,9 +381,13 @@ impl InsertRules<ofps::PastSatA> for Since {
     type Absorb = TakeLastFarthestStretch;
     const PRED_RAISE: Emit = Emit::Added;
     const PRED_LOWERS: Lowering = Lowering::BeforeRaise;
+    const LOWERING_SWALLOWS: bool = true;
     fn admit_pred(run: &mut ofps::PastSatA, new: &ofps::PastSatA) {
         run.current_tp = max(run.current_tp, new.current_tp);
         run.seq = max(run.seq, new.seq);
+    }
+    fn absorb_below(run: &mut ofps::PastSatA, swallowed: &ofps::PastSatA) {
+        TakeFirstFarthestStretch::absorb(run, swallowed);
     }
     /// A run above whose last witness ended below the new run's would take
     /// the new run's last witness and its outputs' end, emitting up to it.
