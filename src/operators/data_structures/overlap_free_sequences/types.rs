@@ -144,25 +144,18 @@ impl NextSat {
     }
 }
 
-// A run with one witness is searched by it, but a run that is alone in its
-// list counts as lying above a time point only when its outputs start above
-// it.
+// A run with one witness is searched by it, alone in its list as on a
+// longer one.
 
 impl RunKey for PastSat0 {
     fn search_key(&self) -> usize {
         self.tp
-    }
-    fn single_is_succ(&self, tp: usize) -> bool {
-        self.lowest > tp
     }
 }
 
 impl RunKey for FutureSat0 {
     fn search_key(&self) -> usize {
         self.tp
-    }
-    fn single_is_succ(&self, tp: usize) -> bool {
-        self.lowest > tp
     }
 }
 

@@ -1768,3 +1768,30 @@ fn stretches_of_inserts_equal_their_per_point_inserts() {
     compare_alone_runs::<ofps::FutureSat0, Until>("UNTIL [0,*] alone", 5);
     compare_alone_runs::<ofps::FutureSatA, Until>("UNTIL [a,*] alone", 4);
 }
+
+/// A lone run of a `[0, b]` family is placed by its search key, as on a
+/// longer list: one beta inserted into any list of at most one run emits no
+/// position twice, loses none, and leaves a well-formed list well-formed.
+fn check_lone_runs<R: Rec, I: InsertRules<R>>(name: &str, n: usize) {
+    let all = records::<R>(n);
+    let fresh: Vec<R> = all.iter().filter(|r| r.witnesses().0 == r.witnesses().1).cloned().collect();
+    let mut t = Tally::default();
+    let mut after = Vec::new();
+    for runs in lists(&all, 1) {
+        let well_formed = violation(&runs, R::STRETCH).is_none();
+        for b in &fresh {
+            after.clone_from(&runs);
+            let out = insert_run::<R, I>(&mut after, b.clone());
+            let promise = span(b.lowest_out(), b.highest_out());
+            t.record(&runs, well_formed, &after, &out, promise, || format!("{runs:?} with {b:?} emits {out:?} -> {after:?}"));
+        }
+    }
+    t.print(name);
+    assert!(t.cases > 0 && (t.duplicate, t.lost, t.ill_formed) == (0, 0, 0), "{name}");
+}
+
+#[test]
+fn a_lone_zero_start_run_is_placed_by_its_key() {
+    check_lone_runs::<ofs::PastSat0, Once>("ONCE [0,b] lone run", 10);
+    check_lone_runs::<ofs::FutureSat0, Eventually>("EVENTUALLY [0,b] lone run", 10);
+}
