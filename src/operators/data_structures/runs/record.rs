@@ -245,10 +245,14 @@ pub enum Band {
     UntilReach,
     /// SINCE with an unbounded window: from the first item whose key or
     /// alpha stretch reaches `lo - 1` to the last item (a scan, as the test
-    /// reads the stretch).
+    /// reads the stretch). The stretch runs on past the last witness, so it
+    /// can reach `lo - 1` where the key does not.
     SinceOpen,
     /// UNTIL with an unbounded window: from the first item whose key reaches
-    /// `lo - 1` to the last item.
+    /// `lo - 1` to the last item. Its alpha stretch is the one that ends
+    /// right below the first witness, so it starts below the key and reaches
+    /// `lo - 1` only where the key does: SINCE's test would select the same
+    /// items, and the key alone is a partition point.
     UntilOpen,
 }
 
