@@ -1464,13 +1464,12 @@ mod tests {
         }
     }
 
-    /// PREVIOUS and NEXT keep a run per inserted beta even when the beta was
-    /// inserted before (an operator upstream can emit a position twice), so
-    /// their lists need not be canonical, and on a key held by several runs
-    /// the frozen bisection and the partition point can land on different
-    /// runs. The inserts and clean-ups still answer the same: every sequence
-    /// of up to six inserts (time points 0..=4) and clean-ups (frontiers
-    /// 0..=5) gives the same outputs and clean-up results with either search.
+    /// PREVIOUS and NEXT answer every insert and clean-up as the frozen code
+    /// does, except that a beta a run holds already adds nothing: the frozen
+    /// code kept a second run for it and emitted its position again. Every
+    /// sequence of up to six inserts (time points 0..=4) and clean-ups
+    /// (frontiers 0..=5) gives the same outputs and clean-up results, a
+    /// repeated beta none where the frozen code is not asked.
     #[test]
     fn prev_next_answer_as_before_with_repeated_betas() {
         use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleaner::CleanUpReport;
@@ -1479,6 +1478,7 @@ mod tests {
         use crate::operators::data_structures::overlap_free_sequences::future_next::variant_general::{
             clean_up as next_clean_up, next_general_insert,
         };
+        use crate::operators::data_structures::overlap_free_sequences::neighbour_position::NeighbourPosition;
         use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::PrevSatisfactionsGeneral;
         use crate::operators::data_structures::overlap_free_sequences::past_prev::variant_general::{
             clean_up as prev_clean_up, prev_general_insert,
@@ -1527,17 +1527,13 @@ mod tests {
             let (mut p_new, mut p_old, mut n_new, mut n_old) = (prev(), prev(), next(), next());
             for &op in ops {
                 if op <= 4 {
-                    assert_eq!(
-                        prev_general_insert(&mut p_new, op, interval, &mut obs),
-                        prev_next::insert_into_sats_prev(&mut p_old, op),
-                        "{ops:?}"
-                    );
+                    let repeated = PrevSatisfactionsGeneral::holds(&p_new.satisfactions, op);
+                    let old = if repeated { vec![] } else { prev_next::insert_into_sats_prev(&mut p_old, op) };
+                    assert_eq!(prev_general_insert(&mut p_new, op, interval, &mut obs), old, "{ops:?}");
                     if op > 0 {
-                        assert_eq!(
-                            next_general_insert(&mut n_new, op, interval, &mut obs),
-                            prev_next::insert_into_sats_next(&mut n_old, op),
-                            "{ops:?}"
-                        );
+                        let repeated = NextSatisfactionsGeneral::holds(&n_new.satisfactions, op);
+                        let old = if repeated { vec![] } else { prev_next::insert_into_sats_next(&mut n_old, op) };
+                        assert_eq!(next_general_insert(&mut n_new, op, interval, &mut obs), old, "{ops:?}");
                     }
                 } else {
                     let f = op - 5;

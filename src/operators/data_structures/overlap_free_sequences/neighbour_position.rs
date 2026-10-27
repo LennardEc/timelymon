@@ -42,6 +42,22 @@ pub(crate) trait NeighbourPosition: Sized {
     /// The beta at `tp`, as the per-point insert takes it.
     fn insert_one(&mut self, tp: usize, obs: &mut ObservationSequence) -> Vec<Range<usize>>;
 
+    /// The betas `run` holds.
+    fn betas(run: &Self::Run) -> Run;
+
+    /// The betas of the run of `runs` that holds the beta at `tp` or, failing
+    /// that, of the first run above it.
+    fn held_from(runs: &[Self::Run], tp: usize) -> Option<Run> {
+        let at = runs.partition_point(|run| Self::betas(run).hi < tp);
+        runs.get(at).map(Self::betas)
+    }
+
+    /// Whether a run of `runs` holds the beta at `tp` already; a repeat of it
+    /// then adds no position.
+    fn holds(runs: &[Self::Run], tp: usize) -> bool {
+        Self::held_from(runs, tp).is_some_and(|betas| betas.lo <= tp)
+    }
+
     /// Whether `run`, right below the beta at `tp`, meets it.
     fn meets_pred(run: &Self::Run, tp: usize) -> bool;
 
@@ -111,19 +127,27 @@ fn extension_from<S: NeighbourPosition>(runs: &[S::Run], from: usize, last: usiz
 /// A PREVIOUS or NEXT key as the range-insert driver takes it.
 pub(crate) struct NeighbourInsert<'a, S>(pub(crate) &'a mut S);
 
-/// The betas whose time point and neighbour lie in the timestamp span of the
-/// first probe alike ([`alike_probes`]). Dead ones drop as one run, waiting
-/// ones park as one, and placed ones each raise the run below them by one
-/// position for as long as that run meets the beta alone and the beta meets
-/// no further run (`raises_up_to`). A beta without a neighbour, and a placed
-/// beta that starts a run, joins the run above or repeats a stored beta, go
-/// in on their own.
+/// The betas a run holds already are skipped, as the per-point insert adds
+/// nothing for them. The others up to the next held one whose time point and
+/// neighbour lie in the timestamp span of the first probe alike
+/// ([`alike_probes`]). Dead ones drop as one run, waiting ones park as one,
+/// and placed ones each raise the run below them by one position for as long
+/// as that run meets the beta alone and the beta meets no further run
+/// (`raises_up_to`). A beta without a neighbour, and a placed beta that starts
+/// a run or joins the run above, go in on their own.
 impl<S: NeighbourPosition> RangeInsert for NeighbourInsert<'_, S> {
     fn insert_one(&mut self, tp: usize, obs: &mut ObservationSequence) -> Vec<Range<usize>> {
         S::insert_one(self.0, tp, obs)
     }
 
     fn run_from(&mut self, from: usize, to: usize, obs: &mut ObservationSequence) -> Option<Alike> {
+        let to = match S::held_from(self.0.runs_mut(), from) {
+            Some(held) if held.lo <= from => {
+                return Some(Alike { betas: Run::new(from, held.hi.min(to)), kind: AlikeKind::Skip });
+            }
+            Some(held) => to.min(held.lo - 1),
+            None => to,
+        };
         if from.checked_add_signed(S::NEIGHBOUR).is_none() {
             return None;
         }
@@ -146,13 +170,19 @@ impl<S: NeighbourPosition> RangeInsert for NeighbourInsert<'_, S> {
         }
     }
 
-    /// The first and the last beta probe as the run's kind says. In an
-    /// Extend run the first beta meets the run below it alone, and so does
-    /// the last beta on that run as the betas before it left it, raised to
-    /// the beta before the last; no beta meets the next run.
+    /// A run holds the first and the last beta of a skipped run; otherwise
+    /// they probe as the run's kind says. In an Extend run the first beta
+    /// meets the run below it alone, and so does the last beta on that run as
+    /// the betas before it left it, raised to the beta before the last; no
+    /// beta meets the next run.
     #[cfg(any(test, debug_assertions, feature = "checks"))]
     fn check_alike(&mut self, a: &Alike, obs: &mut ObservationSequence) {
         let Run { lo, hi } = a.betas;
+        if a.kind == AlikeKind::Skip {
+            let runs: &[S::Run] = self.0.runs_mut();
+            assert!(S::holds(runs, lo) && S::holds(runs, hi), "{a:?}: a beta no run holds");
+            return;
+        }
         let interval = self.0.interval();
         for tp in [lo, hi] {
             let p = S::probe(tp, interval, obs);

@@ -19,6 +19,9 @@ pub fn prev_general_insert(
     time_interval: TimeInterval,
     obs_seq: &mut ObservationSequence,
 ) -> Vec<Range<usize>> {
+    if PrevSatisfactionsGeneral::holds(&betas.satisfactions, tp) {
+        return vec![];
+    }
     match probe(tp, time_interval, obs_seq) {
         Probe::Placed(()) => insert_into_sats(&mut betas.satisfactions, tp),
         Probe::Waiting => {
@@ -109,6 +112,12 @@ impl NeighbourPosition for PrevSatisfactionsGeneral {
         prev_general_insert(self, tp, self.interval, obs)
     }
 
+    /// A run holds the betas from its first one up to the one below its last
+    /// position.
+    fn betas(run: &PrevSatA) -> Run {
+        Run::new(run.tp, run.highest - 1)
+    }
+
     /// The run below meets the beta when it ends at the beta.
     fn meets_pred(run: &PrevSatA, tp: usize) -> bool {
         run.highest == tp
@@ -173,12 +182,13 @@ pub fn prev_general_update(
     betas.release_within(time_interval, obs_seq, relevant_tp)
 }
 
-/// Drops the runs whose beta lies below `frontier_tp` and the parked points
-/// that are dead, probed an alike run at a time
-/// (`NeighbourPosition::drop_dead`). The key is
-/// finished once neither a run nor a parked point is left: a waiting point
-/// keeps it, or the verdict that point emits once its timestamps arrive would
-/// be lost.
+/// Drops the runs whose betas all lie at or below `frontier_tp`, the last
+/// settled time point, and the parked points that are dead, probed an alike
+/// run at a time (`NeighbourPosition::drop_dead`). A run that holds a beta
+/// above it stays, as a repeat of that beta can still arrive and must find it.
+/// The key is finished once neither a run nor a parked point is left: a
+/// waiting point keeps it, or the verdict that point emits once its
+/// timestamps arrive would be lost.
 pub fn clean_up(
     betas: &mut PrevSatisfactionsGeneral,
     frontier_tp: usize,
@@ -189,7 +199,7 @@ pub fn clean_up(
     let mut up_opt: Option<usize> = None;
     loop {
         if let Some(prev) = betas.satisfactions.get(running_index) {
-            if prev.tp < frontier_tp {
+            if prev.highest - 1 <= frontier_tp {
                 up_opt = Some(running_index);
             } else {
                 break;

@@ -175,7 +175,9 @@ struct Tally {
 ///   every state of the timestamps;
 /// - live and frozen emit the same at every step until the frozen clean-up
 ///   finishes a key that still holds a waiting point, and after that the
-///   frozen code emits only what the live code emits;
+///   frozen code emits only what the live code emits; but the frozen code
+///   emitted a repeated beta's positions again, which the live code emits
+///   once;
 /// - the live clean-up drops only dead points, keeps a key exactly while it
 ///   holds a run or a parked point, and never changes what is emitted: the
 ///   live run emits what the reference emits.
@@ -210,7 +212,8 @@ fn run_script(family: Family, events: &[Event], ts: &[usize], interval: TimeInte
         };
         let (l, f, r) = (positions(l), positions(f), positions(r));
         if !diverged {
-            assert_eq!(l, f, "{family:?} {interval:?} ts={ts:?} {events:?} at {i}");
+            let first: Vec<usize> = f.iter().copied().filter(|tp| !frozen_out.contains(tp)).collect();
+            assert_eq!(l, first, "{family:?} {interval:?} ts={ts:?} {events:?} at {i}");
         }
         live_out.extend(l);
         frozen_out.extend(f);
@@ -273,7 +276,10 @@ fn run_script(family: Family, events: &[Event], ts: &[usize], interval: TimeInte
     frozen_out.sort_unstable();
     reference_out.sort_unstable();
     assert_eq!(live_out, reference_out, "{family:?} {interval:?} ts={ts:?} {events:?}: the clean-up changed the verdicts");
-    // the frozen verdicts are a sub-multiset of the live ones
+    assert!(live_out.windows(2).all(|w| w[0] < w[1]), "{family:?} {interval:?} ts={ts:?} {events:?}: emitted twice: {live_out:?}");
+    // the frozen verdicts, each once (it emitted a repeated beta's again),
+    // are a subset of the live ones
+    frozen_out.dedup();
     let mut rest = live_out.clone();
     for p in &frozen_out {
         let at = rest.binary_search(p).unwrap_or_else(|_| panic!("{family:?} {interval:?} ts={ts:?} {events:?}: frozen emitted {p} extra"));
@@ -356,8 +362,9 @@ fn previous_and_next_keep_a_key_while_a_point_waits() {
 }
 
 /// A beta that arrives twice at one time point is parked once and placed
-/// once per arrival, as before: every order of two betas at one time point
-/// and the timestamps of it and its neighbours, cleaning up never.
+/// once; the frozen code placed it once per arrival. Every order of two
+/// betas at one time point and the timestamps of it and its neighbours,
+/// cleaning up never.
 #[test]
 fn previous_and_next_with_a_repeated_beta() {
     let windows = [TimeInterval::new(0, TS::new(1)), TimeInterval::new(1, TS::new(2))];

@@ -1139,13 +1139,64 @@ fn repeated_betas_emit_as_one_by_one() {
     let windows_a_b = A_B_WINDOWS.map(|(a, b)| bounded(a, b));
     // each family takes more betas than this in Extend runs
     for (name, tally, extended) in [
-        ("PREVIOUS", repeated_betas::<PrevSatisfactionsGeneral>("PREVIOUS", &one_step_intervals(), &[]), 1_000),
+        ("PREVIOUS", repeated_betas::<PrevSatisfactionsGeneral>("PREVIOUS", &one_step_intervals(), &[]), 500),
         ("NEXT", repeated_betas::<NextSatisfactionsGeneral>("NEXT", &one_step_intervals(), &[]), 500),
         ("ONCE [a,b]", repeated_betas::<OnceBetween>("ONCE", &windows_a_b, &[]), 1_000),
         ("EVENTUALLY [a,b]", repeated_betas::<EventuallyBetween>("EVENTUALLY", &windows_a_b, &[]), 1_000),
     ] {
         eprintln!("{name}, betas twice: {tally:?}");
         assert!(tally.emitted > 1_000 && tally.taken.extended > extended && tally.taken.parked > 1_000, "{name}: {tally:?}");
+    }
+}
+
+/// Whether no beta at or below a clean-up's frontier comes after it: the
+/// frontier is the last settled time point, so the input sends none.
+fn settled_after_clean(script: &[Op]) -> bool {
+    let mut settled: Option<usize> = None;
+    script.iter().all(|op| match op {
+        Op::Clean(frontier) => {
+            settled = settled.max(Some(*frontier));
+            true
+        }
+        Op::Data(_, ranges) => ranges.iter().all(|range| settled.is_none_or(|f| Run::from(range).lo > f)),
+        _ => true,
+    })
+}
+
+/// PREVIOUS and NEXT emit a position once, however often its beta comes: a
+/// beta a run holds already adds nothing, and a clean-up keeps the runs that
+/// hold a beta above its frontier. The scripts of `repeated_betas` in which
+/// no beta comes at or below a clean-up's frontier after it, on every path.
+#[test]
+fn previous_and_next_emit_a_repeated_beta_once() {
+    fn once_each<S: Subject>(name: &str) -> (usize, usize) {
+        let (mut scripts, mut cleaned) = (0, 0);
+        for (interval, lookup, script) in repeated_scripts(&one_step_intervals(), &[]) {
+            if !settled_after_clean(&script) {
+                continue;
+            }
+            if script.iter().any(|op| matches!(op, Op::Clean(_))) {
+                cleaned += 1;
+            }
+            for path in [Path::PerPoint, Path::Ranges, Path::Counted] {
+                let mut instance: Instance<S> = Instance::new(lookup, interval, path);
+                let mut seen: BTreeMap<(u8, usize), usize> = BTreeMap::new();
+                for op in &script {
+                    for (subscriber, counts) in by_subscriber(&instance.step(op)) {
+                        for (tp, n) in counts {
+                            *seen.entry((subscriber, tp)).or_default() += n;
+                        }
+                    }
+                }
+                let twice: Vec<_> = seen.iter().filter(|(_, &n)| n > 1).collect();
+                assert!(twice.is_empty(), "{name} {interval:?} under {lookup:?} on {path:?}: {twice:?} in {script:?}");
+            }
+            scripts += 1;
+        }
+        (scripts, cleaned)
+    }
+    for (scripts, cleaned) in [once_each::<PrevSatisfactionsGeneral>("PREVIOUS"), once_each::<NextSatisfactionsGeneral>("NEXT")] {
+        assert!(scripts > 200 && cleaned > 100, "{scripts} scripts, {cleaned} with a clean-up");
     }
 }
 
@@ -1198,7 +1249,7 @@ fn previous_range_inserts_equal_the_per_point_path() {
     }
     eprintln!("PREVIOUS: {tally:?}");
     let Taken { extended, parked, dropped, .. } = tally.taken;
-    assert!(extended > 100_000 && parked > 100_000 && dropped > 100_000, "{tally:?}");
+    assert!(extended > 50_000 && parked > 100_000 && dropped > 100_000, "{tally:?}");
 }
 
 /// A billion parked betas are probed at once. Under the identity within the
