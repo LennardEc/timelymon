@@ -16,7 +16,7 @@ use crate::operators::future_temporal::future_shared_functionalities::safe_cut_o
 use crate::operators::start_rule::StartRule;
 use crate::parser::formula_syntax_tree::AggFunc;
 use crate::progress::output::OutputStage;
-use crate::progress::settled::{TimedView, TopRule, EOS_UNBOUNDED};
+use crate::progress::settled::{TimedView, TopRule};
 use crate::types::{TDataTime, Valuation};
 
 /// Where an aggregate's window lies, which decides when it is final.
@@ -24,7 +24,8 @@ use crate::types::{TDataTime, Valuation};
 pub(crate) enum AggregateWindow {
     /// A past window: final once its positions are settled, by the prefix,
     /// and above a live time point by `erosion` (a bounded window only, which
-    /// does not reach back forever).
+    /// does not reach back forever). The erosion's cut ends at the time
+    /// input's end of stream.
     Past { erosion: Option<Erosion> },
     /// A bounded future window ending at `b`: final once the whole window is
     /// settled. The erosion's cut ends at the time input's end of stream, and
@@ -147,7 +148,7 @@ impl Sink for Aggregate {
         }
         match self.window {
             AggregateWindow::Past { erosion: Some(erosion) } => {
-                self.table.release_eroded(view.cut(EOS_UNBOUNDED).settled_stretches(), erosion, obs, stage, |_| {});
+                self.table.release_eroded(view.cut(clocks.time.eos()).settled_stretches(), erosion, obs, stage, |_| {});
             }
             AggregateWindow::Past { erosion: None } | AggregateWindow::Unbounded | AggregateWindow::Cycle => {}
             AggregateWindow::Future { b } => {

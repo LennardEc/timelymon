@@ -27,8 +27,6 @@ use crate::progress::trace_domain::TraceDomain;
 use crate::types::{Intervals, TDataTime};
 use timely::progress::frontier::AntichainRef;
 
-pub use crate::core::high_water::EOS_UNBOUNDED;
-
 /// What a selection of input frontiers settles: the complement of the union
 /// of their live sets, with no end of stream (the caller's `cut(eos)` adds
 /// it). Reread once per activation; lent by reference.

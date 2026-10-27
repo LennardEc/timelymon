@@ -23,12 +23,6 @@
 use std::fmt;
 use std::marker::PhantomData;
 
-/// The end of stream of the erosion cuts: once nothing is live, everything
-/// up to the top of the domain is settled. Each consumer keeps its own end
-/// of stream; the erosions of the future aggregations (`eventually_agg`,
-/// `until_agg`) read a finite one, the end of stream of their rule floors.
-pub const EOS_UNBOUNDED: usize = usize::MAX;
-
 /// Where the time points of a [`HighWater`] come from.
 pub trait EosSource: 'static {}
 
