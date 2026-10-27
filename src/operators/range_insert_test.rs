@@ -1163,40 +1163,90 @@ fn settled_after_clean(script: &[Op]) -> bool {
     })
 }
 
-/// PREVIOUS and NEXT emit a position once, however often its beta comes: a
-/// beta a run holds already adds nothing, and a clean-up keeps the runs that
-/// hold a beta above its frontier. The scripts of `repeated_betas` in which
-/// no beta comes at or below a clean-up's frontier after it, on every path.
-#[test]
-fn previous_and_next_emit_a_repeated_beta_once() {
-    fn once_each<S: Subject>(name: &str) -> (usize, usize) {
-        let (mut scripts, mut cleaned) = (0, 0);
-        for (interval, lookup, script) in repeated_scripts(&one_step_intervals(), &[]) {
-            if !settled_after_clean(&script) {
-                continue;
-            }
-            if script.iter().any(|op| matches!(op, Op::Clean(_))) {
-                cleaned += 1;
-            }
-            for path in [Path::PerPoint, Path::Ranges, Path::Counted] {
-                let mut instance: Instance<S> = Instance::new(lookup, interval, path);
-                let mut seen: BTreeMap<(u8, usize), usize> = BTreeMap::new();
-                for op in &script {
-                    for (subscriber, counts) in by_subscriber(&instance.step(op)) {
-                        for (tp, n) in counts {
-                            *seen.entry((subscriber, tp)).or_default() += n;
-                        }
+/// How often each script of `repeated_scripts` emits a subscriber's position,
+/// on every path, for the scripts in which no beta comes at or below a
+/// clean-up's frontier after it: how many ran, how many with a clean-up, and
+/// what each emitted more than once.
+fn emitted_twice<S: Subject>(name: &str, intervals: &[TimeInterval], prior: &[Op]) -> (usize, usize) {
+    let (mut runs, mut cleaned) = (0, 0);
+    for (interval, lookup, script) in repeated_scripts(intervals, prior) {
+        if !settled_after_clean(&script) {
+            continue;
+        }
+        if script.iter().any(|op| matches!(op, Op::Clean(_))) {
+            cleaned += 1;
+        }
+        for path in [Path::PerPoint, Path::Ranges, Path::Counted] {
+            let mut instance: Instance<S> = Instance::new(lookup, interval, path);
+            let mut seen: BTreeMap<(u8, usize), usize> = BTreeMap::new();
+            for op in &script {
+                for (subscriber, counts) in by_subscriber(&instance.step(op)) {
+                    for (tp, n) in counts {
+                        *seen.entry((subscriber, tp)).or_default() += n;
                     }
                 }
-                let twice: Vec<_> = seen.iter().filter(|(_, &n)| n > 1).collect();
-                assert!(twice.is_empty(), "{name} {interval:?} under {lookup:?} on {path:?}: {twice:?} in {script:?}");
             }
-            scripts += 1;
+            let twice: Vec<_> = seen.iter().filter(|(_, &n)| n > 1).collect();
+            assert!(twice.is_empty(), "{name} {interval:?} under {lookup:?} on {path:?}: {twice:?} in {script:?}");
+            runs += 1;
         }
-        (scripts, cleaned)
     }
-    for (scripts, cleaned) in [once_each::<PrevSatisfactionsGeneral>("PREVIOUS"), once_each::<NextSatisfactionsGeneral>("NEXT")] {
-        assert!(scripts > 200 && cleaned > 100, "{scripts} scripts, {cleaned} with a clean-up");
+    (runs, cleaned)
+}
+
+/// Every family emits a position of a tuple once, however often its beta
+/// comes, and for SINCE, UNTIL and their negations its alphas too: the
+/// scripts of `repeated_betas` in which no beta comes at or below a clean-up's
+/// frontier after it, each step on its own, on every path, under each window
+/// shape. PREVIOUS and NEXT: a beta a run holds adds nothing, and a clean-up
+/// keeps the runs that hold a beta above its frontier. The source drops no
+/// repeat for an operator that reads these families
+/// (`source::repeats::facts_sent_once`).
+#[test]
+fn every_family_emits_a_repeated_input_once() {
+    let a_b = A_B_WINDOWS.map(|(a, b)| bounded(a, b));
+    let from_a = FROM_A_STARTS.map(unbounded);
+    let zero_b = FROM_ZERO_ENDS.map(|b| bounded(0, b));
+    let zero = [unbounded(0)];
+    let alphas = [Op::Alpha(vec![Multiple(0, 9)]), Op::Alpha(vec![Multiple(11, 13)])];
+    let alphas_twice = [alphas.clone(), alphas.clone()].concat();
+    let families = [
+        emitted_twice::<PrevSatisfactionsGeneral>("PREVIOUS", &one_step_intervals(), &[]),
+        emitted_twice::<NextSatisfactionsGeneral>("NEXT", &one_step_intervals(), &[]),
+        emitted_twice::<BetaSatisfaction0>("ONCE [0,b]", &ONCE_0_B_ENDS.map(|b| bounded(0, b)), &[]),
+        emitted_twice::<BetaSatisfaction0Inf>("ONCE [0,*)", &zero, &[]),
+        emitted_twice::<OnceBetween>("ONCE [a,b]", &a_b, &[]),
+        emitted_twice::<EventuallyWithin>("EVENTUALLY [0,b]", &EVENTUALLY_0_B_ENDS.map(|b| bounded(0, b)), &[]),
+        emitted_twice::<EventuallyFromZero>("EVENTUALLY [0,*)", &zero, &[]),
+        emitted_twice::<EventuallyFrom>("EVENTUALLY [a,*)", &EVENTUALLY_A_INF_STARTS.map(unbounded), &[]),
+        emitted_twice::<EventuallyBetween>("EVENTUALLY [a,b]", &a_b, &[]),
+        emitted_twice::<SinceWithin>("SINCE [0,b]", &zero_b, &alphas),
+        emitted_twice::<SinceFromZero>("SINCE [0,*)", &zero, &alphas),
+        emitted_twice::<SinceBetween>("SINCE [a,b]", &a_b, &alphas),
+        emitted_twice::<SinceFrom>("SINCE [a,*)", &from_a, &alphas),
+        emitted_twice::<UntilWithin>("UNTIL [0,b]", &zero_b, &alphas),
+        emitted_twice::<UntilFromZero>("UNTIL [0,*)", &zero, &alphas),
+        emitted_twice::<UntilBetween>("UNTIL [a,b]", &a_b, &alphas),
+        emitted_twice::<UntilFrom>("UNTIL [a,*)", &from_a, &alphas),
+        emitted_twice::<NotSinceWithin>("NOT SINCE [0,b]", &zero_b, &alphas),
+        emitted_twice::<NotSinceFromZero>("NOT SINCE [0,*)", &zero, &alphas),
+        emitted_twice::<NotSinceBetween>("NOT SINCE [a,b]", &a_b, &alphas),
+        emitted_twice::<NotSinceFrom>("NOT SINCE [a,*)", &from_a, &alphas),
+        emitted_twice::<NotUntilWithin>("NOT UNTIL [0,b]", &zero_b, &alphas),
+        emitted_twice::<NotUntilFromZero>("NOT UNTIL [0,*)", &zero, &alphas),
+        emitted_twice::<NotUntilBetween>("NOT UNTIL [a,b]", &a_b, &alphas),
+        emitted_twice::<NotUntilFrom>("NOT UNTIL [a,*)", &from_a, &alphas),
+        emitted_twice::<SinceBetween>("SINCE [a,b], alphas twice", &a_b, &alphas_twice),
+        emitted_twice::<SinceFromZero>("SINCE [0,*), alphas twice", &zero, &alphas_twice),
+        emitted_twice::<UntilBetween>("UNTIL [a,b], alphas twice", &a_b, &alphas_twice),
+        emitted_twice::<UntilFromZero>("UNTIL [0,*), alphas twice", &zero, &alphas_twice),
+        emitted_twice::<NotSinceBetween>("NOT SINCE [a,b], alphas twice", &a_b, &alphas_twice),
+        emitted_twice::<NotSinceFromZero>("NOT SINCE [0,*), alphas twice", &zero, &alphas_twice),
+        emitted_twice::<NotUntilBetween>("NOT UNTIL [a,b], alphas twice", &a_b, &alphas_twice),
+        emitted_twice::<NotUntilFromZero>("NOT UNTIL [0,*), alphas twice", &zero, &alphas_twice),
+    ];
+    for (runs, cleaned) in families {
+        assert!(runs > 500 && cleaned > 30, "{runs} runs, {cleaned} scripts with a clean-up");
     }
 }
 

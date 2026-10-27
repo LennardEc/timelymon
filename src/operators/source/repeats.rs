@@ -6,9 +6,19 @@
 //! that only they read needs no such memory. The output prints a tuple as
 //! often as it comes and an aggregation folds every tuple it receives, so
 //! they need it, and so does every operator not shown to keep a set.
+//!
+//! The temporal operators keep a set in their family: no family emits a
+//! position of a tuple twice, however often its beta or its alpha comes
+//! (`range_insert_test::every_family_emits_a_repeated_input_once`). The plain
+//! operators stage what their family emits; the temporal aggregations fold it
+//! (`framework::Aggregate`), so they take repeats as well. The operators that
+//! take NOT SINCE's or NOT UNTIL's operands themselves read where a tuple
+//! holds, once per tuple (`framework::HoldingAggregate`), and ask about each
+//! fact of B once per time point (`framework::HoldingProbe`). On LETPAST's
+//! cycle the anti-join and the cross product keep the stores they keep off
+//! it, and a use of the let passes each tuple on as it comes (`let_base`).
 
 use crate::building_blocks::fast_hash::FastSet as HashSet;
-use crate::dataflow_constructor::dataflow_constructor::lazy_neg_since_shape;
 use crate::dataflow_constructor::evaluation_plan_generator::Expr::{self, *};
 
 /// The facts of `plan` that some operator reading them, or the output, must
@@ -28,45 +38,37 @@ fn visit(plan: &Expr, once: bool, out: &mut HashSet<Expr>) {
                 out.insert(plan.clone());
             }
         }
-        // NOT SINCE's join operator takes B, A and C itself (`lazy_neg_since_join`)
-        Join(e1, e2) => match lazy_neg_since_shape(e1, e2) {
-            Some((b, alpha, beta, _, _)) => {
-                for e in [b, alpha, beta] {
-                    visit(e, true, out);
-                }
-            }
-            None => {
-                visit(e1, false, out);
-                visit(e2, false, out);
-            }
-        },
-        // a set per time point: a repeat adds nothing
-        UnionJoin(e1, e2)
+        // a set per time point: a repeat adds nothing (a join of B with NOT
+        // SINCE too, which `lazy_neg_since_join` may build as one operator)
+        Join(e1, e2)
+        | UnionJoin(e1, e2)
         | Antijoin(e1, e2)
         | Since(e1, e2, _)
         | Until(e1, e2, _)
         | NegSince(e1, e2, _)
-        | NegUntil(e1, e2, _) => {
+        | NegUntil(e1, e2, _)
+        | SinceAgg(_, _, _, _, e1, e2, _)
+        | UntilAgg(_, _, _, _, e1, e2, _) => {
             visit(e1, false, out);
             visit(e2, false, out);
         }
-        Project(_, e) | Once(e, _) | Eventually(e, _) | Next(e, _) | Prev(e, _) => visit(e, false, out),
+        Project(_, e)
+        | Once(e, _)
+        | Eventually(e, _)
+        | Next(e, _)
+        | Prev(e, _)
+        | OnceAgg(_, _, _, _, e, _)
+        | EventuallyAgg(_, _, _, _, e, _) => visit(e, false, out),
         // at most one tuple out per tuple in, at its time point: a repeat
         // goes on as a repeat
         ExtendVar(_, _, e) | ExtendVal(_, _, e) | Filter(_, _, e, _) | NegFilter(_, _, e) => visit(e, once, out),
-        Aggregation(_, _, _, _, e) => match &**e {
-            // the aggregation operators of NOT SINCE and NOT UNTIL take A and
-            // C themselves (`neg_since_agg`, `neg_until_agg`)
-            NegSince(alpha, beta, _) | NegUntil(alpha, beta, _) => {
-                visit(alpha, true, out);
-                visit(beta, true, out);
-            }
-            e => visit(e, true, out),
-        },
+        // the aggregation over NOT SINCE or NOT UNTIL, which `neg_since_agg`
+        // and `neg_until_agg` may build as one operator, takes what NOT SINCE
+        // or NOT UNTIL takes
+        Aggregation(_, _, _, _, e) => visit(e, true, out),
         // the let's tuples are its body's, and the uses of its name there (in
         // LETPAST's definition too) read the let, not the source
-        // (`extract_base_blue_prints`); the operators on LETPAST's cycle are
-        // not shown to keep a set
+        // (`extract_base_blue_prints`)
         LetSimple(name, args, alpha, beta) => {
             visit(alpha, true, out);
             let mut bound = HashSet::default();
@@ -75,14 +77,13 @@ fn visit(plan: &Expr, once: bool, out: &mut HashSet<Expr>) {
         }
         LetPast(name, args, alpha, beta) => {
             let mut bound = HashSet::default();
-            every_fact(alpha, &mut bound);
+            visit(alpha, true, &mut bound);
             visit(beta, once, &mut bound);
             out.extend(unbound(bound, name, args.len()));
         }
-        OnceAgg(_, _, _, _, e, _) | EventuallyAgg(_, _, _, _, e, _) | MultiTemporal(_, e) | Not(e) => visit(e, true, out),
-        SinceAgg(_, _, _, _, e1, e2, _)
-        | UntilAgg(_, _, _, _, e1, e2, _)
-        | TemporalConnectiveJoin(_, _, e1, e2)
+        MultiTemporal(_, e) | Not(e) => visit(e, true, out),
+        // the merged connectives are not shown to keep a set
+        TemporalConnectiveJoin(_, _, e1, e2)
         | TemporalConnectiveUnion(_, _, e1, e2)
         | TemporalConnectiveAntiJoin(_, _, e1, e2) => {
             visit(e1, true, out);
@@ -95,47 +96,6 @@ fn visit(plan: &Expr, once: bool, out: &mut HashSet<Expr>) {
 /// The facts of `facts` other than the uses of the let `name` of `arity`.
 fn unbound<'a>(facts: HashSet<Expr>, name: &'a str, arity: usize) -> impl Iterator<Item = Expr> + 'a {
     facts.into_iter().filter(move |fact| !matches!(fact, Fact(n, args) if n == name && args.len() == arity))
-}
-
-/// Every fact below `plan`.
-fn every_fact(plan: &Expr, out: &mut HashSet<Expr>) {
-    match plan {
-        Fact(..) => {
-            out.insert(plan.clone());
-        }
-        Join(e1, e2)
-        | UnionJoin(e1, e2)
-        | Antijoin(e1, e2)
-        | Since(e1, e2, _)
-        | Until(e1, e2, _)
-        | NegSince(e1, e2, _)
-        | NegUntil(e1, e2, _)
-        | LetSimple(_, _, e1, e2)
-        | LetPast(_, _, e1, e2)
-        | SinceAgg(_, _, _, _, e1, e2, _)
-        | UntilAgg(_, _, _, _, e1, e2, _)
-        | TemporalConnectiveJoin(_, _, e1, e2)
-        | TemporalConnectiveUnion(_, _, e1, e2)
-        | TemporalConnectiveAntiJoin(_, _, e1, e2) => {
-            every_fact(e1, out);
-            every_fact(e2, out);
-        }
-        Project(_, e)
-        | Once(e, _)
-        | Eventually(e, _)
-        | Next(e, _)
-        | Prev(e, _)
-        | ExtendVar(_, _, e)
-        | ExtendVal(_, _, e)
-        | Filter(_, _, e, _)
-        | NegFilter(_, _, e)
-        | Aggregation(_, _, _, _, e)
-        | OnceAgg(_, _, _, _, e, _)
-        | EventuallyAgg(_, _, _, _, e, _)
-        | MultiTemporal(_, e)
-        | Not(e) => every_fact(e, out),
-        FULL | EMPTY | VarEquals(..) | Equals(..) | Error(_) => {}
-    }
 }
 
 #[cfg(test)]
@@ -165,6 +125,7 @@ mod tests {
             ("A(x0,x1) AND x0 > 3", vec!["A"]),
             ("z <- SUM x0; x1 A(x0,x1)", vec!["A"]),
             ("z <- CNT x0; x1 A(x0,x1)", vec!["A"]),
+            ("z <- CNT x0; x1 (A(x0,x1) AND x0 > 3)", vec!["A"]),
         ] {
             assert_eq!(sent_once(f), once, "{f}");
         }
@@ -196,21 +157,25 @@ mod tests {
         }
     }
 
-    /// The temporal aggregations (the plan folds an aggregation over ONCE or
-    /// SINCE into one), the operators that take the operands of NOT SINCE or
-    /// NOT UNTIL themselves, and LETPAST's cycle keep the source's dedup.
+    /// The temporal aggregations (the plan folds an aggregation over ONCE,
+    /// EVENTUALLY, SINCE or UNTIL into one), the operators that take the
+    /// operands of NOT SINCE or NOT UNTIL themselves, and LETPAST's cycle.
     #[test]
-    fn the_operators_not_shown_to_keep_a_set_need_a_fact_once() {
-        for (f, once) in [
-            ("z <- SUM x0; x1 (ONCE [0,3] A(x0,x1))", vec!["A"]),
-            ("z <- MAX x0; x1 (B(x0,x1) SINCE [1,4] A(x0,x1))", vec!["A", "B"]),
-            ("B(x0,x1) AND ((NOT A(x0,x1)) SINCE [0,3] C(x0,x1))", vec!["A", "B", "C"]),
-            ("z <- CNT x0; x1 ((NOT B(x0,x1)) SINCE [0,3] A(x0,x1))", vec!["A", "B"]),
-            ("z <- CNT x0; x1 ((NOT B(x0,x1)) UNTIL [0,3] A(x0,x1))", vec!["A", "B"]),
-            ("LETPAST r(x0,x1) = A(x0,x1) OR PREVIOUS [1,1] r(x0,x1) IN r(x0,x1)", vec!["A"]),
-            ("LETPAST r(x0,x1) = A(x0,x1) OR PREVIOUS [1,1] r(x0,x1) IN r(x0,x1) AND B(x0,x1)", vec!["A"]),
+    fn the_temporal_aggregations_and_letpast_take_repeats() {
+        for f in [
+            "z <- SUM x0; x1 (ONCE [0,3] A(x0,x1))",
+            "z <- CNT x0; x1 (ONCE [0,*) A(x0,x1))",
+            "z <- CNT x0; x1 (EVENTUALLY [0,3] A(x0,x1))",
+            "z <- MAX x0; x1 (B(x0,x1) SINCE [1,4] A(x0,x1))",
+            "z <- MIN x0; x1 (B(x0,x1) UNTIL [1,4] A(x0,x1))",
+            "B(x0,x1) AND ((NOT A(x0,x1)) SINCE [0,3] C(x0,x1))",
+            "z <- CNT x0; x1 ((NOT B(x0,x1)) SINCE [0,3] A(x0,x1))",
+            "z <- CNT x0; x1 ((NOT B(x0,x1)) UNTIL [0,3] A(x0,x1))",
+            "LETPAST r(x0,x1) = A(x0,x1) OR PREVIOUS [1,1] r(x0,x1) IN r(x0,x1)",
+            "LETPAST r(x0,x1) = A(x0,x1) OR PREVIOUS [1,1] r(x0,x1) IN r(x0,x1) AND B(x0,x1)",
+            "LETPAST r(x0,x1) = A(x0,x1) AND NOT PREVIOUS [1,1] r(x0,x1) IN r(x0,x1)",
         ] {
-            assert_eq!(sent_once(f), once, "{f}");
+            assert_eq!(sent_once(f), Vec::<String>::new(), "{f}");
         }
     }
 }
