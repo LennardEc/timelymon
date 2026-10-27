@@ -38,7 +38,7 @@ use super::fold::{
 use std::marker::PhantomData;
 use super::legacy_fold::{once as old_once, since as old_since, until as old_until};
 use super::range_insert::emitted_multiset;
-use super::record::{neighbours, violation, Direction, RunKey, RunRecord, Stretch};
+use super::record::{neighbours, violation, BetaRecord, Direction, RunKey, RunRecord, Stretch};
 use super::rules::{
     EarliestFirstTakeStretch, Eventually, LatestLast, NotSince, NotUntil, Once, Since, SinceTime, TakeFirst, TakeLast, TakeLastFarthestStretch,
     Until,
@@ -1407,6 +1407,47 @@ fn eventually_inserts_fold_every_run_they_reach_below() {
     compare_folded_inserts::<ofs::FutureSatA>("EVENTUALLY [a,b] insert", 6, &insert::<_, Eventually>, &|r, b| {
         old_once::eventually_insert_a_b(r, b.highest_tp, b.lowest, b.highest)
     });
+}
+
+/// EVENTUALLY [a,b]'s insert rules as they were before the run below a new
+/// beta kept the later of its own last witness and the new run's: it took
+/// the new run's, also when that lay lower.
+struct EventuallyTakingNewWitness;
+
+impl InsertRules<ofs::FutureSatA> for EventuallyTakingNewWitness {
+    type Absorb = <Eventually as InsertRules<ofs::FutureSatA>>::Absorb;
+    const PRED_RAISE: Emit = <Eventually as InsertRules<ofs::FutureSatA>>::PRED_RAISE;
+    fn admit_pred(run: &mut ofs::FutureSatA, new: &ofs::FutureSatA) {
+        run.highest_tp = new.highest_tp;
+    }
+    fn admit_succ(run: &mut ofs::FutureSatA, new: &ofs::FutureSatA, out: &mut Vec<Range<usize>>) {
+        <Eventually as InsertRules<ofs::FutureSatA>>::admit_succ(run, new, out);
+    }
+}
+
+/// EVENTUALLY [a,b]'s insert equals its rule before the run below kept the
+/// later last witness (`EventuallyTakingNewWitness`) on every list of up to
+/// three runs with fields in `0..=6`, also the ill-formed ones, and every run
+/// of one new beta: the search puts the run below at a last witness below
+/// the new one (at or below it when the run is alone), so the later of the
+/// two is always the new run's.
+#[test]
+fn an_eventually_run_keeps_its_later_last_witness() {
+    let all_records = records::<ofs::FutureSatA>(6);
+    let fresh: Vec<_> = all_records.iter().filter(|r| r.witnesses().0 == r.witnesses().1).cloned().collect();
+    let mut cases = 0u64;
+    let (mut x, mut y) = (Vec::new(), Vec::new());
+    for runs in lists(&all_records, 3) {
+        for b in &fresh {
+            cases += 1;
+            x.clone_from(&runs);
+            y.clone_from(&runs);
+            let got = insert_run::<_, Eventually>(&mut x, b.clone());
+            let before = insert_run::<_, EventuallyTakingNewWitness>(&mut y, b.clone());
+            assert!(got == before && same(&x, &y), "{runs:?} with {b:?}\n  now {got:?} -> {x:?}\n  before {before:?} -> {y:?}");
+        }
+    }
+    assert!(cases > 1_000_000, "only {cases} cases");
 }
 
 /// The recorded counterexample of the run below lowering alone: runs at 0

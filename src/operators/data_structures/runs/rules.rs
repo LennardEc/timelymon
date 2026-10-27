@@ -352,10 +352,9 @@ impl InsertRules<ofs::FutureSat0> for Eventually {
 impl InsertRules<ofs::FutureSatA> for Eventually {
     type Absorb = TakeFirst;
     const PRED_RAISE: Emit = Emit::Added;
-    /// The run takes the new run's witness as its last, also when it lies
-    /// below the run's own.
+    /// The run keeps the later of its own last witness and the new run's.
     fn admit_pred(run: &mut ofs::FutureSatA, new: &ofs::FutureSatA) {
-        run.highest_tp = new.highest_tp;
+        run.highest_tp = max(run.highest_tp, new.highest_tp);
     }
     fn admit_succ(run: &mut ofs::FutureSatA, new: &ofs::FutureSatA, _out: &mut Vec<Range<usize>>) {
         run.lowest_tp = min(run.lowest_tp, new.lowest_tp);
