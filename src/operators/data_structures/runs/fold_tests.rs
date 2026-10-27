@@ -686,6 +686,52 @@ fn a_merged_once_run_keeps_the_extensions_of_the_runs_it_swallowed() {
     assert_eq!(fields(&every), vec![[4, 0, 6, 0, 0]]);
 }
 
+/// ONCE `[0, b]`'s fold as it was before it kept the latest last witness of
+/// the runs it merges, as its grouping does: it took the swallowed run's.
+struct OnceTakingLast;
+
+impl FoldRules<ofs::PastSat0> for OnceTakingLast {
+    type Absorb = TakeLast;
+    type Other = Alone;
+    const CURSOR: Cursor = Cursor::Keep;
+    const ORDER: Order = Order::OtherFirst;
+}
+
+impl GroupRules<ofs::PastSat0> for OnceTakingLast {
+    type Absorb = LatestLast;
+    const KEY: GroupKey = GroupKey::Equal;
+}
+
+/// ONCE `[0, b]`'s fold, alone and after the grouping, equals its rule before
+/// (`OnceTakingLast`) on every list of up to three runs with fields in
+/// `0..=6` (their keys ascend) and every list of up to three pending
+/// extensions: a run swallows only runs above it, whose last witness is the
+/// later.
+#[test]
+fn a_merged_once_run_keeps_the_latest_last_witness() {
+    let mut cases = 0u64;
+    let (mut a, mut b) = (Vec::new(), Vec::new());
+    for d in ONE_SIDED_OFS {
+        let vals = values(Sides::Up, d.n + 1);
+        for runs in lists(&records::<ofs::PastSat0>(d.n), d.runs) {
+            for pending in pending_lists(&runs, d.entries, &vals, &all_pendings) {
+                for grouped in [false, true] {
+                    cases += 1;
+                    a.clone_from(&runs);
+                    b.clone_from(&runs);
+                    let (got, before) = if grouped {
+                        (fold_grouped::<_, Once>(&mut a, &pending), fold_grouped::<_, OnceTakingLast>(&mut b, &pending))
+                    } else {
+                        (fold_extend::<_, Once>(&mut a, &pending).emitted, fold_extend::<_, OnceTakingLast>(&mut b, &pending).emitted)
+                    };
+                    assert!(got == before && same(&a, &b), "{runs:?} with {pending:?}\n  now {got:?} -> {a:?}\n  before {before:?} -> {b:?}");
+                }
+            }
+        }
+    }
+    assert!(cases > 1_000_000, "only {cases} cases");
+}
+
 #[test]
 fn eventually_time_folds_as_before() {
     compare_folds::<ofs::FutureSat0>("EVENTUALLY [0,b] time", ONE_SIDED_OFS, Sides::Down, &all_pendings, Applies::Extensions, &fold::<_, Eventually>, &|r, p| {

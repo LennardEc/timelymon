@@ -4,7 +4,7 @@
 //!
 //! The families differ in:
 //! - a merged run's witness: a past run takes the last witness of the run
-//!   it swallows (ONCE's `[0, b]` grouping keeps the latest of all); a
+//!   it swallows (ONCE's `[0, b]` updates keep the latest of all); a
 //!   future run keeps the earlier first witness in the updates of EVENTUALLY
 //!   `[0, b]`, UNTIL and NOT UNTIL, and takes the swallowed run's in the
 //!   updates of EVENTUALLY `[a, b]` and in every insert;
@@ -208,8 +208,9 @@ macro_rules! fold_rules {
 }
 
 // ONCE keeps the extensions of the runs a run swallows: they apply to the
-// merged run in turn, whether or not every swallowed run has one.
-fold_rules!(Once, ofs::PastSat0, TakeLast, Cursor::Keep, Order::OtherFirst);
+// merged run in turn, whether or not every swallowed run has one. A `[0, b]`
+// run keeps the latest last witness, as its grouping does.
+fold_rules!(Once, ofs::PastSat0, LatestLast, Cursor::Keep, Order::OtherFirst);
 fold_rules!(Eventually, ofs::FutureSat0, EarliestFirst, Cursor::Step, Order::OtherFirst);
 fold_rules!(NotSince, ofps::PastSat0, TakeLast, Cursor::ByIndex, Order::OtherFirst);
 fold_rules!(NotSince, ofps::PastSatA, TakeLast, Cursor::ByIndex, Order::OtherFirst);
