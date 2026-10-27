@@ -100,7 +100,9 @@ pub fn once_message_selector(
 
 /// The selector of a SINCE sweep over the time message `m` (SINCE and its
 /// aggregations): the time points whose betas a timestamp of `m` can reach,
-/// up to `m`'s time points themselves under a window starting above 0.
+/// up to `m`'s time points themselves under a window starting above 0, and
+/// under a bounded window those at the time points without a timestamp next
+/// to one.
 pub fn since_message_selector(
     m: &TimeMessage,
     interval: TimeInterval,
@@ -108,22 +110,10 @@ pub fn since_message_selector(
 ) -> Option<Range<usize>> {
     let (lower, upper) = m.past_bounds(&interval);
     let relevant_range = if interval.get_start() == 0 { once_relevant_range_0_b } else { relevant_range_since_a_b };
-    message_selector(m, |t| relevant_range(lower, upper, obs_seq, t))
-}
-
-/// The selector of the ONCE aggregation's sweep inside a LETPAST definition:
-/// [`once_message_selector`] without the time points next to a timestamp.
-pub fn once_message_selector_in_letpast(
-    m: &TimeMessage,
-    interval: TimeInterval,
-    obs_seq: &mut ObservationSequence,
-) -> Option<Range<usize>> {
-    if interval.is_infinite() {
-        return Some(m.hi..m.hi);
-    }
-    let (lower, upper) = m.past_bounds(&interval);
-    let relevant_range = if interval.get_start() == 0 { once_relevant_range_0_b } else { once_relevant_range_a_b };
-    message_selector(m, |t| relevant_range(lower, upper, obs_seq, t))
+    let bounded = !interval.is_infinite();
+    message_selector(m, |t| {
+        relevant_range(lower, upper, obs_seq, t).map(|range| if bounded { with_undated_neighbours(range, t, obs_seq) } else { range })
+    })
 }
 
 pub fn mem_since(beta_ts: usize, alpha_ts: usize, time_interval: TimeInterval) -> bool {

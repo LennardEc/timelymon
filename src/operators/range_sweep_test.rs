@@ -36,7 +36,7 @@ use crate::operators::future_temporal::future_shared_functionalities::{
     eventually_message_selector, until_message_selector,
 };
 use crate::operators::past_temporal::past_shared_functionalities::{
-    once_message_selector, once_message_selector_in_letpast, since_message_selector,
+    once_message_selector, since_message_selector,
 };
 use crate::operators::skipped_sweep::SweepState;
 use crate::operators::temporal_shared_functions::step_selector;
@@ -157,7 +157,7 @@ sequence_family!(OnceInLetPast, OverlapFreeSequencesPast, init_overlap_free_past
         key.set_max_tp(highest.max(tp));
         key.insert_beta(tp, obs)
     },
-    select: |m, interval, obs| once_message_selector_in_letpast(m, interval, obs),
+    select: |m, interval, obs| once_message_selector(m, interval, obs),
     compared: |key| {
         let (min, max, _runs) = key.min_max_len();
         format!("{:?}", (key.slot(), min, max))

@@ -1036,8 +1036,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
     ///   `PastHulls::owed` dilates from, `erosion_anchor_ts`; an infinite
     ///   window reaches back forever, so nothing above a live time point is
     ///   ever final); on it the progress's gate (`AggregateWindow::Cycle`);
-    /// - the selector: inside a LETPAST definition without the time points
-    ///   next to a timestamp (`Once::in_letpast`);
     /// - how a group's terms merge: off the cycle once per group at a sweep's
     ///   end, a sweep reaching many keys of a group; on it as they come;
     /// - the template: off the cycle the plain binary operator, the data input
@@ -1073,7 +1071,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
             AggregateWindow::Past { erosion }
         };
         let sink = Aggregate::new(agg_f, group_key, term_index, window, !on_cycle, None);
-        let family = if on_cycle { Once::in_letpast(interval) } else { Once::new(interval, true) };
+        let family = Once::new(interval, true);
         let due = (!interval.is_infinite()).then(|| OnceDue::new(interval));
         let starts_at_zero = interval.get_start() == 0;
 

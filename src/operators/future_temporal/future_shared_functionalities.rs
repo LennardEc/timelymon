@@ -61,7 +61,9 @@ pub(crate) fn eventually_relevant_range_a_inf(
 }
 
 /// The selector of an UNTIL sweep over the time message `m` (UNTIL and its
-/// aggregation): the time points whose alphas a timestamp of `m` can reach.
+/// aggregation): the time points whose alphas a timestamp of `m` can reach,
+/// and under a bounded window those at the time points without a timestamp
+/// next to one.
 pub(crate) fn until_message_selector(
     m: &TimeMessage,
     interval: TimeInterval,
@@ -71,10 +73,10 @@ pub(crate) fn until_message_selector(
     message_selector(m, |t| {
         if interval.is_infinite() {
             eventually_relevant_range_a_inf(lower, obs_seq, t)
-        } else if interval.get_start() == 0 {
-            eventually_relevant_range_0_b(lower, upper, obs_seq, t)
         } else {
-            eventually_relevant_range_a_b(lower, upper, obs_seq, t)
+            let relevant_range =
+                if interval.get_start() == 0 { eventually_relevant_range_0_b } else { eventually_relevant_range_a_b };
+            relevant_range(lower, upper, obs_seq, t).map(|range| with_undated_neighbours(range, t, obs_seq))
         }
     })
 }
