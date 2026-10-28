@@ -38,15 +38,6 @@ mod tests {
         "B(x0,x1) AND ((NOT A(x0)) SINCE [0,3] (C(x0) AND NOT A(x0)))",
     ];
 
-    /// A `[0,b]` ONCE outside a LETPAST keeps its data input off its owed
-    /// tail, so at two workers a fact still in flight to it when its time
-    /// input has passed that time point has its window emitted uncovered and
-    /// lost (a known multi-worker defect of this line, the plain plan included,
-    /// more often under the lazy join, whose verdicts come later than the time
-    /// stream). One worker only; `ONCE [1,2]` covers a temporal operator over
-    /// the join at two.
-    const ONE_WORKER_ONLY: &str = FORMULAS[14];
-
     fn has_lazy_shape(plan: &Expr) -> bool {
         let here = matches!(plan, Join(l, r) if lazy_neg_since_shape(l, r).is_some());
         here || match plan {
@@ -74,8 +65,7 @@ mod tests {
                 let rounds = trace(seed, ts_is_tp);
                 let reference = run(policy, &rounds, 1, Feed::Together, false, false);
                 *nonempty += !reference.is_empty() as usize;
-                let worker_counts: &[usize] = if policy == ONE_WORKER_ONLY { &[1] } else { &[1, 2] };
-                for &workers in worker_counts {
+                for workers in [1, 2] {
                     for feed in [
                         Feed::Together,
                         Feed::DataThenTime,
@@ -145,23 +135,20 @@ mod tests {
     /// and at two workers as `assert_lazy_answers` says.
     fn check_missing_timestamps(policy: &str, rounds: &[Round], seed: u64) {
         let feed = Feed::MissingTimestamps(seed);
-        let worker_counts: &[usize] = if policy == ONE_WORKER_ONLY { &[1] } else { &[1, 2] };
         let lazy = run(policy, rounds, 1, feed, true, false);
-        if worker_counts.contains(&2) {
-            let lazy2 = run(policy, rounds, 2, feed, true, false);
-            assert_eq!(
-                lazy, lazy2,
-                "`{policy}`, seed {seed}, {feed:?}: lazy at 2 workers misses {:?}, adds {:?}",
-                lazy.difference(&lazy2).collect::<Vec<_>>(),
-                lazy2.difference(&lazy).collect::<Vec<_>>()
-            );
-        }
+        let lazy2 = run(policy, rounds, 2, feed, true, false);
+        assert_eq!(
+            lazy, lazy2,
+            "`{policy}`, seed {seed}, {feed:?}: lazy at 2 workers misses {:?}, adds {:?}",
+            lazy.difference(&lazy2).collect::<Vec<_>>(),
+            lazy2.difference(&lazy).collect::<Vec<_>>()
+        );
         // Timestamps out of order: a bounded window at a time point without a
         // timestamp is answered only once no nearer timestamp after it can
         // still come.
         for order in [seed * 7, seed * 13] {
             let shuffled = Feed::MissingTimestampsShuffled(seed, order);
-            for &workers in worker_counts {
+            for workers in [1, 2] {
                 let got = run(policy, rounds, workers, shuffled, true, false);
                 assert_eq!(
                     lazy, got,
@@ -176,7 +163,7 @@ mod tests {
             let expected = joined_with_b(rounds, &run(since, rounds, 1, feed, false, false));
             assert_lazy_answers(policy, &expected, &lazy, &format!("seed {seed}, {feed:?}: against `{since}` joined with B"));
         }
-        for &workers in worker_counts {
+        for workers in [1, 2] {
             let plain = run(policy, rounds, workers, feed, false, false);
             assert_lazy_answers(policy, &plain, &lazy, &format!("seed {seed}, {workers} worker(s), {feed:?}: against the plain plan"));
         }

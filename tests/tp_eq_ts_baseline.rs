@@ -196,16 +196,7 @@ fn tp_eq_ts_gives_the_verdicts_of_one_message_per_time_point() {
             let union = |binary: &str| -> Verdicts {
                 (0..runs).flat_map(|_| verdicts(binary, policy, &input, "2")).collect()
             };
-            let (mut before, mut after) = (union(&baseline), union(current));
-            // A ONCE [0,b] outside a LETPAST still races at two workers, about
-            // one run in 300, on either binary: a differing run is repeated.
-            for _ in 1..3 {
-                if before == after {
-                    break;
-                }
-                before = union(&baseline);
-                after = union(current);
-            }
+            let (before, after) = (union(&baseline), union(current));
             if before != after {
                 differences.push(format!(
                     "`{policy}` on {name}, two workers ({runs} run(s)): missing {:?}, extra {:?}",
