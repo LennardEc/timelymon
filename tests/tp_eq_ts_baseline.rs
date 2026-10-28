@@ -10,16 +10,11 @@
 //! fixtures as they are, closed by claims and a WATERMARK, with empty time
 //! points, and moved up to start at 10 (derived as `tp_eq_ts_binary.rs`
 //! derives them). At one worker the verdicts are the same set, and at two
-//! workers too, with two exceptions. A bounded NOT UNTIL over ONCE loses its
-//! last verdicts in some runs at two workers on either binary: the union of
-//! ten runs is compared. PREVIOUS and NEXT give wrong verdicts at two workers
-//! on either binary, so that not even the unions of ten runs agree: they are
-//! left out at two workers. PREVIOUS [0,2] A on pf_straggler_mid misses or
-//! adds about 50 verdicts per run (20 runs each: 50.2 before, 52.5 after on
-//! average); NEXT [0,2] A with ELAPSED 320 early gave (1,(0,1)) at two
-//! workers in 26 of 40 runs before and 24 of 40 after, a verdict one worker
-//! lost until NEXT kept the timestamp below its lowest live time point (a
-//! baseline from before that gives one worker the three verdicts at 1 less).
+//! workers too, with one exception: a bounded NOT UNTIL over ONCE loses its
+//! last verdicts in some runs at two workers on either binary, so the union
+//! of ten runs is compared. A baseline from before NEXT kept the timestamp
+//! below its lowest live time point gives NEXT [0,2] A with ELAPSED 320 early
+//! the three verdicts at 1 less, at one worker too.
 
 use std::collections::BTreeSet;
 use std::io::Write;
@@ -62,11 +57,6 @@ const FORMULAS: [&str; 27] = [
 /// workers.
 fn varies_at_two_workers(policy: &str) -> bool {
     policy.contains("UNTIL [0,4] (ONCE")
-}
-
-/// PREVIOUS and NEXT, left out at two workers.
-fn wrong_at_two_workers(policy: &str) -> bool {
-    policy.starts_with("PREVIOUS") || policy.starts_with("NEXT")
 }
 
 fn fixture(name: &str) -> String {
@@ -201,9 +191,6 @@ fn tp_eq_ts_gives_the_verdicts_of_one_message_per_time_point() {
                     before.difference(&after).collect::<Vec<_>>(),
                     after.difference(&before).collect::<Vec<_>>()
                 ));
-            }
-            if wrong_at_two_workers(policy) {
-                continue;
             }
             let runs = if varies_at_two_workers(policy) { 10 } else { 1 };
             let union = |binary: &str| -> Verdicts {
