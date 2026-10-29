@@ -781,11 +781,13 @@ mod since_due_tests {
         op.check();
     }
 
-    /// The end is closed by a dated time point: time points settled without a
-    /// date above the run can still be dated within its reach. The key stays
-    /// until a time point is dated past the reach and settled.
+    /// The end is closed by a time point with a timestamp: the key stays
+    /// while no time point has a timestamp past the run's reach, and while
+    /// time points above the run without one (45 to 51, live) can still get
+    /// one within the reach, even once a time point above them has a
+    /// timestamp past it and has settled.
     #[test]
-    fn since_settled_undated_time_points_above_leave_the_end_unknown() {
+    fn since_live_time_points_above_without_timestamps_hold_the_end() {
         let mut op = SinceOp::new(0, Some(5));
         for tp in 0..=44 {
             op.date(tp, tp);
@@ -795,13 +797,19 @@ mod since_due_tests {
             op.alpha(1, tp);
         }
         op.beta(1, 0, 40);
-        op.clean(&[open(52)]);
-        assert!(op.has(1), "nothing is dated past ts 45 yet");
+        op.clean(&[open(45)]);
+        assert!(op.has(1), "no timestamp past ts 45 yet");
         op.date(52, 45);
         op.check();
-        op.clean(&[open(53)]);
+        op.clean(&[(45, 51), open(53)]);
         assert!(op.has(1));
         op.date(53, 50);
+        op.clean(&[(45, 51), open(54)]);
+        assert!(op.has(1), "45 to 51 can still get 44 or 45");
+        for tp in 45..=51 {
+            op.date(tp, 45);
+        }
+        op.check();
         op.clean(&[open(54)]);
         assert!(!op.has(1));
         op.check();

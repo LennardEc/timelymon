@@ -963,10 +963,10 @@ mod due_clean_tests {
         assert!(store.is_empty());
     }
 
-    /// Dated time points: a beta's window ends before the first time point
-    /// dated past its reach, unknown until that is dated. The key waits for
-    /// the date, however much is settled, and falls due once the window is
-    /// known and settled.
+    /// A beta's window ends before the first time point whose timestamp lies
+    /// past its reach, unknown until one has. The key waits for that
+    /// timestamp, however much of what has a timestamp is settled, and falls
+    /// due once the window is known and settled.
     #[test]
     fn an_unknown_window_end_waits_for_its_date() {
         let b = 10;
@@ -980,7 +980,6 @@ mod due_clean_tests {
         beta(&mut due, &mut store, &mut obs, 1, 2, b);
         // read up to ts 114 = tp 7; nothing dated past it yet
         clean(&mut due, &mut store, &mut obs, &[open(6)]);
-        clean(&mut due, &mut store, &mut obs, &[]);
         assert_eq!(store.len(), 1);
         for tp in 6..=7 {
             obs.insert(tp, 100 + 2 * tp);
@@ -1142,11 +1141,14 @@ mod due_clean_tests {
         assert_eq!(start_by_tp(&id, 17), 17);
     }
 
-    /// Window ends and starts come from dated time points only. On random
-    /// sequences with undated time points (settled by a watermark, facts
-    /// without a timestamp, a trailing stretch), dated out of order, each is
-    /// the one read off the dates alone, and with a pruned history never
-    /// narrower; their certificates are dated.
+    /// Window ends and starts come from time points with timestamps only. On
+    /// random sequences under the timestamp contract, their timestamps given
+    /// out of order: a settled stretch from 0 whose time points all have
+    /// their timestamps, then live time points of which some have none yet
+    /// (their facts came first, a trailing stretch). Each end and start is
+    /// the one read off the timestamps alone, and with the history pruned
+    /// inside the settled stretch never narrower; their certificates have
+    /// timestamps.
     #[test]
     fn certificates_are_dated_time_points() {
         let mut seed = 0x9e37_79b9_7f4a_7c15u64;
@@ -1159,10 +1161,12 @@ mod due_clean_tests {
         for round in 0..400 {
             let n = 1 + next(30);
             let mut ts = next(4);
+            // 0..settled are settled, so they have their timestamps
+            let settled = next(n as u64 + 1);
             let mut dates = Vec::new();
-            for _ in 0..n {
+            for tp in 0..n {
                 ts += next(3);
-                dates.push((next(10) < 6).then_some(ts));
+                dates.push((tp < settled || next(10) < 6).then_some(ts));
             }
             let mut order: Vec<usize> = (0..n).collect();
             for i in (1..n).rev() {
@@ -1206,8 +1210,9 @@ mod due_clean_tests {
                 assert_eq!(finish_by_tp(&obs, tp), want_finish_tp(tp), "round {round}: finish_by_tp({tp}) on {dates:?}");
                 assert_eq!(start_by_tp(&obs, tp), want_start_tp(tp), "round {round}: start_by_tp({tp}) on {dates:?}");
             }
-            // prune below a dated time point
-            let Some(k) = (0..n).filter(|&tp| date(tp).is_some()).nth(next(3)) else {
+            // prune below a time point with a timestamp no higher than the end
+            // of the settled stretch: only time points with a timestamp go
+            let Some(k) = (0..=settled.min(n - 1)).filter(|&tp| date(tp).is_some()).nth(next(3)) else {
                 continue;
             };
             obs.clean_up_tp(k);
@@ -1237,16 +1242,15 @@ mod due_clean_tests {
     }
 
     /// The tp = ts sequence gives every time point its timestamp by the
-    /// promise, whether a fact line gave one or not (a time point an ELAPSED
-    /// claim settles before any fact line gave it a timestamp stays without
-    /// one): the operators evaluate in that time model, so it certifies their
-    /// windows. A store fed the same input sees that time point without a
-    /// timestamp: inside windows that can reach it, never their certificate.
+    /// promise, whether a line gave one or not: the operators evaluate in
+    /// that time model, so it certifies their windows. A store fed the same
+    /// input sees a time point no line has given a timestamp yet without one:
+    /// inside windows that can reach it, never their certificate.
     #[test]
     fn the_identity_dates_by_its_promise() {
         let mut id = ObservationSequence::init_identity();
         let mut store = ObservationSequence::init();
-        // >ELAPSED 7< and no fact at 7: 7 is settled without a timestamp
+        // no line has given 7 its timestamp yet: 7 is live
         for tp in (0..=10).filter(|&tp| tp != 7) {
             id.insert(tp, tp);
             store.insert(tp, tp);
@@ -1264,13 +1268,14 @@ mod due_clean_tests {
         assert_eq!(start_by_tp(&store, 7), 7);
     }
 
-    /// A watermark settles time points without dating them: a window reaching
-    /// into them has no end until a time point above is dated, however much
-    /// is settled, and then holds them. A pending output at an undated time
-    /// point ends only where a date above fixes its timestamp (ONCE [0,10]:
-    /// the date of 21 pins 20 at 19, and the beta at 9 counts there).
+    /// Live time points without a timestamp (6 to 20, their facts came
+    /// first): a window reaching into them has no end until a time point
+    /// above has a timestamp, and then holds them until they settle, each
+    /// with its own. A pending output at a time point without a timestamp
+    /// ends only where a timestamp above fixes its own (ONCE [0,10]: the
+    /// timestamp of 21 pins 20 at 19, and the beta at 9 counts there).
     #[test]
-    fn a_watermark_settles_without_dating() {
+    fn live_time_points_without_timestamps_leave_the_end_open() {
         let b = 10;
         let mut due = DueClean::new(TimeInterval::new(0, TS::new(b)));
         let mut store: Store = HashMap::default();
@@ -1279,15 +1284,20 @@ mod due_clean_tests {
             obs.insert(tp, 100 + tp);
         }
         beta(&mut due, &mut store, &mut obs, 1, 5, b);
-        // >WATERMARK 21<: 6..=20 settled and undated; then the input ends
-        clean(&mut due, &mut store, &mut obs, &[open(21)]);
-        clean(&mut due, &mut store, &mut obs, &[]);
+        // 6..=20 live, without timestamps
+        clean(&mut due, &mut store, &mut obs, &[open(6)]);
         assert_eq!(store.len(), 1);
         assert_eq!(finish_by_ts(&mut obs, 115), Finish::Unknown { wake: 116 });
         obs.insert(21, 130);
         due.dated(130, &mut store, &mut obs);
         assert_eq!(finish_by_ts(&mut obs, 115), Finish::At(20));
-        clean(&mut due, &mut store, &mut obs, &[]);
+        clean(&mut due, &mut store, &mut obs, &[open(6)]);
+        assert_eq!(store.len(), 1, "6 to 20 are live in the window");
+        for tp in 6..=20 {
+            obs.insert(tp, 100 + tp);
+            due.dated(100 + tp, &mut store, &mut obs);
+        }
+        clean(&mut due, &mut store, &mut obs, &[open(22)]);
         assert!(store.is_empty());
 
         let mut obs = ObservationSequence::init();
@@ -1597,12 +1607,13 @@ mod due_clean_tests {
         assert_eq!(due.len(), 0);
     }
 
-    /// The future families' history cut lies at a dated time point: a window
-    /// starting inside an undated stretch (here a beta at an undated time
-    /// point, as an unbounded window starts at a hole) puts the bound into the
-    /// stretch, and the cut moves down to the dated time point before it,
-    /// which the sequence keeps. [0,*) is pruned by a stride of time points,
-    /// [a,*) not at all.
+    /// The future families' history cut lies at a time point with a
+    /// timestamp, b back from the end of the settled stretch from time point
+    /// 0: a live stretch without timestamps (40 to 49, their facts came
+    /// first) ends that stretch at 39, below the window that a beta at 45
+    /// starts inside it, so the history keeps what input still to come
+    /// reads, from 28 up, and the sequence keeps 28. [0,*) is pruned by a
+    /// stride of time points, [a,*) not at all.
     #[test]
     fn the_history_cut_lies_at_a_dated_time_point() {
         let b = 10;
@@ -1610,18 +1621,19 @@ mod due_clean_tests {
         let mut due = DueClean::new(interval);
         let mut store: Store = HashMap::default();
         let mut obs = ObservationSequence::init();
-        // ts = tp, but 40..=49 are undated (a watermark settled them)
+        // ts = tp, but 40..=49 have no timestamp yet: they are live, their
+        // facts came first
         for tp in (0..40).chain(50..=200) {
             obs.insert(tp, tp);
         }
         beta(&mut due, &mut store, &mut obs, 1, 45, b);
         let mut history = HistoryCut::new(interval).unwrap();
-        // the window from 45 holds the history; 44 is undated, 39 dated
-        assert_eq!(history.bound(&due, &view_of(&[open(151)]).cut(0), &mut obs), Some(39));
-        obs.clean_up_tp(39);
-        assert!(matches!(obs.interval_at(0), InfinityIntervals::Literal(39, 39)));
+        // 39 ends the settled stretch: input still to come reads from ts 29
+        assert_eq!(history.bound(&due, &view_of(&[(40, 49), open(151)]).cut(0), &mut obs), Some(28));
+        obs.clean_up_tp(28);
+        assert!(matches!(obs.interval_at(0), InfinityIntervals::Literal(28, 28)));
         assert_eq!(start_by_ts(&mut obs, 40), 40);
-        assert_eq!(history.pruned_below, 39);
+        assert_eq!(history.pruned_below, 28);
         // [0,*): b = 0, a stride of 64 time points between prunes
         let due = DueClean::new(TimeInterval::new(0, TS::INFINITY));
         let mut history = HistoryCut::new(TimeInterval::new(0, TS::INFINITY)).unwrap();

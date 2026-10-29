@@ -621,13 +621,14 @@ mod once_due_tests {
         op.check_emitted();
     }
 
-    /// The window's start is closed by a DATED time point: time points that
-    /// are settled but undated (11 to 19 here) can still carry any timestamp
-    /// between their dated neighbours', so the window reaches down past them to
-    /// the last time point dated more than b below the run. A live time point
-    /// among them holds the run; its late beta merges into it.
+    /// The window's start is closed by a time point with a timestamp: live
+    /// time points still without one (11 to 19 here, their timestamps not
+    /// yet come) can carry any timestamp between their neighbours', so the
+    /// window reaches down past them to the last time point whose timestamp
+    /// lies more than b below the run, and they hold the run. A late beta
+    /// among them merges into it.
     #[test]
-    fn an_undated_stretch_below_leaves_the_start_at_the_last_date() {
+    fn a_live_stretch_below_without_timestamps_leaves_the_start_at_the_last_timestamp() {
         let b = 5;
         let mut op = Op::new(0, b);
         for tp in 0..=10 {
@@ -638,39 +639,51 @@ mod once_due_tests {
         }
         // positions 20..=25 (timestamps 30 to 35)
         op.beta(1, 20);
-        // 12 live; 11 and 13 to 19 settled without a date
-        op.clean(&[(12, 12), open(61)]);
-        assert!(op.betas.contains_key(&vec![Int(1)]), "the run went while 12 can reach it");
-        // 12 dated 26: 13 to 19 lie in [26, 30], reached from 12 with 20 and 21
+        op.clean(&[(11, 19), open(61)]);
+        assert!(op.betas.contains_key(&vec![Int(1)]), "the run went while 11 to 19 can reach it");
+        // 12 gets 26: 13 to 19 lie in [26, 30], reached from 12 with 20 and 21
         op.date(12, 26);
         op.beta(1, 12);
+        op.check_emitted();
+        op.date(11, 11);
+        op.clean(&[(13, 19), open(61)]);
+        assert!(op.betas.contains_key(&vec![Int(1)]), "the run went while 13 to 19 can reach it");
+        for tp in 13..=19 {
+            op.date(tp, 27 + (tp - 13) / 3);
+        }
         op.check_emitted();
         op.clean(&[open(61)]);
         assert!(op.betas.is_empty());
         op.check_emitted();
     }
 
-    /// The window's end is closed by a DATED time point too: time points
-    /// settled without a date above the run (45 to 51, as a WATERMARK settles
-    /// them) can still be followed by one dated within the beta's reach, which
-    /// reads the beta. The key stays until a time point is dated past the reach
-    /// and settled.
+    /// The window's end is closed by a time point with a timestamp too: the
+    /// key stays while no time point has a timestamp past the beta's reach,
+    /// and while time points above the run without one (45 to 51, live) can
+    /// still get one within the reach, even once a time point above them has
+    /// a timestamp past it and has settled.
     #[test]
-    fn settled_undated_time_points_above_leave_the_end_unknown() {
+    fn live_time_points_above_without_timestamps_hold_the_end() {
         let b = 5;
         let mut op = Op::new(0, b);
         for tp in 0..=44 {
             op.date(tp, tp);
         }
         op.beta(1, 40);
-        op.clean(&[open(52)]);
-        assert!(op.betas.contains_key(&vec![Int(1)]), "nothing is dated past ts 45 yet");
+        op.clean(&[open(45)]);
+        assert!(op.betas.contains_key(&vec![Int(1)]), "no timestamp past ts 45 yet");
         // 52 is still within the beta's reach
         op.date(52, 45);
         op.check_emitted();
-        op.clean(&[open(53)]);
+        op.clean(&[(45, 51), open(53)]);
         assert!(op.betas.contains_key(&vec![Int(1)]));
         op.date(53, 50);
+        op.clean(&[(45, 51), open(54)]);
+        assert!(op.betas.contains_key(&vec![Int(1)]), "45 to 51 can still get 44 or 45");
+        for tp in 45..=51 {
+            op.date(tp, 45);
+        }
+        op.check_emitted();
         op.clean(&[open(54)]);
         assert!(op.betas.is_empty());
         op.check_emitted();
@@ -698,7 +711,7 @@ mod once_due_tests {
 
     /// A run whose deciding beta is read up to timestamp t + b has an unknown
     /// window end until a time point is dated past it: the key is not due
-    /// before, however much is settled.
+    /// before, however much of what has a timestamp is settled.
     #[test]
     fn an_unknown_window_end_waits_for_its_date() {
         let b = 10;
@@ -710,7 +723,6 @@ mod once_due_tests {
         op.beta(1, 2);
         // read up to ts 114 = tp 7; nothing dated past it yet
         op.clean(&[open(6)]);
-        op.clean(&[]);
         assert_eq!(op.betas.len(), 1);
         for tp in 6..=7 {
             op.date(tp, 100 + 2 * tp);

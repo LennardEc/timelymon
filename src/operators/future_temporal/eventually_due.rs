@@ -525,7 +525,8 @@ mod eventually_due_tests {
 
     /// A run of [a,b] is cut back to its last beta once its earliest is dead,
     /// and goes once that one is; a key holding only a parked beta waits
-    /// however much is settled, and falls due once an update places it.
+    /// while its time point is live without a timestamp, and falls due once
+    /// an update places it.
     #[test]
     fn parked_betas_wait_for_their_place() {
         let interval = TimeInterval::new(2, TS::new(4));
@@ -543,8 +544,6 @@ mod eventually_due_tests {
         super::file_or_lower(&mut due, &k, true, seq.as_ref(), &mut obs);
         assert_eq!(key_window(seq.as_ref(), &mut obs), Some(DueWindow::unfinished(usize::MAX, super::UNDATED)));
         let f = frontier(&[open(11)]);
-        due.clean_frontiers(&[f.borrow()], &mut store, &mut obs);
-        let f = frontier(&[]);
         due.clean_frontiers(&[f.borrow()], &mut store, &mut obs);
         assert_eq!(store.len(), 1, "a parked beta is never due");
         // 11 and 12 are dated: the update places the beta and lowers the key
