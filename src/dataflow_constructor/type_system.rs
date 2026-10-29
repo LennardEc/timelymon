@@ -4,31 +4,58 @@ use crate::operators::source::source::is_simple_mode;
 use crate::parser::formula_syntax_tree::{merge_variables_string, AggFunc, Arg, Constant};
 use crate::parser::signature_parser::SigType::{FLOAT, INT, STRING};
 use crate::parser::signature_parser::{parse_signature, SigType};
-use crate::types::extract_base_blue_prints;
 use crate::Expr;
 use crate::building_blocks::fast_hash::{FastMap as HashMap, FastSet as HashSet};
-use std::collections::hash_map::Entry;
 use std::iter::zip;
 
 pub struct TypeSystem {
     pred_to_sig: HashMap<String, Vec<SigType>>,
-    /// Refuse a plan whose types conflict: a variable of two types, a SUM,
-    /// AVG or MED over a string column, or two equal LETPASTs that need
-    /// different column types. Only the pre-flight refuses; a worker reads
-    /// the types of a plan the pre-flight accepted.
+    /// Refuse a plan whose types conflict: a variable of two types or a SUM,
+    /// AVG or MED over a string column. Only the pre-flight refuses; a worker
+    /// reads the types of a plan the pre-flight accepted.
     refuses_conflicts: bool,
-    /// The head column types of every LETPAST of the typed plan.
-    let_past_heads: HashMap<LetPastUse, Vec<SigType>>,
 }
 
-/// A LETPAST of the plan with the column types of the let-bound predicates
-/// it reads from outside. The dataflow keeps two equal LETPASTs apart only
-/// when those differ: it builds one stream for equal ones that read none,
-/// and the head of a LETPAST is looked up by this key.
-#[derive(PartialEq, Eq, Hash)]
-struct LetPastUse {
-    let_past: Expr,
-    outer: Vec<((String, usize), Vec<SigType>)>,
+/// The head column types of the LETPASTs in one occurrence of a plan, each in
+/// its head's argument order, in pre-order: a LETPAST before its definition,
+/// its definition before its body, operands in `Expr::children` order. Each
+/// occurrence of a LETPAST has a head of its own, so two equal sub-plans that
+/// the formula types differently have different heads, and the dataflow
+/// builds them apart.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct LetPastHeads(Vec<Vec<SigType>>);
+
+impl LetPastHeads {
+    /// The head of `plan`, the LETPAST these are the heads of.
+    pub fn own(&self) -> Vec<SigType> {
+        self.0[0].clone()
+    }
+
+    /// The heads of each operand of `plan`, in `Expr::children` order.
+    pub fn of_operands(&self, plan: &Expr) -> Vec<LetPastHeads> {
+        let operands = plan.children();
+        if self.0.is_empty() {
+            return vec![LetPastHeads::default(); operands.len()];
+        }
+        let mut rest = match plan {
+            Expr::LetPast(..) => &self.0[1..],
+            _ => &self.0[..],
+        };
+        operands
+            .into_iter()
+            .map(|operand| {
+                let (heads, tail) = rest.split_at(let_past_count(operand));
+                rest = tail;
+                LetPastHeads(heads.to_vec())
+            })
+            .collect()
+    }
+}
+
+/// The LETPASTs in `plan`, `plan` itself included.
+fn let_past_count(plan: &Expr) -> usize {
+    let own = usize::from(matches!(plan, Expr::LetPast(..)));
+    own + plan.children().into_iter().map(let_past_count).sum::<usize>()
 }
 
 impl TypeSystem {
@@ -40,7 +67,6 @@ impl TypeSystem {
         TypeSystem {
             pred_to_sig,
             refuses_conflicts: false,
-            let_past_heads: HashMap::default(),
         }
     }
 
@@ -89,8 +115,8 @@ impl TypeSystem {
         }
     }
 
-    /// Types the whole `plan` and keeps the head column types of each of its
-    /// LETPASTs, in head-argument order (`let_past_head`).
+    /// Types the whole `plan` and returns the head column types of its
+    /// LETPASTs.
     ///
     /// Every column is a type variable. The columns of a variable two
     /// operands share, a let-bound predicate's definition and its uses, and
@@ -98,11 +124,12 @@ impl TypeSystem {
     /// has a type once some column of it is grounded: a predicate of the
     /// signature, a constant, a CNT, AVG or MED. So a head column takes its
     /// type from wherever the plan grounds it, the LETPAST's body and the
-    /// formula around it included, as in VeriMon's type check. A column
-    /// nothing grounds is INT, the type of the signature-less type system.
-    /// It holds values only through an ungrouped SUM, MIN or MAX over it,
-    /// whose result VeriMon refuses to type.
-    pub fn type_plan(&mut self, plan: &Expr) {
+    /// formula around it included, as in VeriMon's type check. Each
+    /// occurrence of a LETPAST has head variables of its own: two equal ones
+    /// may take two types. A column nothing grounds is INT, the type of the
+    /// signature-less type system. It holds values only through an ungrouped
+    /// SUM, MIN or MAX over it, whose result VeriMon refuses to type.
+    pub fn type_plan(&mut self, plan: &Expr) -> LetPastHeads {
         let mut inference = Inference {
             types: self,
             variables: TypeVariables::default(),
@@ -111,34 +138,7 @@ impl TypeSystem {
         };
         inference.infer(&Scope::default(), plan);
         inference.check_numeric_terms();
-        inference.join_equal_let_pasts();
-        let heads = inference.let_past_heads();
-        self.let_past_heads = heads;
-    }
-
-    /// The head column types `type_plan` gave the LETPAST `let_past`, where
-    /// `bindings` are the let-bound predicates in scope with their column
-    /// types, keyed by (name, arity) like the dataflow's `let_map`.
-    pub fn let_past_head(
-        &self,
-        let_past: &Expr,
-        bindings: &HashMap<(String, usize), Vec<SigType>>,
-    ) -> Vec<SigType> {
-        let outer = outer_reads(let_past, |key| bindings.contains_key(key))
-            .into_iter()
-            .map(|key| {
-                let types = bindings[&key].clone();
-                (key, types)
-            })
-            .collect();
-        let key = LetPastUse {
-            let_past: let_past.clone(),
-            outer,
-        };
-        match self.let_past_heads.get(&key) {
-            Some(head) => head.clone(),
-            None => panic!("the plan was typed without this LETPAST: {:?}", let_past),
-        }
+        LetPastHeads(inference.let_pasts.iter().map(|head| inference.resolved(head)).collect())
     }
 }
 
@@ -201,8 +201,9 @@ struct Inference<'a> {
     /// The terms of SUM, AVG and MED, which must not be strings, checked once
     /// the whole plan is typed.
     numeric_terms: Vec<(AggFunc, String, TypeVar)>,
-    /// Every LETPAST with the outer bindings it reads and its head.
-    let_pasts: Vec<(Expr, Vec<((String, usize), Vec<TypeVar>)>, Vec<TypeVar>)>,
+    /// The head of every LETPAST, in the pre-order of `LetPastHeads`: `infer`
+    /// visits the operands of a node in `Expr::children` order.
+    let_pasts: Vec<Vec<TypeVar>>,
 }
 
 impl Inference<'_> {
@@ -312,19 +313,13 @@ impl Inference<'_> {
             // types.rs::extract_base. A head argument is the definition's
             // variable of its name.
             Expr::LetPast(name, args, alpha, beta) => {
-                let outer = outer_reads(expr, |key| scope.contains_key(key))
-                    .into_iter()
-                    .map(|key| {
-                        let columns = scope[&key].clone();
-                        (key, columns)
-                    })
-                    .collect();
                 let head: Vec<TypeVar> = args.iter().map(|_| self.variables.fresh(None)).collect();
+                // Before the LETPASTs of its definition and body.
+                self.let_pasts.push(head.clone());
                 let mut inner_scope = scope.clone();
                 inner_scope.insert((name.clone(), args.len()), head.clone());
                 let definition = self.infer(&inner_scope, alpha);
                 self.agree(&head_typed(args, &head), &definition);
-                self.let_pasts.push((expr.clone(), outer, head));
                 self.infer(&inner_scope, beta)
             }
             Expr::LetSimple(name, args, alpha, beta) => {
@@ -465,88 +460,10 @@ impl Inference<'_> {
         }
     }
 
-    /// The types a LETPAST use resolves to: those of the outer bindings it
-    /// reads, and its head's. A column nothing grounds is INT.
+    /// The types of a LETPAST head. A column nothing grounds is INT.
     fn resolved(&self, columns: &[TypeVar]) -> Vec<SigType> {
         columns.iter().map(|column| self.variables.get(*column).unwrap_or(INT)).collect()
     }
-
-    fn use_key(&self, let_past: &Expr, outer: &[((String, usize), Vec<TypeVar>)]) -> LetPastUse {
-        LetPastUse {
-            let_past: let_past.clone(),
-            outer: outer.iter().map(|(key, columns)| (key.clone(), self.resolved(columns))).collect(),
-        }
-    }
-
-    /// Equal LETPASTs that read their outer bindings with the same types are
-    /// one in the dataflow (`LetPastUse`), so their heads are one: each
-    /// column takes the type some use grounds it with, and two uses that
-    /// ground it differently are refused. Joining heads can make further
-    /// uses equal; repeated until none do.
-    fn join_equal_let_pasts(&mut self) {
-        loop {
-            let mut joined = false;
-            let mut first: HashMap<LetPastUse, Vec<TypeVar>> = HashMap::default();
-            for i in 0..self.let_pasts.len() {
-                let (let_past, outer, head) = &self.let_pasts[i];
-                let key = self.use_key(let_past, outer);
-                let head = head.clone();
-                let Some(first_head) = first.get(&key) else {
-                    first.insert(key, head);
-                    continue;
-                };
-                for (a, b) in zip(first_head.clone(), head) {
-                    if self.variables.root(a) == self.variables.root(b) {
-                        continue;
-                    }
-                    match self.variables.unify(a, b) {
-                        Ok(()) => joined = true,
-                        Err((a_type, b_type)) if self.types.refuses_conflicts => {
-                            let (name, arity) = match let_past {
-                                Expr::LetPast(name, args, _, _) => (name.clone(), args.len()),
-                                _ => unreachable!(),
-                            };
-                            panic!(
-                                "LETPAST {}/{} is used twice with the same definition and the column types {:?} and {:?}; one dataflow serves both",
-                                name, arity, a_type, b_type
-                            );
-                        }
-                        Err(_) => {}
-                    }
-                }
-            }
-            if !joined {
-                return;
-            }
-        }
-    }
-
-    fn let_past_heads(&self) -> HashMap<LetPastUse, Vec<SigType>> {
-        let mut heads = HashMap::default();
-        for (let_past, outer, head) in &self.let_pasts {
-            if let Entry::Vacant(entry) = heads.entry(self.use_key(let_past, outer)) {
-                entry.insert(self.resolved(head));
-            }
-        }
-        heads
-    }
-}
-
-/// The let-bound predicates in scope (`bound`) that `let_past` reads from
-/// outside, sorted: the base predicates of its plan with a binding's name
-/// and arity.
-fn outer_reads(let_past: &Expr, bound: impl Fn(&(String, usize)) -> bool) -> Vec<(String, usize)> {
-    let mut keys: Vec<(String, usize)> = extract_base_blue_prints(let_past.clone())
-        .into_iter()
-        .filter_map(|fact| match fact {
-            Expr::Fact(name, args) => Some((name, args.len())),
-            _ => None,
-        })
-        .filter(|key| bound(key))
-        .collect();
-    keys.sort();
-    keys.dedup();
-    keys
 }
 
 fn column_of(attrs: &[String], columns: &[TypeVar], var: &str) -> Option<TypeVar> {
@@ -686,7 +603,7 @@ mod tests {
     use crate::dataflow_constructor::evaluation_plan_generator::{
         generate_evaluation_plan, optimize_evaluation_plan,
     };
-    use crate::dataflow_constructor::type_system::TypeSystem;
+    use crate::dataflow_constructor::type_system::{LetPastHeads, TypeSystem};
     use crate::parse_formula;
     use crate::parser::formula_syntax_tree::{AggFunc, Arg};
     use crate::parser::signature_parser::SigType;
@@ -702,7 +619,6 @@ mod tests {
                 sigs.iter().map(|(name, sig)| (name.to_string(), sig.clone())),
             ),
             refuses_conflicts: true,
-            let_past_heads: HashMap::default(),
         }
     }
 
@@ -711,32 +627,34 @@ mod tests {
     }
 
     /// Types the whole plan as the pre-flight does.
-    fn type_whole_plan(t: &mut TypeSystem, policy: &str) {
-        t.type_plan(&plan(policy));
+    fn type_whole_plan(t: &mut TypeSystem, policy: &str) -> LetPastHeads {
+        t.type_plan(&plan(policy))
     }
 
-    type OuterTypes = Vec<((String, usize), Vec<SigType>)>;
+    /// The names of the LETPASTs in `plan`, in the pre-order of
+    /// `LetPastHeads`.
+    fn let_past_names(plan: &Expr) -> Vec<String> {
+        let own = match plan {
+            Expr::LetPast(name, ..) => vec![name.clone()],
+            _ => vec![],
+        };
+        own.into_iter().chain(plan.children().into_iter().flat_map(let_past_names)).collect()
+    }
 
-    /// The heads the last typing gave the LETPASTs named `name`, each with
-    /// the types of the outer bindings it reads, and the LETPAST itself.
-    fn heads(t: &TypeSystem, name: &str) -> Vec<(OuterTypes, Vec<SigType>, Expr)> {
-        let mut heads: Vec<_> = t
-            .let_past_heads
-            .iter()
-            .filter(|(key, _)| matches!(&key.let_past, Expr::LetPast(n, ..) if n == name))
-            .map(|(key, head)| (key.outer.clone(), head.clone(), key.let_past.clone()))
-            .collect();
-        heads.sort_by_key(|(outer, head, _)| format!("{:?} {:?}", outer, head));
-        heads
+    /// The heads of the LETPASTs named `name` of `policy`, in pre-order.
+    fn heads(t: &mut TypeSystem, policy: &str, name: &str) -> Vec<Vec<SigType>> {
+        let LetPastHeads(heads) = type_whole_plan(t, policy);
+        let names = let_past_names(&plan(policy));
+        assert_eq!(names.len(), heads.len(), "{}", policy);
+        names.into_iter().zip(heads).filter(|(n, _)| n == name).map(|(_, head)| head).collect()
     }
 
     /// The head types of the one LETPAST named `name` of `policy`, typed on
     /// the plan the dataflow constructor lowers.
     fn head_types(t: &mut TypeSystem, policy: &str, name: &str) -> Vec<SigType> {
-        type_whole_plan(t, policy);
-        let mut heads = heads(t, name);
+        let mut heads = heads(t, policy, name);
         assert_eq!(heads.len(), 1, "{}", policy);
-        heads.remove(0).1
+        heads.remove(0)
     }
 
     #[test]
@@ -761,8 +679,7 @@ mod tests {
         );
 
         let let_past = Expr::LetPast(p_name, p_arg, Box::new(alpha), Box::new(p_fact));
-        t.type_plan(&let_past);
-        let x = t.let_past_head(&let_past, &HashMap::default());
+        let x = t.type_plan(&let_past).own();
         assert_eq!(x, vec![STRING, INT]);
     }
 
@@ -785,8 +702,7 @@ mod tests {
         let r_fact = Fact("R".to_string(), r_args.clone());
 
         let let_past = Expr::LetPast("R".to_string(), r_args, Box::new(alpha), Box::new(r_fact));
-        t.type_plan(&let_past);
-        let x = t.let_past_head(&let_past, &HashMap::default());
+        let x = t.type_plan(&let_past).own();
         assert_eq!(x, vec![STRING]);
     }
 
@@ -832,20 +748,13 @@ mod tests {
     }
 
     // A LET alias of a base predicate is typed from its binding, never looked
-    // up in the signature (which does not know it), and the LETPAST is found
-    // with the alias's types, as a worker's `let_map` has them.
+    // up in the signature (which does not know it).
     #[test]
     fn let_bound_predicate_in_scope() {
         let mut t = type_system(&[("dep", vec![STRING, INT])]);
         let policy =
             "LET q(u,a) = dep(u,a) IN LETPAST r(u,a) = q(u,a) OR (PREVIOUS [0,*) r(u,a)) IN r(u,a)";
-        type_whole_plan(&mut t, policy);
-        let (outer, head, let_past) = heads(&t, "r").remove(0);
-        let q = (("q".to_string(), 2), vec![STRING, INT]);
-        assert_eq!(outer, vec![q.clone()]);
-        assert_eq!(head, vec![STRING, INT]);
-        let bindings = HashMap::from_iter([q]);
-        assert_eq!(t.let_past_head(&let_past, &bindings), vec![STRING, INT]);
+        assert_eq!(head_types(&mut t, policy, "r"), vec![STRING, INT]);
     }
 
     // A column nothing grounds is INT, like the signature-less type system,
@@ -865,21 +774,13 @@ mod tests {
         assert_eq!(head_types(&mut t, policy, "r"), vec![STRING]);
     }
 
-    // The inner definition's anti-join grounds the outer recursion's column,
-    // and the inner LETPAST is found with that type for the outer binding.
+    // The inner definition's anti-join grounds the outer recursion's column.
     #[test]
     fn nested_definition_over_an_ungrounded_column() {
         let mut t = type_system(&[("S", vec![STRING])]);
-        type_whole_plan(
-            &mut t,
-            "LETPAST r(u) = PREVIOUS [0,*) r(u) IN (LETPAST q(v) = S(v) OR ((PREVIOUS [0,*) q(v)) AND NOT r(v)) IN q(v))",
-        );
-        assert_eq!(heads(&t, "r")[0].1, vec![STRING]);
-        let (outer, head, let_past) = heads(&t, "q").remove(0);
-        let r = (("r".to_string(), 1), vec![STRING]);
-        assert_eq!(outer, vec![r.clone()]);
-        assert_eq!(head, vec![STRING]);
-        assert_eq!(t.let_past_head(&let_past, &HashMap::from_iter([r])), vec![STRING]);
+        let policy = "LETPAST r(u) = PREVIOUS [0,*) r(u) IN (LETPAST q(v) = S(v) OR ((PREVIOUS [0,*) q(v)) AND NOT r(v)) IN q(v))";
+        assert_eq!(head_types(&mut t, policy, "r"), vec![STRING]);
+        assert_eq!(head_types(&mut t, policy, "q"), vec![STRING]);
     }
 
     // y is grounded only through the recursion with swapped arguments.
@@ -954,45 +855,65 @@ mod tests {
         );
     }
 
-    // Equal LETPASTs that read differently typed bindings are two in the
-    // dataflow, each with its own head.
+    // Equal LETPASTs that read differently typed bindings have the heads of
+    // their bindings.
     #[test]
     fn equal_let_pasts_over_different_bindings_are_typed_apart() {
         let mut t = type_system(&[("I", vec![INT]), ("S", vec![STRING])]);
         let let_past = "LETPAST r(x) = q(x) OR (PREVIOUS [0,*) r(x)) IN EXISTS x. r(x)";
-        type_whole_plan(
-            &mut t,
-            &format!("(LET q(x) = I(x) IN ({let_past})) AND (LET q(x) = S(x) IN ({let_past}))"),
-        );
-        let heads: Vec<_> = heads(&t, "r").into_iter().map(|(outer, head, _)| (outer, head)).collect();
-        let q = |sig: SigType| vec![(("q".to_string(), 1), vec![sig])];
-        assert_eq!(heads, vec![(q(INT), vec![INT]), (q(STRING), vec![STRING])]);
+        let policy = format!("(LET q(x) = I(x) IN ({let_past})) AND (LET q(x) = S(x) IN ({let_past}))");
+        assert_eq!(heads(&mut t, &policy, "r"), vec![vec![INT], vec![STRING]]);
     }
 
-    // Equal LETPASTs that read no binding from outside are one stream in the
-    // dataflow: a column one of them grounds is grounded for both.
+    // Each occurrence of equal LETPASTs takes the type the formula around it
+    // gives it, as in VeriMon, whether or not it reads a binding from outside.
     #[test]
-    fn equal_let_pasts_share_their_head() {
-        let mut t = type_system(&[("S", vec![STRING])]);
-        let let_past = "LETPAST r(u) = PREVIOUS [0,*) r(u) IN r(u)";
-        type_whole_plan(
-            &mut t,
-            &format!("(EXISTS u. (({let_past}) AND S(u))) AND (EXISTS u. {let_past})"),
-        );
-        let heads: Vec<_> = heads(&t, "r").into_iter().map(|(_, head, _)| head).collect();
-        assert_eq!(heads, vec![vec![STRING]]);
+    fn equal_let_pasts_are_typed_apart() {
+        let sigs = [("F", vec![FLOAT]), ("I", vec![INT]), ("S", vec![STRING])];
+        let no_base = "LETPAST r(u) = PREVIOUS [0,*) r(u) IN r(u)";
+        let sum = "LETPAST r(s) = s <- SUM x (PREVIOUS [0,*) r(x)) IN r(s)";
+        let reads_q = "LETPAST r(s) = s <- SUM x (PREVIOUS [0,*) r(x)) IN (r(s) AND (EXISTS y. q(y)))";
+        for (policy, expected) in [
+            (
+                format!("(EXISTS u. (({no_base}) AND S(u))) AND (EXISTS u. {no_base})"),
+                vec![vec![STRING], vec![INT]],
+            ),
+            (
+                format!("(EXISTS s. (({sum}) AND F(s))) AND (EXISTS s. (({sum}) AND I(s)))"),
+                vec![vec![FLOAT], vec![INT]],
+            ),
+            (
+                format!("(EXISTS s. ((ONCE [0,*) ({sum})) AND F(s))) AND (EXISTS s. ((ONCE [0,*) ({sum})) AND I(s)))"),
+                vec![vec![FLOAT], vec![INT]],
+            ),
+            (
+                format!("LET q(x) = I(x) IN ((EXISTS s. (({reads_q}) AND F(s))) AND (EXISTS s. (({reads_q}) AND I(s))))"),
+                vec![vec![FLOAT], vec![INT]],
+            ),
+        ] {
+            let mut t = type_system(&sigs);
+            assert_eq!(heads(&mut t, &policy, "r"), expected, "{}", policy);
+        }
     }
 
-    // Two of them grounded with different types cannot share the stream.
-    // VeriMon types each on its own and accepts this formula.
+    // An operand has the heads of the LETPASTs inside it; a LETPAST's own
+    // head comes before those of its definition and its body.
     #[test]
-    #[should_panic(expected = "is used twice with the same definition")]
-    fn equal_let_pasts_grounded_differently_are_refused() {
-        let mut t = type_system(&[("F", vec![FLOAT]), ("I", vec![INT])]);
-        let let_past = "LETPAST r(s) = s <- SUM x (PREVIOUS [0,*) r(x)) IN r(s)";
-        type_whole_plan(
-            &mut t,
-            &format!("(EXISTS s. (({let_past}) AND F(s))) AND (EXISTS s. (({let_past}) AND I(s)))"),
+    fn operands_have_the_heads_of_their_let_pasts() {
+        let mut t = type_system(&[("F", vec![FLOAT]), ("I", vec![INT]), ("S", vec![STRING])]);
+        let sum = "LETPAST r(s) = s <- SUM x (PREVIOUS [0,*) r(x)) IN r(s)";
+        let policy = format!("(EXISTS s. (({sum}) AND F(s))) AND (EXISTS s. ((ONCE [0,*) ({sum})) AND I(s)))");
+        let joined = plan(&policy);
+        let operands = type_whole_plan(&mut t, &policy).of_operands(&joined);
+        assert_eq!(operands, vec![LetPastHeads(vec![vec![FLOAT]]), LetPastHeads(vec![vec![INT]])]);
+
+        let policy = "LETPAST r(u) = PREVIOUS [0,*) r(u) IN (LETPAST q(v) = S(v) OR ((PREVIOUS [0,*) q(v)) AND NOT r(v)) IN q(v))";
+        let outer = plan(policy);
+        let heads = type_whole_plan(&mut t, policy);
+        assert_eq!(heads.own(), vec![STRING]);
+        assert_eq!(
+            heads.of_operands(&outer),
+            vec![LetPastHeads::default(), LetPastHeads(vec![vec![STRING]])]
         );
     }
 

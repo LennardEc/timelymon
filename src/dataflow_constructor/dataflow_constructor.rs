@@ -32,7 +32,7 @@ use crate::dataflow_constructor::evaluation_plan_generator::Expr::*;
 use crate::dataflow_constructor::evaluation_plan_generator::*;
 use crate::dataflow_constructor::type_system::{
     aggregation_result_type, constant_to_type, fit_sig_args, get_reordered_signature,
-    merge_signature, TypeSystem,
+    merge_signature, LetPastHeads, TypeSystem,
 };
 use crate::operators::aggregation::aggregation::{
     get_group_by_indices, get_term_index, AggregationOperators,
@@ -73,11 +73,12 @@ pub type MonitorReturn<'scope, T> = (Vec<String>, MonitorStream<'scope, T>);
 
 struct DataflowConstructor<'scope> {
     data_stream: DataStream<'scope, TDataTime>,
-    stream_map: HashMap<Expr, (Vec<SigType>, Vec<String>, MonitorStream<'scope, TDataTime>)>,
+    /// The sub-plans built so far, by plan and the heads of its LETPASTs:
+    /// equal sub-plans that the formula types differently are built apart.
+    stream_map: HashMap<(Expr, LetPastHeads), (Vec<SigType>, Vec<String>, MonitorStream<'scope, TDataTime>)>,
     time_stream: Stream<'scope, TDataTime, Vec<usize>>,
     broadcast_time_stream: Option<Stream<'scope, TDataTime, Vec<usize>>>,
     expr_to_base: HashMap<Expr, (Vec<SigType>, MonitorStream<'scope, TDataTime>)>,
-    type_system: TypeSystem,
     /// Covering status of the bindings currently in scope, mirroring
     /// `let_map`'s install/shadow/restore exactly. `subtree_is_covering`
     /// resolves ENCLOSING bindings through this (bindings inside the checked
@@ -251,7 +252,7 @@ pub fn create_dataflow<'scope, T: Timestamp>(
     let blue_prints = extract_base_blue_prints(optimized_plan.clone());
     let mut type_system = TypeSystem::build_type_system(options.get_signature_file());
     let infused_signature = type_system.infuse_signature(blue_prints);
-    type_system.type_plan(&optimized_plan);
+    let heads = type_system.type_plan(&optimized_plan);
     let sent_once = facts_sent_once(&optimized_plan);
     let mapping = SourceBase::source_base(data_stream.clone(), infused_signature, &sent_once);
 
@@ -261,15 +262,14 @@ pub fn create_dataflow<'scope, T: Timestamp>(
         time_stream,
         broadcast_time_stream: None,
         expr_to_base: mapping,
-        type_system,
         covering_map: HashMap::default(),
         letpast_guards: HashMap::default(),
         tp_eq_ts: options.tp_eq_ts(),
     };
-    dataflow_constructor.create_stream(optimized_plan.clone(), options.clone());
+    dataflow_constructor.create_stream(optimized_plan.clone(), &heads, options.clone());
 
-    if dataflow_constructor.stream_exists(optimized_plan.clone()) {
-        let (_, tmp_str, tmp_stream) = dataflow_constructor.get_stream(optimized_plan.clone());
+    if dataflow_constructor.stream_exists(optimized_plan.clone(), &heads) {
+        let (_, tmp_str, tmp_stream) = dataflow_constructor.get_stream(optimized_plan.clone(), &heads);
         (tmp_str.clone(), tmp_stream.sink_costume(options))
     } else {
         panic!("Error - output stream missing");
@@ -297,8 +297,8 @@ fn assert_standalone_equality(var: &str, arg: &Arg, bin_op: &str) {
 }
 
 impl<'a, 'scope> DataflowConstructor<'scope> {
-    fn create_stream(&mut self, plan: Expr, options: OperatorOptions) {
-        self.create_stream_from_evaluation_plan(plan, options, &mut HashMap::default());
+    fn create_stream(&mut self, plan: Expr, heads: &LetPastHeads, options: OperatorOptions) {
+        self.create_stream_from_evaluation_plan(plan, heads, options, &mut HashMap::default());
     }
 
     // Broadcast the time stream across the worker mesh once; every consumer
@@ -404,7 +404,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
         // True holds the empty nullary tuple at every existing time-point.
         let output = self.range_leaf("True Stream", Vec::new());
         self.stream_map
-            .insert(FULL, (vec![], vec![], output.clone()));
+            .insert((FULL, LetPastHeads::default()), (vec![], vec![], output.clone()));
         (vec![], vec![], output)
     }
 
@@ -422,7 +422,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
         let f_vars = vec![f.clone()];
         let val_sig = vec![val_type];
         self.stream_map
-            .insert(plan, (val_sig.clone(), f_vars.clone(), output.clone()));
+            .insert((plan, LetPastHeads::default()), (val_sig.clone(), f_vars.clone(), output.clone()));
         (val_sig, f_vars, output)
     }
 
@@ -443,22 +443,25 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
             },
         );
         self.stream_map
-            .insert(EMPTY, (vec![], vec![], output.clone()));
+            .insert((EMPTY, LetPastHeads::default()), (vec![], vec![], output.clone()));
         (vec![], vec![], output)
     }
 
+    /// The stream of `plan`, whose LETPASTs have the head column types
+    /// `heads` (`TypeSystem::type_plan`).
     fn create_stream_from_evaluation_plan(
         &mut self,
         plan: Expr,
+        heads: &LetPastHeads,
         options: OperatorOptions,
         let_map: &mut HashMap<(String, usize), (Vec<SigType>, MonitorStream<'scope, TDataTime>)>,
     ) -> InternalReturn<'scope, TDataTime> {
-        if !plan.is_fact()
-            && !mentions_let_bound_fact(&plan, let_map)
-            && self.stream_map.contains_key(&plan)
-        {
-            return self.stream_map.get(&plan).unwrap().clone();
+        if !plan.is_fact() && !mentions_let_bound_fact(&plan, let_map) {
+            if let Some(built) = self.stream_map.get(&(plan.clone(), heads.clone())) {
+                return built.clone();
+            }
         }
+        let operands = heads.of_operands(&plan);
         // tp = ts: does this node's consumer discard its verdicts at time
         // points no fact names (see `domain_cut`)? The operands are judged
         // afresh: `cut1` / `cut2` for the arms that pass a cut on, none for
@@ -487,13 +490,8 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                 let (handle, stream) = scope.feedback(crate::types::TpOffset::By(0));
 
                 // The head's column types are those the typing of the whole
-                // plan gave this LETPAST, told apart from an equal one by the
-                // types of the bindings visible here.
-                let bindings = let_map
-                    .iter()
-                    .map(|(key, (sig, _))| (key.clone(), sig.clone()))
-                    .collect::<HashMap<(String, usize), Vec<SigType>>>();
-                let inferred_alpha_sig = self.type_system.let_past_head(&plan, &bindings);
+                // plan gave this occurrence.
+                let inferred_alpha_sig = heads.own();
 
                 // MFOTL scope: the binding is visible only inside this Let
                 // (alpha, recursively, and the IN body). Remember any shadowed
@@ -526,7 +524,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                 new_options.set_lookup(options.lookup().in_trace());
 
                 let (alpha_sig, alpha_attrs, alpha_stream) =
-                    self.create_stream_from_evaluation_plan(*alpha.clone(), new_options.clone(), let_map);
+                    self.create_stream_from_evaluation_plan(*alpha.clone(), &operands[0], new_options.clone(), let_map);
                 // In BETA the name reads `ordered_alpha`, the definition's
                 // output, not the feedback stream: it is on no loop of its own,
                 // but on an enclosing definition's loop when this definition
@@ -549,6 +547,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
 
                 let (sig, beta_attrs, beta_stream) = self.create_stream_from_evaluation_plan(
                     *beta.clone(),
+                    &operands[1],
                     options.clone(),
                     let_map,
                 );
@@ -576,6 +575,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                 // the name still refers to the outer scope (non-recursive Let).
                 let (sig, alpha_attrs, alpha_stream) = self.create_stream_from_evaluation_plan(
                     *alpha.clone(),
+                    &operands[0],
                     options.clone(),
                     let_map,
                 );
@@ -622,7 +622,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                 let shadowed = let_map.insert(let_key.clone(), (reorder_alpha_sig, ordered_alpha));
                 let shadowed_covering = self.covering_map.insert(let_key.clone(), alpha_covering);
                 let result =
-                    self.create_stream_from_evaluation_plan(*beta.clone(), options.clone(), let_map);
+                    self.create_stream_from_evaluation_plan(*beta.clone(), &operands[1], options.clone(), let_map);
                 self.set_letpast_guards(&let_key, shadowed_guards);
                 match shadowed {
                     Some(outer) => {
@@ -671,8 +671,8 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                 }
             }
             Join(e1, e2) => {
-                if let Some(out) = self.lazy_neg_since_join(&e1, &e2, &options, let_map) {
-                    return self.memoized(plan, out, cut, let_map);
+                if let Some(out) = self.lazy_neg_since_join(&e1, &e2, &operands, &options, let_map) {
+                    return self.memoized(plan, heads, out, cut, let_map);
                 }
                 // Per INPUT, not per side: either operand can carry the LETPAST
                 // feedback. A cross product inside the cycle needs the domain
@@ -681,11 +681,13 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                 let cp_in_cycle = !options.cycle_ports().on_cycle().is_empty();
                 let (sig, at, lhs) = self.create_stream_from_evaluation_plan(
                     *e1.clone(),
+                    &operands[0],
                     options.with_domain_cut(cut1),
                     let_map,
                 );
                 let (sig1, at1, rhs) = self.create_stream_from_evaluation_plan(
                     *e2.clone(),
+                    &operands[1],
                     options.with_domain_cut(cut2),
                     let_map,
                 );
@@ -755,11 +757,13 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
             UnionJoin(e1, e2) => {
                 let (sig, at, lhs) = self.create_stream_from_evaluation_plan(
                     *e1.clone(),
+                    &operands[0],
                     options.with_domain_cut(cut1),
                     let_map,
                 );
                 let (_, at1, rhs) = self.create_stream_from_evaluation_plan(
                     *e2.clone(),
+                    &operands[1],
                     options.with_domain_cut(cut2),
                     let_map,
                 );
@@ -824,11 +828,13 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
 
                 let (sig, at, lhs) = self.create_stream_from_evaluation_plan(
                     *e1.clone(),
+                    &operands[0],
                     options.with_domain_cut(cut1),
                     let_map,
                 );
                 let (_, at1, rhs) = self.create_stream_from_evaluation_plan(
                     *e2.clone(),
+                    &operands[1],
                     options.with_domain_cut(cut2),
                     let_map,
                 );
@@ -850,7 +856,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
             }
             Next(e1, interval) => {
                 let (sig, at, stream) =
-                    self.create_stream_from_evaluation_plan(*e1.clone(), options.clone(), let_map);
+                    self.create_stream_from_evaluation_plan(*e1.clone(), &operands[0], options.clone(), let_map);
                 (
                     sig,
                     at.clone(),
@@ -862,7 +868,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
             }
             Prev(e1, interval) => {
                 let (sig, at, stream) =
-                    self.create_stream_from_evaluation_plan(*e1.clone(), options.clone(), let_map);
+                    self.create_stream_from_evaluation_plan(*e1.clone(), &operands[0], options.clone(), let_map);
                 (
                     sig,
                     at.clone(),
@@ -879,7 +885,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
             }
             Once(e1, interval) => {
                 let (sig, at, stream) =
-                    self.create_stream_from_evaluation_plan(*e1.clone(), options.clone(), let_map);
+                    self.create_stream_from_evaluation_plan(*e1.clone(), &operands[0], options.clone(), let_map);
                 // A bounded window reads its timestamps by arithmetic when the
                 // plan answers that way, else in the trace; an unbounded one
                 // reads them in the trace (`once`).
@@ -902,7 +908,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
             }
             Eventually(e1, interval) => {
                 let (sig, at, stream) =
-                    self.create_stream_from_evaluation_plan(*e1.clone(), options.clone(), let_map);
+                    self.create_stream_from_evaluation_plan(*e1.clone(), &operands[0], options.clone(), let_map);
                 (
                     sig,
                     at.clone(),
@@ -914,9 +920,9 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
             }
             Since(e1, e2, interval) => {
                 let (_, at, alpha_stream) =
-                    self.create_stream_from_evaluation_plan(*e1.clone(), options.clone(), let_map);
+                    self.create_stream_from_evaluation_plan(*e1.clone(), &operands[0], options.clone(), let_map);
                 let (sig1, at1, beta_stream) =
-                    self.create_stream_from_evaluation_plan(*e2.clone(), options.clone(), let_map);
+                    self.create_stream_from_evaluation_plan(*e2.clone(), &operands[1], options.clone(), let_map);
                 let (attrs, stream) = alpha_stream
                     .distribute(LHS, Temporal, DistributeOperatorType::Other, &at, &at1)
                     .since(
@@ -931,9 +937,9 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
             }
             Until(e1, e2, interval) => {
                 let (_, at, lhs) =
-                    self.create_stream_from_evaluation_plan(*e1.clone(), options.clone(), let_map);
+                    self.create_stream_from_evaluation_plan(*e1.clone(), &operands[0], options.clone(), let_map);
                 let (sig, at1, rhs) =
-                    self.create_stream_from_evaluation_plan(*e2.clone(), options.clone(), let_map);
+                    self.create_stream_from_evaluation_plan(*e2.clone(), &operands[1], options.clone(), let_map);
                 let (attrs, stream) = lhs
                     .distribute(LHS, Temporal, DistributeOperatorType::Other, &at, &at1)
                     .until(
@@ -948,9 +954,9 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
             }
             NegSince(e1, e2, interval) => {
                 let (_, at, lhs) =
-                    self.create_stream_from_evaluation_plan(*e1.clone(), options.clone(), let_map);
+                    self.create_stream_from_evaluation_plan(*e1.clone(), &operands[0], options.clone(), let_map);
                 let (sig, at1, rhs) =
-                    self.create_stream_from_evaluation_plan(*e2.clone(), options.clone(), let_map);
+                    self.create_stream_from_evaluation_plan(*e2.clone(), &operands[1], options.clone(), let_map);
                 let (attrs, stream) = lhs
                     .distribute(LHS, Temporal, DistributeOperatorType::Other, &at, &at1)
                     .neg_since(
@@ -971,9 +977,9 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
             }
             NegUntil(e1, e2, interval) => {
                 let (_, at, lhs) =
-                    self.create_stream_from_evaluation_plan(*e1.clone(), options.clone(), let_map);
+                    self.create_stream_from_evaluation_plan(*e1.clone(), &operands[0], options.clone(), let_map);
                 let (sig, at1, rhs) =
-                    self.create_stream_from_evaluation_plan(*e2.clone(), options.clone(), let_map);
+                    self.create_stream_from_evaluation_plan(*e2.clone(), &operands[1], options.clone(), let_map);
                 let (attrs, stream) = lhs
                     .distribute(LHS, Temporal, DistributeOperatorType::Other, &at, &at1)
                     .neg_until(
@@ -989,6 +995,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
             Project(vars, expr) => {
                 let (sig, at, stream) = self.create_stream_from_evaluation_plan(
                     *expr.clone(),
+                    &operands[0],
                     options.with_domain_cut(cut1),
                     let_map,
                 );
@@ -1003,6 +1010,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
             ExtendVar(var1, var2, expr) => {
                 let (mut sig, at, stream) = self.create_stream_from_evaluation_plan(
                     *expr.clone(),
+                    &operands[0],
                     options.with_domain_cut(cut1),
                     let_map,
                 );
@@ -1017,6 +1025,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
             ExtendVal(name, arg, expr) => {
                 let (mut sig, at, stream) = self.create_stream_from_evaluation_plan(
                     *expr.clone(),
+                    &operands[0],
                     options.with_domain_cut(cut1),
                     let_map,
                 );
@@ -1027,6 +1036,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
             Filter(var, val, expr, bin_op) => {
                 let (sig, at, stream) = self.create_stream_from_evaluation_plan(
                     *expr.clone(),
+                    &operands[0],
                     options.with_domain_cut(cut1),
                     let_map,
                 );
@@ -1036,6 +1046,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
             NegFilter(var, val, expr) => {
                 let (sig, at, stream) = self.create_stream_from_evaluation_plan(
                     *expr.clone(),
+                    &operands[0],
                     options.with_domain_cut(cut1),
                     let_map,
                 );
@@ -1043,14 +1054,15 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                 (sig, at, stream)
             }
             Aggregation(result_var, agg_f, term_var, group_by, sub_f) => {
-                if let Some(out) = self.neg_since_agg(&result_var, agg_f, &term_var, &group_by, &sub_f, &options, let_map) {
-                    return self.memoized(plan, out, cut, let_map);
+                if let Some(out) = self.neg_since_agg(&result_var, agg_f, &term_var, &group_by, &sub_f, &operands[0], &options, let_map) {
+                    return self.memoized(plan, heads, out, cut, let_map);
                 }
-                if let Some(out) = self.neg_until_agg(&result_var, agg_f, &term_var, &group_by, &sub_f, &options, let_map) {
-                    return self.memoized(plan, out, cut, let_map);
+                if let Some(out) = self.neg_until_agg(&result_var, agg_f, &term_var, &group_by, &sub_f, &operands[0], &options, let_map) {
+                    return self.memoized(plan, heads, out, cut, let_map);
                 }
                 let (sig, attrs, stream) = self.create_stream_from_evaluation_plan(
                     *sub_f.clone(),
+                    &operands[0],
                     options.clone(),
                     let_map,
                 );
@@ -1088,7 +1100,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
             }
             OnceAgg(result_var, agg_f, term_var, group_by, lhs, interval) => {
                 let (sig, attrs, stream) =
-                    self.create_stream_from_evaluation_plan(*lhs.clone(), options.clone(), let_map);
+                    self.create_stream_from_evaluation_plan(*lhs.clone(), &operands[0], options.clone(), let_map);
                 let term_index = get_term_index(&attrs, term_var.clone()).unwrap();
                 let group_by_indices = get_group_by_indices(&attrs, &group_by);
                 let mut new_sig = split_keys(sig.clone(), &group_by_indices).0;
@@ -1111,7 +1123,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
             }
             EventuallyAgg(result_var, agg_f, term_var, group_by, lhs, interval) => {
                 let (sig, attrs, stream) =
-                    self.create_stream_from_evaluation_plan(*lhs.clone(), options.clone(), let_map);
+                    self.create_stream_from_evaluation_plan(*lhs.clone(), &operands[0], options.clone(), let_map);
                 let term_index = get_term_index(&attrs, term_var.clone()).unwrap();
                 let group_by_indices = get_group_by_indices(&attrs, &group_by);
                 let mut new_sig = split_keys(sig.clone(), &group_by_indices).0;
@@ -1132,9 +1144,9 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
             }
             SinceAgg(result_var, agg_f, term_var, group_by, lhs, rhs, interval) => {
                 let (_, lhs_attrs, lhs_stream) =
-                    self.create_stream_from_evaluation_plan(*lhs.clone(), options.clone(), let_map);
+                    self.create_stream_from_evaluation_plan(*lhs.clone(), &operands[0], options.clone(), let_map);
                 let (sig, rhs_attrs, rhs_stream) =
-                    self.create_stream_from_evaluation_plan(*rhs.clone(), options.clone(), let_map);
+                    self.create_stream_from_evaluation_plan(*rhs.clone(), &operands[1], options.clone(), let_map);
 
                 let term_index = get_term_index(&rhs_attrs, term_var.clone()).unwrap();
                 let group_by_indices = get_group_by_indices(&rhs_attrs, &group_by);
@@ -1161,9 +1173,9 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
             }
             UntilAgg(result_var, agg_f, term_var, group_by, lhs, rhs, interval) => {
                 let (_, lhs_attrs, lhs_stream) =
-                    self.create_stream_from_evaluation_plan(*lhs.clone(), options.clone(), let_map);
+                    self.create_stream_from_evaluation_plan(*lhs.clone(), &operands[0], options.clone(), let_map);
                 let (sig, rhs_attrs, rhs_stream) =
-                    self.create_stream_from_evaluation_plan(*rhs.clone(), options.clone(), let_map);
+                    self.create_stream_from_evaluation_plan(*rhs.clone(), &operands[1], options.clone(), let_map);
 
                 let term_index = get_term_index(&rhs_attrs, term_var.clone()).unwrap();
                 let group_by_indices = get_group_by_indices(&rhs_attrs, &group_by);
@@ -1196,9 +1208,9 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
             }*/
             TemporalConnectiveJoin(lhs_op, rhs_op, lhs, rhs) => {
                 let (sig, at, lhs_stream) =
-                    self.create_stream_from_evaluation_plan(*lhs, options.clone(), let_map);
+                    self.create_stream_from_evaluation_plan(*lhs, &operands[0], options.clone(), let_map);
                 let (sig1, at1, rhs_stream) =
-                    self.create_stream_from_evaluation_plan(*rhs, options.clone(), let_map);
+                    self.create_stream_from_evaluation_plan(*rhs, &operands[1], options.clone(), let_map);
 
                 let new_sig = merge_signature(at.clone(), sig.clone(), at1.clone(), sig1.clone());
                 let (new_attrs, new_stream) = if at == at1 {
@@ -1241,9 +1253,9 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
             }
             TemporalConnectiveUnion(lhs_op, rhs_op, lhs, rhs) => {
                 let (sig, at, lhs_stream) =
-                    self.create_stream_from_evaluation_plan(*lhs, options.clone(), let_map);
+                    self.create_stream_from_evaluation_plan(*lhs, &operands[0], options.clone(), let_map);
                 let (sig1, at1, rhs_stream) =
-                    self.create_stream_from_evaluation_plan(*rhs, options.clone(), let_map);
+                    self.create_stream_from_evaluation_plan(*rhs, &operands[1], options.clone(), let_map);
 
                 let new_sig = merge_signature(at.clone(), sig.clone(), at1.clone(), sig1.clone());
                 let (new_attrs, new_stream) = lhs_stream
@@ -1267,9 +1279,9 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
             }
             TemporalConnectiveAntiJoin(lhs_op, rhs_op, lhs, rhs) => {
                 let (sig, at, lhs_stream) =
-                    self.create_stream_from_evaluation_plan(*lhs, options.clone(), let_map);
+                    self.create_stream_from_evaluation_plan(*lhs, &operands[0], options.clone(), let_map);
                 let (sig1, at1, rhs_stream) =
-                    self.create_stream_from_evaluation_plan(*rhs, options.clone(), let_map);
+                    self.create_stream_from_evaluation_plan(*rhs, &operands[1], options.clone(), let_map);
 
                 let new_sig = merge_signature(at.clone(), sig.clone(), at1.clone(), sig1.clone());
                 let (new_attrs, new_stream) = lhs_stream
@@ -1297,12 +1309,13 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
             _ => panic!("Evaluation operator not recognised: {:?}", plan),
         };
 
-        self.memoized(plan, out, cut, let_map)
+        self.memoized(plan, heads, out, cut, let_map)
     }
 
     fn memoized(
         &mut self,
         plan: Expr,
+        heads: &LetPastHeads,
         out: InternalReturn<'scope, TDataTime>,
         cut: bool,
         let_map: &HashMap<(String, usize), (Vec<SigType>, MonitorStream<'scope, TDataTime>)>,
@@ -1310,7 +1323,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
         // A subformula built under a cut may hold outside the time domain, so it
         // is not shared with an occurrence whose verdicts there are kept.
         if !mentions_let_bound_fact(&plan, let_map) && !cut {
-            self.stream_map.insert(plan, out.clone());
+            self.stream_map.insert((plan, heads.clone()), out.clone());
         }
         out
     }
@@ -1330,6 +1343,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
         term_var: &String,
         group_by: &Vec<String>,
         sub_f: &Expr,
+        sub_heads: &LetPastHeads,
         options: &OperatorOptions,
         let_map: &mut HashMap<(String, usize), (Vec<SigType>, MonitorStream<'scope, TDataTime>)>,
     ) -> Option<InternalReturn<'scope, TDataTime>> {
@@ -1339,10 +1353,11 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
         let NegSince(alpha_plan, beta_plan, interval) = sub_f else {
             return None;
         };
+        let operands = sub_heads.of_operands(sub_f);
         let (_, alpha_attrs, alpha_stream) =
-            self.create_stream_from_evaluation_plan(*alpha_plan.clone(), options.clone(), let_map);
+            self.create_stream_from_evaluation_plan(*alpha_plan.clone(), &operands[0], options.clone(), let_map);
         let (beta_sig, beta_attrs, beta_stream) =
-            self.create_stream_from_evaluation_plan(*beta_plan.clone(), options.clone(), let_map);
+            self.create_stream_from_evaluation_plan(*beta_plan.clone(), &operands[1], options.clone(), let_map);
         let among = |inner: &Vec<String>| inner.iter().all(|v| beta_attrs.contains(v));
         if !among(&alpha_attrs) || !among(group_by) || !beta_attrs.contains(term_var) {
             return None;
@@ -1382,6 +1397,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
         term_var: &String,
         group_by: &Vec<String>,
         sub_f: &Expr,
+        sub_heads: &LetPastHeads,
         options: &OperatorOptions,
         let_map: &mut HashMap<(String, usize), (Vec<SigType>, MonitorStream<'scope, TDataTime>)>,
     ) -> Option<InternalReturn<'scope, TDataTime>> {
@@ -1391,10 +1407,11 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
         let NegUntil(alpha_plan, beta_plan, interval) = sub_f else {
             return None;
         };
+        let operands = sub_heads.of_operands(sub_f);
         let (_, alpha_attrs, alpha_stream) =
-            self.create_stream_from_evaluation_plan(*alpha_plan.clone(), options.clone(), let_map);
+            self.create_stream_from_evaluation_plan(*alpha_plan.clone(), &operands[0], options.clone(), let_map);
         let (beta_sig, beta_attrs, beta_stream) =
-            self.create_stream_from_evaluation_plan(*beta_plan.clone(), options.clone(), let_map);
+            self.create_stream_from_evaluation_plan(*beta_plan.clone(), &operands[1], options.clone(), let_map);
         let among = |inner: &Vec<String>| inner.iter().all(|v| beta_attrs.contains(v));
         if !among(&alpha_attrs) || !among(group_by) || !beta_attrs.contains(term_var) {
             return None;
@@ -1431,6 +1448,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
         &mut self,
         e1: &Expr,
         e2: &Expr,
+        operands: &[LetPastHeads],
         options: &OperatorOptions,
         let_map: &mut HashMap<(String, usize), (Vec<SigType>, MonitorStream<'scope, TDataTime>)>,
     ) -> Option<InternalReturn<'scope, TDataTime>> {
@@ -1441,12 +1459,26 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
         if mentions_let_bound_fact(b_plan, let_map) {
             return None;
         }
+        let (b_heads, neg_since, neg_since_heads) = if b_first {
+            (&operands[0], e2, &operands[1])
+        } else {
+            (&operands[1], e1, &operands[0])
+        };
+        let neg_since_operands = neg_since_heads.of_operands(neg_since);
         let (b_sig, b_attrs, b_stream) =
-            self.create_stream_from_evaluation_plan(b_plan.clone(), options.clone(), let_map);
-        let (_, alpha_attrs, alpha_stream) =
-            self.create_stream_from_evaluation_plan(alpha_plan.clone(), options.clone(), let_map);
-        let (beta_sig, beta_attrs, beta_stream) =
-            self.create_stream_from_evaluation_plan(beta_plan.clone(), options.clone(), let_map);
+            self.create_stream_from_evaluation_plan(b_plan.clone(), b_heads, options.clone(), let_map);
+        let (_, alpha_attrs, alpha_stream) = self.create_stream_from_evaluation_plan(
+            alpha_plan.clone(),
+            &neg_since_operands[0],
+            options.clone(),
+            let_map,
+        );
+        let (beta_sig, beta_attrs, beta_stream) = self.create_stream_from_evaluation_plan(
+            beta_plan.clone(),
+            &neg_since_operands[1],
+            options.clone(),
+            let_map,
+        );
         let among = |inner: &Vec<String>, outer: &Vec<String>| inner.iter().all(|v| outer.contains(v));
         if !among(&beta_attrs, &b_attrs) || !among(&alpha_attrs, &beta_attrs) {
             return None;
@@ -1478,18 +1510,18 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
         Some((out_sig, out_attrs, stream))
     }
 
-    fn stream_exists(&self, plan: Expr) -> bool {
-        self.stream_map.contains_key(&plan)
+    fn stream_exists(&self, plan: Expr, heads: &LetPastHeads) -> bool {
+        self.stream_map.contains_key(&(plan, heads.clone()))
     }
 
-    fn get_stream(&self, plan: Expr) -> InternalReturn<'scope, TDataTime> {
-        if !self.stream_exists(plan.clone()) {
+    fn get_stream(&self, plan: Expr, heads: &LetPastHeads) -> InternalReturn<'scope, TDataTime> {
+        if !self.stream_exists(plan.clone(), heads) {
             panic!(
                 "Attempting to use an uninitialised stream for {:?}",
                 plan.clone()
             )
         }
-        self.stream_map.get(&plan.clone()).unwrap().clone()
+        self.stream_map.get(&(plan, heads.clone())).unwrap().clone()
     }
 }
 
@@ -1732,7 +1764,7 @@ fn is_non_temporal(plan: &Expr) -> bool {
 
 // A subplan that mentions a Let-bound predicate (by name+arity — the let_map
 // key) is only meaningful under the bindings active while it is built: exclude
-// such plans from the Expr-keyed `stream_map` memoization in both directions.
+// such plans from the `stream_map` memoization in both directions.
 // A lookup could resurrect a stream wired under DIFFERENT bindings (or none),
 // and an insert would leak this Let's wiring past its scope.
 // `extract_base_blue_prints` already filters occurrences bound by Lets inside

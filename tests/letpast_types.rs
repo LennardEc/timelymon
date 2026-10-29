@@ -11,9 +11,8 @@
 //! definition without a base case are typed, not a worker panic or a false
 //! refusal. A column the definition does not ground, such as an ungrouped
 //! SUM of the recursion itself, takes the type the rest of the formula gives
-//! it. Every expected verdict set here is VeriMon's on the same trace, except
-//! for one refusal that VeriMon does not share (two equal definitions grounded
-//! with two types).
+//! it, at each occurrence of the definition on its own. Every expected verdict
+//! set here is VeriMon's on the same trace.
 
 mod common;
 
@@ -231,15 +230,26 @@ fn equal_definitions_over_differently_typed_bindings_are_monitored() {
     );
 }
 
-// Two equal definitions that read no binding from outside are one stream.
-// Grounded with two types, the formula is refused, though VeriMon types
-// each on its own and accepts it.
+// Each of two equal definitions takes the type the formula around it gives
+// it, also inside an equal subformula and when both read the same binding
+// from outside. Before, the dataflow built them as one stream of one type,
+// and the formula was refused.
 #[test]
-fn equal_definitions_grounded_with_two_types_are_refused() {
-    refused(
+fn equal_definitions_grounded_with_two_types_are_monitored() {
+    let reads_q = "LETPAST r(s) = s <- SUM x (PREVIOUS [0,*) r(x)) IN (r(s) AND (EXISTS y. q(y)))";
+    for policy in [
+        format!("(EXISTS s. (({SUM_OF_ITSELF}) AND F(s))) AND (EXISTS s. (({SUM_OF_ITSELF}) AND I(s)))"),
+        format!(
+            "(EXISTS s. ((ONCE [0,*) ({SUM_OF_ITSELF})) AND F(s))) AND (EXISTS s. ((ONCE [0,*) ({SUM_OF_ITSELF})) AND I(s)))"
+        ),
+        format!("LET q(x) = I(x) IN ((EXISTS s. (({reads_q}) AND F(s))) AND (EXISTS s. (({reads_q}) AND I(s))))"),
+    ] {
+        monitored(G_SIG, G_LOG, &policy, &[(0, "()"), (2, "()")]);
+    }
+    monitored(
         G_SIG,
         G_LOG,
-        &format!("(EXISTS s. (({SUM_OF_ITSELF}) AND F(s))) AND (EXISTS s. (({SUM_OF_ITSELF}) AND I(s)))"),
-        "is used twice with the same definition",
+        &format!("(EXISTS s. (({SUM_OF_ITSELF}) AND I(s))) AND (({SUM_OF_ITSELF}) AND F(s))"),
+        &[(0, "(0.0)"), (2, "(0.0)")],
     );
 }
