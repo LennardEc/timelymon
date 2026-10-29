@@ -80,6 +80,32 @@ pub struct Stepped {
     pub read_before: Vec<(usize, String, usize)>,
 }
 
+/// One run of `policy` on the CSV `log` over the signature `sig`, both
+/// written to files of their own, one worker, `-m 1`: its exit code, its
+/// verdicts and its stderr.
+pub fn run_typed(sig: &str, log: &str, policy: &str) -> (Option<i32>, Verdicts, String) {
+    static RUNS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let run = RUNS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let dir = std::env::temp_dir().join(format!("timelymon_tests_typed_{}_{run}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (sig_path, log_path) = (dir.join("t.sig"), dir.join("t.csv"));
+    std::fs::write(&sig_path, sig).unwrap();
+    std::fs::write(&log_path, log).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_timelymon"))
+        .args([policy, log_path.to_str().unwrap(), "-s", sig_path.to_str().unwrap(), "-m", "1", "-w", "1"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let mut verdicts = Verdicts::new();
+    for line in String::from_utf8(output.stdout).unwrap().lines() {
+        let Some((valuation, tps)) = line.split_once(": Time point(s) ") else { continue };
+        if valuation != "SETTLED" {
+            verdicts.extend(time_points(tps).map(|tp| (tp, valuation.to_string())));
+        }
+    }
+    (output.status.code(), verdicts, String::from_utf8_lossy(&output.stderr).into_owned())
+}
+
 /// The time points of a `-m 1` range, `a` or `a-b`.
 fn time_points(tps: &str) -> std::ops::RangeInclusive<usize> {
     match tps.split_once('-') {

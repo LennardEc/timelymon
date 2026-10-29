@@ -192,11 +192,9 @@ pub struct ProgArgs {
 /// panic. Recognized build-time errors (unknown predicate, SUM/AVG/MED over a
 /// string column, a variable of two types, malformed signature) become a clean
 /// `Err(reason)` -> exit 2;
-/// any other panic (an operator `infer_type` does not cover, or a top-level
-/// None) is a pre-flight COVERAGE gap, not a formula error, so it returns Ok
-/// and the normal build proceeds unchanged -- a valid formula is never rejected
-/// here. Uses the non-merged optimized plan (infer_type does not type the
-/// merged-connective nodes, and the types are identical either way).
+/// any other panic is not a formula error, so it returns Ok and the normal
+/// build proceeds unchanged -- a valid formula is never rejected here. Uses the
+/// non-merged optimized plan (the types are identical either way).
 fn preflight_type_check(policy: &str, options: &OperatorOptions) -> Result<(), String> {
     let captured = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
     let sink = captured.clone();
@@ -216,11 +214,11 @@ fn preflight_type_check(policy: &str, options: &OperatorOptions) -> Result<(), S
         let plan = generate_evaluation_plan(&parse_formula(&pol));
         let optimized = optimize_evaluation_plan(plan);
         let blue_prints = extract_base_blue_prints(optimized.clone());
-        let mut type_system = TypeSystem::build_type_system(sig_file);
-        let base = type_system.infuse_signature(blue_prints);
-        let base_map: FastMap<_, _> = base.into_iter().map(|(s, e)| (e, s)).collect();
-        // Recurse the whole plan so every aggregation arm is visited.
-        let _ = type_system.infer_type(String::new(), vec![], optimized, base_map);
+        let mut type_system = TypeSystem::build_type_system(sig_file).refusing_conflicts();
+        // Checks every base predicate against the signature.
+        let _ = type_system.infuse_signature(blue_prints);
+        // Recurse the whole plan so every operator is typed.
+        let _ = type_system.infer_type(String::new(), vec![], optimized, FastMap::default());
     }));
     std::panic::set_hook(saved_hook);
     match result {
@@ -341,9 +339,8 @@ fn main() {
     // over a string column, malformed signature -- into a clean exit-2
     // diagnostic, instead of a timely-worker abort deep inside dataflow
     // construction. It deliberately rejects ONLY those known cases; any other
-    // panic (an operator infer_type does not type, a top-level None) is treated
-    // as a coverage gap and falls through to the normal build unchanged, so a
-    // valid formula is never rejected here.
+    // panic falls through to the normal build unchanged, so a valid formula is
+    // never rejected here.
     if let Err(reason) = preflight_type_check(&new_policy, &options) {
         eprintln!("error: {reason}");
         std::process::exit(2);

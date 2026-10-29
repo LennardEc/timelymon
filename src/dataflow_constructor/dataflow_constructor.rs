@@ -484,16 +484,17 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                 let scope = self.data_stream.scope();
                 let (handle, stream) = scope.feedback(crate::types::TpOffset::By(0));
 
-                let sub_base = self
-                    .expr_to_base
+                // The recursion is typed against the bindings visible here
+                // (outer LET and LETPAST predicates the definition may use).
+                let bindings = let_map
                     .iter()
-                    .map(|(expr, (x, _))| (expr.clone(), x.clone()))
-                    .collect::<HashMap<Expr, Vec<SigType>>>();
+                    .map(|(key, (sig, _))| (key.clone(), sig.clone()))
+                    .collect::<HashMap<(String, usize), Vec<SigType>>>();
                 let inferred_alpha_sig = self.type_system.infer_type(
                     pred.clone(),
                     pred_args.clone(),
                     *alpha.clone(),
-                    sub_base,
+                    bindings,
                 );
 
                 // MFOTL scope: the binding is visible only inside this Let

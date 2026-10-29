@@ -392,6 +392,221 @@ mod tests {
         test_dataflow_unordered(policy, data, times, expected);
     }
 
+    // LETPAST regression traces, one entry per time point, ts = tp. T1: two
+    // deposits; T2 adds stop events; T3 adds keep events.
+    fn letpast_t1() -> Vec<Vec<&'static str>> {
+        vec![
+            vec!["dep(1,5)"],
+            vec!["tick()"],
+            vec!["dep(1,3)"],
+            vec!["tick()"],
+            vec!["tick()"],
+            vec!["tick()"],
+            vec!["tick()"],
+        ]
+    }
+
+    fn letpast_t2() -> Vec<Vec<&'static str>> {
+        vec![
+            vec!["dep(1,5)", "stop(9,9)"],
+            vec!["tick()"],
+            vec!["dep(1,3)"],
+            vec!["stop(1,5)"],
+            vec!["tick()"],
+            vec!["tick()"],
+        ]
+    }
+
+    fn letpast_t3() -> Vec<Vec<&'static str>> {
+        vec![
+            vec!["dep(1,5)", "keep(1)"],
+            vec!["keep(1)"],
+            vec!["dep(1,3)", "keep(1)"],
+            vec!["tick()"],
+            vec!["keep(1)"],
+        ]
+    }
+
+    /// Runs `policy` on `trace` in order at 1 and 4 workers and reversed at 4
+    /// workers, and compares the exact verdict multiset (duplicates count) with
+    /// `expected`, which VeriMon gives on the same trace. A run that does not
+    /// complete within `DATAFLOW_DEADLINE` fails the test instead of hanging it.
+    fn assert_letpast(policy: &str, trace: Vec<Vec<&'static str>>, expected: &[(usize, &[i64])]) {
+        let n = trace.len();
+        let times: Vec<(usize, usize)> = (0..n).map(|tp| (tp, tp)).collect();
+        let mut expected: Vec<(usize, Valuation)> = expected
+            .iter()
+            .map(|(tp, tuple)| (*tp, tuple.iter().map(|v| Int(*v)).collect()))
+            .collect();
+        expected.sort();
+        for (workers, order) in [(1usize, in_order(n)), (4, in_order(n)), (4, reversed(n))] {
+            let (send, recv) = std::sync::mpsc::channel();
+            let (run_policy, run_trace, run_times) = (policy.to_string(), trace.clone(), times.clone());
+            let run = std::thread::spawn(move || {
+                send.send(run_dataflow_multiset(run_policy, run_trace, run_times, workers, order))
+                    .ok();
+            });
+            let res = match recv.recv_timeout(DATAFLOW_DEADLINE) {
+                Ok(res) => res,
+                // The run panicked: raise its panic here.
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    std::panic::resume_unwind(run.join().unwrap_err())
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => panic!(
+                    "{policy} at {workers} workers did not complete within {DATAFLOW_DEADLINE:?}"
+                ),
+            };
+            assert_eq!(res, expected, "{} at {} workers", policy, workers);
+        }
+    }
+
+    // A join whose partner binds only some of the recursion's columns, in
+    // both operand orders.
+    #[test]
+    fn let_past_join_partner_binds_a_subset() {
+        let expected: &[(usize, &[i64])] = &[(0, &[1, 5]), (1, &[1, 5]), (2, &[1, 3]), (2, &[1, 5])];
+        assert_letpast(
+            "LETPAST r(u,a) = dep(u,a) OR ((PREVIOUS [0,*) r(u,a)) AND keep(u)) IN r(u,a)",
+            letpast_t3(),
+            expected,
+        );
+        assert_letpast(
+            "LETPAST r(u,a) = (keep(u) AND (PREVIOUS [0,*) r(u,a))) OR dep(u,a) IN r(u,a)",
+            letpast_t3(),
+            expected,
+        );
+    }
+
+    #[test]
+    fn let_past_cross_product_and_projection_on_the_cycle() {
+        assert_letpast(
+            "LETPAST r(u,a) = dep(u,a) OR ((PREVIOUS [0,*) r(u,a)) AND tick()) IN r(u,a)",
+            letpast_t1(),
+            &[
+                (0, &[1, 5]),
+                (1, &[1, 5]),
+                (2, &[1, 3]),
+                (3, &[1, 3]),
+                (4, &[1, 3]),
+                (5, &[1, 3]),
+                (6, &[1, 3]),
+            ],
+        );
+        assert_letpast(
+            "LETPAST r(u,a) = dep(u,a) OR (EXISTS b. ((PREVIOUS [0,*) r(u,b)) AND dep(u,a))) IN r(u,a)",
+            letpast_t1(),
+            &[(0, &[1, 5]), (2, &[1, 3])],
+        );
+    }
+
+    // The definition uses a LET-bound predicate of the enclosing scope.
+    #[test]
+    fn let_past_over_a_let_alias() {
+        let mut expected: Vec<(usize, &[i64])> = vec![(0, &[1, 5]), (1, &[1, 5])];
+        for tp in 2..7 {
+            expected.push((tp, &[1, 3]));
+            expected.push((tp, &[1, 5]));
+        }
+        assert_letpast(
+            "LET q(u,a) = dep(u,a) IN LETPAST r(u,a) = q(u,a) OR (PREVIOUS [0,*) r(u,a)) IN r(u,a)",
+            letpast_t1(),
+            &expected,
+        );
+    }
+
+    #[test]
+    fn let_past_without_base_case_is_empty() {
+        assert_letpast("LETPAST r(u) = PREVIOUS [0,*) r(u) IN r(u)", letpast_t1(), &[]);
+    }
+
+    // A fused aggregation guarding the recursion (ONCE or SINCE with a > 0).
+    // With ts = tp, ONCE [1,1] is PREVIOUS: the balance of tp - 1 plus the
+    // deposit of tp - 1.
+    #[test]
+    fn let_past_fused_aggregation_guard() {
+        let expected: &[(usize, &[i64])] = &[
+            (1, &[1, 5]),
+            (2, &[1, 5]),
+            (3, &[1, 8]),
+            (4, &[1, 8]),
+            (5, &[1, 8]),
+            (6, &[1, 8]),
+        ];
+        assert_letpast(
+            "LETPAST bal(u,s) = s <- SUM a; u ONCE[1,1] (dep(u,a) OR bal(u,a)) IN bal(u,s)",
+            letpast_t1(),
+            expected,
+        );
+        assert_letpast(
+            "LETPAST bal(u,s) = s <- SUM a; u (TRUE SINCE[1,1] (dep(u,a) OR bal(u,a))) IN bal(u,s)",
+            letpast_t1(),
+            expected,
+        );
+    }
+
+    // A fused SINCE aggregation whose left operand reads the recursion behind
+    // a PREVIOUS.
+    #[test]
+    fn let_past_fused_since_aggregation_recursion_in_lhs() {
+        let mut expected: Vec<(usize, &[i64])> = vec![(0, &[1, 1]), (1, &[1, 1])];
+        for tp in 2..7 {
+            expected.push((tp, &[1, 2]));
+        }
+        assert_letpast(
+            "LETPAST c(u,n) = n <- CNT a; u ((EXISTS m. PREVIOUS [0,*) c(u,m)) SINCE [0,*) dep(u,a)) IN c(u,n)",
+            letpast_t1(),
+            &expected,
+        );
+    }
+
+    // SINCE whose left operand reads the recursion behind a PREVIOUS.
+    #[test]
+    fn let_past_since_recursion_in_lhs() {
+        assert_letpast(
+            "LETPAST r(u,a) = dep(u,a) OR ((PREVIOUS [0,*) r(u,a)) SINCE [0,3] dep(u,a)) IN r(u,a)",
+            letpast_t1(),
+            &[
+                (0, &[1, 5]),
+                (1, &[1, 5]),
+                (2, &[1, 3]),
+                (2, &[1, 5]),
+                (3, &[1, 3]),
+                (3, &[1, 5]),
+                (4, &[1, 3]),
+                (5, &[1, 3]),
+            ],
+        );
+        let mut expected: Vec<(usize, &[i64])> = vec![(0, &[1, 5]), (1, &[1, 5])];
+        for tp in 2..7 {
+            expected.push((tp, &[1, 3]));
+            expected.push((tp, &[1, 5]));
+        }
+        assert_letpast(
+            "LETPAST r(u,a) = dep(u,a) OR ((PREVIOUS [0,*) r(u,a)) SINCE [0,*) dep(u,a)) IN r(u,a)",
+            letpast_t1(),
+            &expected,
+        );
+    }
+
+    // NOT SINCE with the recursion in its right operand, the operator itself
+    // being the guard.
+    #[test]
+    fn let_past_negated_since_on_the_cycle() {
+        assert_letpast(
+            "LETPAST r(u,a) = dep(u,a) OR ((NOT stop(u,a)) SINCE [1,*) r(u,a)) IN r(u,a)",
+            letpast_t2(),
+            &[
+                (0, &[1, 5]),
+                (1, &[1, 5]),
+                (2, &[1, 3]),
+                (2, &[1, 5]),
+                (3, &[1, 3]),
+                (4, &[1, 3]),
+                (5, &[1, 3]),
+            ],
+        );
+    }
+
     #[test]
     fn let_simple_super_duper_simple() {
         let data = vec![vec!["A(4,20)", "B(20,1)"], vec!["A(4,20)", "B(20,1)"]];
