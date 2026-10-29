@@ -9,8 +9,9 @@
 //! is the highest time point the data records hold. An alpha changes no
 //! subscriber, so it cannot move its key's slot. A later beta can re-derive a
 //! position an earlier one already gave, so every verdict passes the key's
-//! dedup records first (`NotUntilDue`); an unbounded window re-derives
-//! positions back to the key's last alpha and keeps its records.
+//! dedup records first (`NotUntilDue`); a record goes once no beta can derive
+//! it again: b after it for a bounded window, up to the key's first alpha
+//! after it for an unbounded one.
 
 use std::borrow::Cow;
 use std::ops::Range;
@@ -24,7 +25,7 @@ use crate::operators::due_clean::{DueClean, HistoryCut};
 use crate::operators::due_windows::DueWindows;
 use crate::operators::framework::{Cx, DueVisits, Emitted, Family, Sink};
 use crate::operators::future_temporal::future_operators::dedup_new_ranges;
-use crate::operators::future_temporal::until_due::dedup_window;
+use crate::operators::future_temporal::until_due::{dedup_window, unbounded_dedup_window};
 use crate::operators::quantifiers::dedup_store::{AmortisedWalk, DedupStore};
 use crate::operators::skipped_sweep::SweepState;
 use crate::progress::frontiers::{InputSet, Port};
@@ -64,6 +65,8 @@ impl NotUntil {
             windows: DueWindows::new(DueClean::new(self.interval).swept(), HistoryCut::new(self.interval)),
             emitted: DedupStore::with_policy(AmortisedWalk::default()),
             b: (!self.interval.is_infinite()).then(|| self.interval.get_raw_end()),
+            rhs_key: self.rhs_key.clone(),
+            boxed: self.interval.get_start() > 0,
             membership: self.membership,
             work: 0,
             kept: 0,
@@ -75,12 +78,17 @@ impl NotUntil {
 /// (Finding 15: a later beta re-derives positions an earlier one certified,
 /// and verdicts are a set per time point). A record is dropped once its own
 /// window is settled, by a walk over all records that runs once as many
-/// intervals were added as the last one kept.
+/// records and intervals were added as the last one kept.
 pub(crate) struct NotUntilDue {
     windows: DueWindows<Option<HistoryCut>>,
     emitted: DedupStore<AmortisedWalk>,
-    /// The window's end; an unbounded window keeps its records.
+    /// The window's end; `None` for an unbounded window.
     b: Option<usize>,
+    /// The key of a beta (`NotUntil::rhs_key`): with an unbounded window a
+    /// record's window ends at an alpha of its tuple's key.
+    rhs_key: Projection,
+    /// The window starts above 0: a record's window takes in timestamp boxes.
+    boxed: bool,
     /// The membership mode: the windows and the records stay unused, and a
     /// sweep drops the keys left with nothing once the work since the last
     /// one reaches the keys it kept.
@@ -282,21 +290,105 @@ impl DueVisits<NotUntilState> for NotUntilDue {
     }
 
     /// The keys whose due window the settled set covers. After a pass, each
-    /// record is dropped once its own window (`dedup_window`) is settled: no
-    /// beta still to come derives a position of it again; below the pruned
-    /// history every such beta has arrived.
+    /// record is dropped once its own window is settled: no beta still to
+    /// come derives a position of it again. With a window [a,b]
+    /// (`dedup_window`), below the pruned history every such beta has
+    /// arrived; with an unbounded one (`unbounded_dedup_window`) the window
+    /// ends at the first alpha of the tuple's key at or after the record,
+    /// and a key is never removed.
     fn clean(&mut self, view: &TimedView, store: &mut KeyedStore<Valuation, NotUntilState>, obs: &mut ObservationSequence)
         -> Emitted {
         if self.membership {
             return Vec::new();
         }
-        if let Some(cut) = self.windows.clean(view, store, obs) {
-            if let Some(b) = self.b.filter(|_| self.emitted.walk_due()) {
+        let Some(cut) = self.windows.clean(view, store, obs) else {
+            return Vec::new();
+        };
+        if !self.emitted.walk_due() {
+            return Vec::new();
+        }
+        match self.b {
+            Some(b) => {
                 let pruned_below = self.windows.history().as_ref().map_or(0, |p| p.pruned_below);
-                self.emitted
-                    .walk(|first, last| last >= pruned_below && !dedup_window(obs, first, last, b).settled_in(&cut));
+                self.emitted.walk(|_, emitted| {
+                    emitted.retain_ranges(|first, last| last >= pruned_below && !dedup_window(obs, first, last, b).settled_in(&cut))
+                });
+            }
+            None => {
+                let boxed = self.boxed;
+                self.emitted.walk(|tuple, emitted| {
+                    let Some(state) = store.get_mut(&self.rhs_key.gather(tuple)) else {
+                        return true;
+                    };
+                    let alphas = state.alphas();
+                    emitted.retain_ranges(|first, last| !unbounded_dedup_window(boxed, alphas, first, last, obs).settled_in(&cut))
+                });
             }
         }
         Vec::new()
+    }
+}
+
+#[cfg(test)]
+mod dedup_record_tests {
+    use super::*;
+    use crate::building_blocks::state_cleaner_data_structures::due_test_support::{frontier, open};
+    use crate::core::projection::OutOfRange;
+    use crate::parser::formula_syntax_tree::Constant::Int;
+    use crate::progress::settled::TimedView;
+    use crate::timeunits::TS;
+
+    fn tuple(k: i64) -> Valuation {
+        vec![Int(k), Int(k)]
+    }
+
+    /// The records of 600 tuples, each `[0, 4]`, under an unbounded window
+    /// that starts at `a`, after a visit with the time points below `live`'s
+    /// first settled on every input: the tuples whose key holds an alpha at 5
+    /// (k % 3 == 0) have a settled window, those with an alpha at 12 or none
+    /// do not.
+    fn kept_after_a_visit(a: usize, live: &[(usize, usize)]) -> usize {
+        let family = NotUntil::new(TimeInterval::new(a, TS::INFINITY), Projection::new(vec![0, 1], 2, OutOfRange::Skip));
+        let mut due = family.due();
+        let mut store = KeyedStore::new(true);
+        let mut obs = ObservationSequence::init();
+        for tp in 0..30 {
+            obs.insert(tp, tp);
+        }
+        for k in 0..600 {
+            store.upsert(&tuple(k), || family.new_state(), |state, _| match k % 3 {
+                0 => state.insert_alpha(5, &mut obs),
+                1 => state.insert_alpha(12, &mut obs),
+                _ => Vec::new(),
+            });
+            assert_eq!(due.dedup(&tuple(k), vec![0..5]), vec![0..5]);
+        }
+        let f = frontier(live);
+        due.clean(&TimedView::read(&[f.borrow(), f.borrow(), f.borrow()]), &mut store, &mut obs);
+        due.emitted.len()
+    }
+
+    // An interval of an unbounded window's record goes once no beta can
+    // derive it again: the stretch up to the key's first alpha after it is
+    // settled. The intervals stayed for good, one per NOT-alpha run, so the
+    // records grew with the stream.
+    #[test]
+    fn unbounded_records_go_once_the_stretch_to_their_alpha_is_settled() {
+        for a in [0, 2] {
+            assert_eq!(kept_after_a_visit(a, &[open(10)]), 400, "a = {a}");
+            // a live time point inside the window: a late beta can still come
+            assert_eq!(kept_after_a_visit(a, &[(3, 3), open(10)]), 600, "a = {a}");
+            assert_eq!(kept_after_a_visit(a, &[open(30)]), 200, "a = {a}");
+        }
+    }
+
+    // NOT UNTIL [a,*) parks every beta it inserts and passes no verdict to
+    // the dedup then: that stores no record.
+    #[test]
+    fn a_parked_beta_stores_no_record() {
+        let family = NotUntil::new(TimeInterval::new(2, TS::INFINITY), Projection::new(vec![0, 1], 2, OutOfRange::Skip));
+        let mut due = family.due();
+        assert!(due.dedup(&tuple(1), Vec::new()).is_empty());
+        assert_eq!(due.emitted.len(), 0);
     }
 }

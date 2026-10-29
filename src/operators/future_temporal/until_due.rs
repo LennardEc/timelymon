@@ -70,7 +70,9 @@
 //!   everywhere, answers alike for every beta still to come. An unbounded key
 //!   stays, as before.
 //! - the operator's dedup record of an emitted interval goes once the interval's
-//!   own window is settled (`dedup_window`).
+//!   own window is settled: b after it for a bounded window (`dedup_window`),
+//!   up to the first presence at or above it for an unbounded one
+//!   (`unbounded_dedup_window`).
 
 use crate::building_blocks::state_cleaner_data_structures::due_index::{DueWindow, Finish};
 use crate::operators::data_structures::observation_sequence::{inside_tp, InfinityIntervals, ObservationSequence};
@@ -240,6 +242,19 @@ pub(crate) fn neg_until_item_window(
     obs_seq: &mut ObservationSequence,
 ) -> DueWindow {
     let start = presence_below(evidence, first).unwrap_or(0);
+    absence_window(boxed_ends, evidence, start, last, obs_seq)
+}
+
+/// Unbounded windows: the window from `start` up to the first presence at or
+/// above `last`, which is unknown while the absence goes on. `boxed` (a > 0)
+/// takes in the timestamp boxes of both ends.
+fn absence_window(
+    boxed_ends: bool,
+    evidence: &AntiPartialSequence,
+    start: usize,
+    last: usize,
+    obs_seq: &mut ObservationSequence,
+) -> DueWindow {
     let window = match presence_at_or_above(evidence, last) {
         Some(finish) => DueWindow::new(start, finish),
         None => DueWindow::unfinished(start, UNDATED),
@@ -516,6 +531,25 @@ pub(crate) fn min_subscriber_tp<S>(subscribers: &HashMap<Valuation, S>, min_tp: 
 pub(crate) fn dedup_window(obs_seq: &mut ObservationSequence, first: usize, last: usize, b: usize) -> DueWindow {
     let start = boxed(obs_seq, DueWindow::new(first, first)).start;
     DueWindow { start, finish: reach::up(obs_seq, last, b) }
+}
+
+/// The window of an interval `[first, last]` that an unbounded NOT UNTIL
+/// tuple's dedup record holds as emitted, read on the evidence of the
+/// tuple's key: a beta derives a position of it again only while no alpha
+/// lies between them, so only a beta from `first` up to the first presence at
+/// or above `last` can, and none once that presence is known and the window
+/// settled. Every such beta has then arrived, and the operator's resolve,
+/// which runs before the visit, has placed or dropped each parked one and
+/// reached each record down and up through the window. `boxed` (a > 0) takes
+/// in the timestamp boxes of both ends.
+pub(crate) fn unbounded_dedup_window(
+    boxed_ends: bool,
+    evidence: &AntiPartialSequence,
+    first: usize,
+    last: usize,
+    obs_seq: &mut ObservationSequence,
+) -> DueWindow {
+    absence_window(boxed_ends, evidence, first, last, obs_seq)
 }
 
 /// The time points whose input a parked UNTIL beta at `tp` (chain start

@@ -8,8 +8,8 @@
 //! store's parameter (`DedupPolicy`):
 //! - the projection files each key under the due window of its earliest
 //!   interval and visits only the keys the settled set covers (`DueRecords`);
-//! - NOT UNTIL walks all its records once as many intervals were kept since
-//!   the last walk as it held then (`AmortisedWalk`).
+//! - NOT UNTIL walks all its records once as many records and intervals were
+//!   added since the last walk as it held then (`AmortisedWalk`).
 
 use crate::building_blocks::fast_hash::FastMap as HashMap;
 use crate::building_blocks::state_cleaner_data_structures::due_index::DueWindow;
@@ -43,8 +43,12 @@ impl<P: DedupPolicy> DedupStore<P> {
     }
 
     /// The parts of `ranges` not sent for `key` before. The key is cloned only
-    /// when its first record is stored.
+    /// when its first record is stored; nothing to send stores nothing, since
+    /// an empty record holds nothing to dedup against.
     pub(crate) fn dedup(&mut self, key: &Valuation, ranges: Vec<TransmissionRange>) -> Vec<TransmissionRange> {
+        if ranges.is_empty() {
+            return ranges;
+        }
         let out = match self.stash.get_mut(key) {
             Some(seq) => {
                 let before = seq.first_range();
@@ -145,8 +149,9 @@ fn starts_or_ends_sooner(before: Option<(usize, usize)>, after: Option<(usize, u
 }
 
 /// NOT UNTIL's records, forgotten by a walk over all of them once as many
-/// intervals were kept since the last walk as the records held then (at
-/// least 1,024), so the walk is paid for by the additions.
+/// records and intervals were added since the last walk as the store held
+/// then (at least 1,024). The walk visits each record and each of its
+/// intervals, so it is paid for by the additions.
 pub(crate) struct AmortisedWalk {
     added: usize,
     walk_at: usize,
@@ -159,22 +164,74 @@ impl Default for AmortisedWalk {
 }
 
 impl DedupPolicy for AmortisedWalk {
+    fn filed(&mut self, _key: &Valuation, _seq: &DedupSequence) {
+        self.added += 1;
+    }
+
     fn kept(&mut self, n: usize) {
         self.added += n;
     }
 }
 
 impl DedupStore<AmortisedWalk> {
-    /// Whether enough was kept since the last walk to pay for the next.
+    /// Whether enough was added since the last walk to pay for the next.
     pub(crate) fn walk_due(&self) -> bool {
         self.policy.added >= self.policy.walk_at
     }
 
-    /// Forgets every interval `keep` refuses (its first and last time point)
-    /// and the records left empty.
-    pub(crate) fn walk(&mut self, mut keep: impl FnMut(usize, usize) -> bool) {
-        self.stash.retain(|_, emitted| emitted.retain_ranges(&mut keep));
-        self.policy.walk_at = self.stash.values().map(DedupSequence::len).sum::<usize>().max(1024);
+    /// Visits every record: `keep(key, record)` keeps the record's intervals
+    /// its rule keeps (`DedupSequence::retain_ranges`) and says whether any is
+    /// left; a record left empty goes.
+    pub(crate) fn walk(&mut self, mut keep: impl FnMut(&Valuation, &mut DedupSequence) -> bool) {
+        self.stash.retain(|key, emitted| keep(key, emitted));
+        let intervals = self.stash.values().map(DedupSequence::len).sum::<usize>();
+        self.policy.walk_at = (self.stash.len() + intervals).max(1024);
         self.policy.added = 0;
+    }
+}
+
+#[cfg(test)]
+mod amortised_walk_tests {
+    use super::{AmortisedWalk, DedupStore};
+    use crate::parser::formula_syntax_tree::Constant::Int;
+    use crate::types::TransmissionRange::{Multiple, Single};
+
+    // A dedup of nothing stores nothing: NOT UNTIL [a,*) parks every beta it
+    // inserts and asked the dedup with no verdict, which kept an empty record
+    // per tuple that no walk counted.
+    #[test]
+    fn nothing_to_send_stores_no_record() {
+        let mut store = DedupStore::with_policy(AmortisedWalk::default());
+        for k in 0..2_000 {
+            assert!(store.dedup(&vec![Int(k)], vec![]).is_empty());
+        }
+        assert_eq!(store.len(), 0);
+        assert!(!store.walk_due());
+    }
+
+    // The walk visits records and intervals, and both pay for it: 512 new
+    // records of one interval each make it due, as 1,024 intervals do.
+    #[test]
+    fn records_and_intervals_pay_for_the_walk() {
+        let mut store = DedupStore::with_policy(AmortisedWalk::default());
+        for k in 0..511 {
+            store.dedup(&vec![Int(k)], vec![Single(0)]);
+        }
+        assert!(!store.walk_due());
+        store.dedup(&vec![Int(511)], vec![Single(0)]);
+        assert!(store.walk_due());
+        // the walk keeps 512 records of one interval: the next one is due
+        // once as many were added again
+        store.walk(|_, _| true);
+        assert!(!store.walk_due());
+        for k in 0..512 {
+            store.dedup(&vec![Int(k)], vec![Multiple(2, 3), Single(9)]);
+        }
+        assert!(store.walk_due());
+        // a record whose every interval its rule refuses goes
+        store.walk(|key, emitted| emitted.retain_ranges(|first, _| key[0] != Int(0) || first > 3));
+        assert_eq!(store.len(), 512);
+        store.walk(|key, emitted| emitted.retain_ranges(|_, _| key[0] != Int(0)));
+        assert_eq!(store.len(), 511);
     }
 }
