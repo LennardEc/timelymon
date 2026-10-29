@@ -244,8 +244,7 @@ pub(crate) trait Sink {
     /// A sweep's walk over the keys ended.
     fn end_walk(&mut self) {}
     /// Whether the order the verdicts come in matters (SUM, AVG): a sweep then
-    /// visits every key in the map's order, and a SINCE [0,b] key every
-    /// subscriber in its map's order.
+    /// visits every key in the map's order.
     fn order_sensitive(&self) -> bool {
         false
     }

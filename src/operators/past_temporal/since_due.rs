@@ -457,7 +457,7 @@ mod since_due_tests {
                 (&mut self.all, &mut self.obs_all, &mut self.reference, false),
             ] {
                 let is_new = !keys.contains_key(&key);
-                let seq = keys.entry(key.clone()).or_insert_with(|| init_overlap_free_partial_since(interval, false));
+                let seq = keys.entry(key.clone()).or_insert_with(|| init_overlap_free_partial_since(interval));
                 let first = seq.first_alpha();
                 for (val, vals) in seq.insert_alpha(vec![TransmissionRange::Single(tp)], obs) {
                     if cleaned && !is_new && interval.get_start() > 0 && !vals.is_empty() {
@@ -485,7 +485,7 @@ mod since_due_tests {
                 (&mut self.all, &mut self.obs_all, &mut self.reference, false),
             ] {
                 let is_new = !keys.contains_key(&key);
-                let seq = keys.entry(key.clone()).or_insert_with(|| init_overlap_free_partial_since(interval, false));
+                let seq = keys.entry(key.clone()).or_insert_with(|| init_overlap_free_partial_since(interval));
                 let vals = seq.insert_beta(&val, tp, obs);
                 record(out, &val, &vals);
                 if cleaned {
@@ -929,7 +929,7 @@ mod since_due_tests {
 
     #[test]
     fn since_insert_moves_only_its_subscriber() {
-        check_contract!(|interval| init_overlap_free_partial_since(interval, false));
+        check_contract!(init_overlap_free_partial_since);
     }
 
     #[test]
@@ -948,7 +948,7 @@ mod since_due_tests {
         for tp in 0..=30 {
             obs.insert(tp, 100 + 2 * tp);
         }
-        let mut seq = init_overlap_free_partial_since(TimeInterval::new(0, TS::new(10)), false);
+        let mut seq = init_overlap_free_partial_since(TimeInterval::new(0, TS::new(10)));
         // a run with witnesses 10 and 12, alpha 3..=20
         for tp in 3..=20 {
             seq.insert_alpha(vec![TransmissionRange::Single(tp)], &mut obs);

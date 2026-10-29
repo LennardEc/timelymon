@@ -2159,7 +2159,7 @@ macro_rules! subscriber_subject {
 subscriber_subject!(
     SinceWithin,
     Since,
-    |interval| SinceWithin::new(interval, false),
+    |interval| SinceWithin { satisfactions: PartialSequence::empty(), subscribers: FastMap::default(), interval, seq_ceiling: 0 },
     |key: &SinceWithin| Some(key.interval),
     |key: &SinceWithin| key.seq_ceiling
 );

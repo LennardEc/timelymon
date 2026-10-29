@@ -214,7 +214,7 @@ impl Family for Since {
         format!("{:?}", (key.slot(), key.first_alpha(), extents(key.get_information(None))))
     }
     fn new_key(interval: TimeInterval) -> Self::Key {
-        init_overlap_free_partial_since(interval, false)
+        init_overlap_free_partial_since(interval)
     }
     fn sweep(key: &mut Self::Key, obs: &mut ObservationSequence, m: &TimeMessage, interval: TimeInterval)
         -> Vec<(u8, Vec<Range<usize>>)> {

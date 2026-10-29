@@ -18,8 +18,6 @@ use crate::types::{TransmissionRange, Valuation};
 use crate::building_blocks::fast_hash::FastMap as HashMap;
 use crate::progress::time_message::TimeMessage;
 use crate::state::agenda::{unbanded, AgendaSlot, Banded};
-use crate::state::store::KeyedStore;
-use crate::operators::data_structures::overlap_free_partial_sequences::past_since::variant_0_b::Reach;
 use std::ops::Range;
 
 /// A key of SINCE and of its aggregations. Its slot is its relevance
@@ -135,12 +133,8 @@ fn since_state(
     }
 }
 
-/// A SINCE key over `interval`. `order_sensitive`: its verdicts go to a sink
-/// that takes them in order (`Sink::order_sensitive`), and a [0,b] key visits
-/// its subscribers in the map's order.
 pub fn init_overlap_free_partial_since(
     interval: TimeInterval,
-    order_sensitive: bool,
 ) -> Box<dyn OverlapFreePartialSequencesPast> {
     let is_infinite = interval.is_infinite();
     if interval.get_start() == 0 {
@@ -150,7 +144,12 @@ pub fn init_overlap_free_partial_since(
                 subscribers: HashMap::default(),
             })
         } else {
-            Box::new(BetaAlphaSequence0::new(interval, order_sensitive))
+            Box::new(BetaAlphaSequence0 {
+                satisfactions: PartialSequence::empty(),
+                subscribers: HashMap::default(),
+                interval,
+                seq_ceiling: 0,
+            })
         }
     } else {
         if is_infinite {
@@ -177,29 +176,9 @@ pub struct BetaAlphaSequence0 {
     // Agenda ceiling: at least every `seq` across every subscriber's
     // satisfactions. It only rises, and a ceiling too high stays safe
     // (clean_up never lowers it). Every writer of a subscriber `.seq` must
-    // fold it into this ceiling and raise the subscriber's reach, or the
-    // since agenda skips keys it must visit, the key skips subscribers it
-    // must visit, and verdicts are missed.
+    // fold it into this ceiling, or the since agenda skips keys it must
+    // visit and misses verdicts.
     pub(crate) seq_ceiling: usize,
-    /// Every subscriber, filed at its reach (`Reach`): a time update or an
-    /// alpha insert visits only those whose runs it can select. None when the
-    /// verdicts go to a sink that takes them in order: the walks then visit
-    /// every subscriber in the map's order (`variant_0_b::visit_reaching`).
-    pub(crate) reach: Option<KeyedStore<Valuation, Reach>>,
-}
-
-impl BetaAlphaSequence0 {
-    /// An empty key; `order_sensitive` as for `init_overlap_free_partial_since`.
-    pub(crate) fn new(interval: TimeInterval, order_sensitive: bool) -> Self {
-        BetaAlphaSequence0 {
-            satisfactions: PartialSequence::empty(),
-            subscribers: HashMap::default(),
-            interval,
-            seq_ceiling: 0,
-            // allocated with the first subscriber, as the subscribers' map
-            reach: (!order_sensitive).then(|| KeyedStore::with_capacity(0, true)),
-        }
-    }
 }
 
 pub struct BetaAlphaSequence0Inf {
@@ -615,19 +594,8 @@ impl Banded for BetaAlphaSequenceA {
 unbanded!(BetaAlphaSequence0Inf, BetaAlphaSequenceAInf);
 
 // Every SINCE key's subscriber runs are well-formed between operations; a
-// run's `seq` is the end of its alpha stretch. A [0,b] key with a reach also
-// files every subscriber at it.
-impl CheckedRuns for BetaAlphaSequence0 {
-    fn check(&self) {
-        for s in self.subscribers.values() {
-            s.check(Stretch::Kept);
-        }
-        #[cfg(any(test, debug_assertions, feature = "checks"))]
-        if let Some(reach) = &self.reach {
-            variant_0_b::check_reach(reach, &self.subscribers);
-        }
-    }
-}
+// run's `seq` is the end of its alpha stretch.
+impl_checked_subscribers!(BetaAlphaSequence0, Stretch::Kept);
 impl_checked_subscribers!(BetaAlphaSequence0Inf, Stretch::Kept);
 impl_checked_subscribers!(BetaAlphaSequenceA, Stretch::Kept);
 impl_checked_subscribers!(BetaAlphaSequenceAInf, Stretch::Kept);

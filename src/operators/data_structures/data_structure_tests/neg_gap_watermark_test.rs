@@ -6,6 +6,7 @@ mod neg_gap_watermark_test {
     use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{
         AntiPartialSequence, AntiSatisfactionDs,
     };
+    use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::PartialSequence;
     use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::{
         NegativeBetaAlphaSequence0Inf, OverlapFreePartialSequencesPast,
     };
@@ -66,7 +67,12 @@ mod neg_gap_watermark_test {
     #[test]
     fn past_since_0_b_cleanup_can_empty_alpha_seq_while_key_survives() {
         let interval = TimeInterval::new(0, TS::new(5));
-        let mut ds = BetaAlphaSequence0::new(interval, false);
+        let mut ds = BetaAlphaSequence0 {
+            satisfactions: PartialSequence::empty(),
+            subscribers: HashMap::default(),
+            interval,
+            seq_ceiling: 0,
+        };
         let mut obs = ObservationSequence::init();
         let beta_val = vec![Int(7)];
 

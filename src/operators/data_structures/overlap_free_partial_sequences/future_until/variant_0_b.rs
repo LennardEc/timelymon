@@ -43,7 +43,7 @@ impl SubscriberKey for BetaAlphaSequence0 {
 
     /// The agenda ceiling takes in every beta's time point, the anchor of its
     /// record.
-    fn fold((_, _, tp_ceiling): &mut Self::Shared<'_>, _tuple: &Valuation, tp: usize, _p: &Placement<FutureSat0, ()>) {
+    fn fold((_, _, tp_ceiling): &mut Self::Shared<'_>, tp: usize, _p: &Placement<FutureSat0, ()>) {
         **tp_ceiling = (**tp_ceiling).max(tp);
     }
 

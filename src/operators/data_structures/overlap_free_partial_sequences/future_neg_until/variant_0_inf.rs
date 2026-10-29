@@ -29,7 +29,7 @@ impl SubscriberKey for NegativeBetaAlphaSequence0Inf {
 
     /// A beta below the scan cursor, which arrived out of order, is live and
     /// must be scanned again by `compute_beta`: the cursor lowers to it.
-    fn fold(scan_cursor: &mut Self::Shared<'_>, _tuple: &Valuation, tp: usize, _p: &Placement<FutureSat0, ()>) {
+    fn fold(scan_cursor: &mut Self::Shared<'_>, tp: usize, _p: &Placement<FutureSat0, ()>) {
         **scan_cursor = (**scan_cursor).min(tp);
     }
 
