@@ -533,7 +533,7 @@ mod tests {
             seed: 17,
             flags: "tp-eq-ts".into(),
             elapsed_s: 0.125,
-            guard: SourceCounters::from_fields([0, 1, 2, 3, 4]),
+            guard: SourceCounters::from_fields([0, 1, 2, 3, 4, 5, 6]),
             verdicts,
             settled: vec![SettledViolation { worker: 2, tp: 3, valuation: "(1)".into(), stamp: TDataTime::Interval(0, 9) }],
             settled_total: 5,

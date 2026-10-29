@@ -36,7 +36,7 @@ mod tests {
     use crate::dataflow_constructor::evaluation_plan_generator::{generate_evaluation_plan, optimize_evaluation_plan};
     use crate::parser::csv_parser::{parser_extended_wrapper, ParserReturn};
     use crate::parser::formula_parser::parse_formula_fact;
-    use crate::progress::{InputFeeder, TraceDomain};
+    use crate::progress::{InputFeeder, SourceCounters, TraceDomain};
     use crate::types::TDataTime::TimePoint;
     use crate::types::{default_options, flatten_transmission_ranges, TDataTime};
     use crate::{create_dataflow, parse_formula, Formula};
@@ -797,12 +797,15 @@ mod tests {
     /// (as stdin input with `-S 1`), every verdict. With `tp_eq_ts` the source
     /// is under the flag (`InputFeeder`: the time points that join the trace
     /// together get one time message); without it every time point of that
-    /// trace gets its own timestamp message (`PerTimePoint`).
+    /// trace gets its own timestamp message (`PerTimePoint`). Without the
+    /// flag the time points below that trace get none, so the source counts
+    /// them as settled without a timestamp.
     fn run_islands(policy: &str, lines: &[Line], tp_eq_ts: bool) -> Verdicts {
         let (send, recv) = std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
         let policy_owned = policy.to_string();
         let lines_owned = lines.to_vec();
+        let below_trace = if tp_eq_ts { 0 } else { trace_bounds(lines).0 };
 
         timely::execute(timely::Config::process(1), move |worker| {
             let send = send.lock().unwrap().clone();
@@ -845,7 +848,7 @@ mod tests {
                 }
             }
             let counters = feeder.finish();
-            assert!(counters.is_clean(), "{counters:?}");
+            assert_eq!(counters, SourceCounters { settled_without_timestamp: below_trace, ..Default::default() });
             worker.step();
         })
         .unwrap();

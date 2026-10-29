@@ -344,3 +344,45 @@ fn a_trace_up_to_the_top_of_the_domain_ends_its_run() {
         }
     }
 }
+
+/// The source checks the timestamp contract: every time point of the trace,
+/// from 0 to the highest one named and with or without facts, gets its
+/// timestamp before a WATERMARK, an ELAPSED claim or the end of the input
+/// settles it. A run whose input breaks it goes on with its verdicts and
+/// warns once on stderr, at the end, with the number of such time points.
+/// Here the WATERMARK settles time point 1, whose fact has no timestamp, and
+/// the end of the input settles 2, which no line names, and 4, whose fact has
+/// no timestamp: three, in every mode at every worker count. An ELAPSED claim
+/// counts the same way on stdin (a file ignores the claim). An input in
+/// contract, with data before its timestamp, warns of nothing, and nor does
+/// one under `--tp-eq-ts`, where every time point has its timestamp by the
+/// promise.
+#[test]
+fn time_points_settled_without_a_timestamp_are_warned_about_once() {
+    let warning = "time point(s) settled without a timestamp";
+    let broken = "A, tp=0, ts=0, x0=1, x1=1\nA, tp=1, x0=2, x1=2\n>WATERMARK 2<\nA, tp=3, ts=5, x0=3, x1=3\nA, tp=4, x0=4, x1=4\n";
+    let claimed = format!("{broken}>ELAPSED 6<\n");
+    let in_contract = "A, tp=0, ts=0, x0=1, x1=1\nA, tp=1, x0=2, x1=2\ntp=1, ts=3\n>WATERMARK 2<\ntp=2, ts=4\nA, tp=3, ts=5, x0=3, x1=3\n";
+    let tp_eq_ts = "A, tp=1, x0=2, x1=2\n>WATERMARK 2<\nA, tp=4, x0=4, x1=4\n>ELAPSED 6<\n";
+    for workers in WORKERS {
+        for (label, file, flags) in MODES {
+            let (code, got, stderr) = run("A(x0,x1)", broken, *file, workers, flags);
+            assert_eq!(code, Some(0), "{label} / -w {workers}: {stderr}");
+            assert_eq!(got.len(), 4, "{label} / -w {workers}: {got:?}");
+            assert_eq!(stderr.matches(warning).count(), 1, "{label} / -w {workers}: {stderr}");
+            assert!(stderr.contains(&format!("warning: 3 {warning}")), "{label} / -w {workers}: {stderr}");
+            let want = if *file { 3 } else { 5 };
+            let (code, _, stderr) = run("A(x0,x1)", &claimed, *file, workers, flags);
+            assert_eq!(code, Some(0), "{label} / -w {workers}: {stderr}");
+            assert!(stderr.contains(&format!("warning: {want} {warning}")), "{label} / -w {workers}: {stderr}");
+            let (code, got, stderr) = run("A(x0,x1)", in_contract, *file, workers, flags);
+            assert_eq!(code, Some(0), "{label} / -w {workers}: {stderr}");
+            assert_eq!(got.len(), 3, "{label} / -w {workers}: {got:?}");
+            assert!(!stderr.contains(warning), "{label} / -w {workers}: {stderr}");
+            let flags: Vec<&str> = flags.iter().chain(&["--tp-eq-ts"]).copied().collect();
+            let (code, _, stderr) = run("A(x0,x1)", tp_eq_ts, *file, workers, &flags);
+            assert_eq!(code, Some(0), "{label} / -w {workers}: {stderr}");
+            assert!(!stderr.contains(warning), "{label} / -w {workers}: {stderr}");
+        }
+    }
+}

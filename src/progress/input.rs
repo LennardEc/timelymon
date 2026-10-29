@@ -59,6 +59,10 @@ pub struct InputFeeder {
     /// trace, empty ones and ones only a claim names included, with one
     /// message per range, whatever its length. `None` without the flag.
     trace: Option<TraceDomain>,
+    /// Without `--tp-eq-ts`: the highest time point the input named so far.
+    /// The trace runs from time point 0 to it, so the end of the input
+    /// settles every time point up to it that is still live.
+    highest_named: Option<usize>,
     /// Applied to each fact given by [`InputFeeder::fact`]; empty = no
     /// signature (or one already applied by the caller).
     signature: Vec<PredSig>,
@@ -80,6 +84,7 @@ impl InputFeeder {
             guard: SourceGuard::new(tp_eq_ts),
             timestamps: BTreeMap::new(),
             trace: tp_eq_ts.then(TraceDomain::default),
+            highest_named: None,
             signature,
         }
     }
@@ -95,12 +100,14 @@ impl InputFeeder {
         }
     }
 
-    /// The input names `tp`. Under `--tp-eq-ts`, if `tp` is live, the trace
-    /// grows to it ([`TraceDomain::reach`]), and the time points that join go
-    /// out as one time message. Returns whether a time point joined; without
-    /// the flag none does.
+    /// The input names `tp`. Without `--tp-eq-ts` the trace runs from 0 to
+    /// the highest time point named, which `tp` can raise. Under the flag, if
+    /// `tp` is live, the trace grows to it ([`TraceDomain::reach`]), and the
+    /// time points that join go out as one time message. Returns whether a
+    /// time point joined; without the flag none does.
     fn name(&mut self, tp: usize) -> bool {
         let Some(trace) = self.trace.as_mut() else {
+            self.highest_named = self.highest_named.max(Some(tp));
             return false;
         };
         if trace.contains(tp) || self.islands.settled().contains(tp) {
@@ -170,8 +177,9 @@ impl InputFeeder {
     /// has one, is its number, which is monotone.
     fn admit_and_timestamp(&mut self, kind: LineKind, tp: usize, ts: Option<usize>) -> Option<FactFed> {
         let ts = self.admit(kind, tp, ts)?;
+        let joined = self.name(tp);
         if self.trace.is_some() {
-            return Some(FactFed { admitted: true, gave_ts: self.name(tp) });
+            return Some(FactFed { admitted: true, gave_ts: joined });
         }
         let gave_ts = ts.is_some_and(|ts| self.give_and_check_timestamp(tp, ts));
         Some(FactFed { admitted: true, gave_ts })
@@ -245,22 +253,27 @@ impl InputFeeder {
     /// Returns whether a timestamp was given: this one, or under `--tp-eq-ts`
     /// one of the time points that join the trace with it.
     pub fn timestamp(&mut self, tp: usize, ts: usize) -> bool {
+        let joined = self.name(tp);
         if self.trace.is_some() {
             assert_eq!(ts, tp, "timestamp {ts} for tp {tp} under --tp-eq-ts");
-            return self.name(tp);
+            return joined;
         }
         self.give_and_check_timestamp(tp, ts)
     }
 
     /// `>WATERMARK wm<`: settles every tp < wm. A regressing watermark is
-    /// ignored (the guard warns). Returns whether it was admitted. Under
-    /// `--tp-eq-ts` it names wm - 1 first, the highest time point it settles.
+    /// ignored (the guard warns). Returns whether it was admitted. It names
+    /// wm - 1 first, the highest time point it settles.
     pub fn watermark(&mut self, wm: i64) -> bool {
         let t = if wm < 0 { 0 } else { wm as usize };
-        if let Some(top) = t.checked_sub(1).filter(|_| self.guard.admits_watermark(t)) {
+        let top = t.checked_sub(1).filter(|_| self.guard.admits_watermark(t));
+        if let Some(top) = top {
             self.name(top);
         }
         if self.guard.admit_watermark(t) {
+            if let Some(top) = top {
+                self.settles(Run::new(0, top));
+            }
             self.islands.watermark(t);
             self.timestamps = self.timestamps.split_off(&t);
             true
@@ -269,23 +282,48 @@ impl InputFeeder {
         }
     }
 
-    /// `>ELAPSED tp<`: settles `tp`. The claim gives no timestamp: one a fact
-    /// line gave before stays, and without `--tp-eq-ts` a time point without
-    /// one stays without (a fact line arriving later is refused, its timestamp
-    /// with it). Under the flag the claim names `tp` first, so a live `tp`
-    /// joins the trace and has its timestamp by the promise.
+    /// `>ELAPSED tp<`: settles `tp`. The claim gives no timestamp: under the
+    /// timestamp contract `tp` has the one a line gave before. A line at `tp`
+    /// that arrives after the claim is late and dropped, its timestamp with
+    /// it, and the guard counts a `tp` that had none. Under `--tp-eq-ts` the
+    /// claim names `tp` first, so a live `tp` joins the trace and has its
+    /// timestamp by the promise.
     pub fn elapsed(&mut self, tp: usize) {
         self.name(tp);
+        self.settles(Run::point(tp));
         self.islands.elapse(Run::point(tp));
+    }
+
+    /// A WATERMARK, an ELAPSED claim or the end of the input settles `run`.
+    /// The timestamp contract gives every time point of the trace its
+    /// timestamp before that; the guard counts the live time points of `run`
+    /// that have none. Under `--tp-eq-ts` every time point has its timestamp
+    /// by the promise, so none counts. `usize::MAX` is no time point of the
+    /// trace ([`TraceDomain::reach`]).
+    fn settles(&mut self, run: Run) {
+        if self.trace.is_some() {
+            return;
+        }
+        let without = self
+            .islands
+            .settled()
+            .gaps_in(run.lo, run.hi.saturating_add(1))
+            .map(|gap| gap.hi - gap.lo + 1 - self.timestamps.range(gap.lo..=gap.hi).count())
+            .sum();
+        self.guard.settled_without_timestamp(without);
     }
 
     pub fn counters(&self) -> SourceCounters {
         self.guard.counters()
     }
 
-    /// The end of the input: the guard's summary on stderr, then the
-    /// counters. The handles and capabilities drop here.
-    pub fn finish(self) -> SourceCounters {
+    /// The end of the input: it settles every live time point of the trace,
+    /// from 0 to the highest one named. Then the guard's summary on stderr,
+    /// and the counters. The handles and capabilities drop here.
+    pub fn finish(mut self) -> SourceCounters {
+        if let Some(top) = self.highest_named {
+            self.settles(Run::new(0, top));
+        }
         self.guard.report();
         self.guard.counters()
     }
@@ -344,7 +382,7 @@ pub fn release_drain(worker: &mut Worker) {
 
 #[cfg(test)]
 mod tests {
-    use super::{warm_up_timestamps, FactFed, InputFeeder};
+    use super::{warm_up_timestamps, FactFed, InputFeeder, SourceCounters};
     use crate::parser::csv_parser::Segment;
     use crate::parser::formula_syntax_tree::{Arg, Constant, Formula};
     use crate::parser::signature_parser::{PredSig, SigType};
@@ -412,15 +450,15 @@ mod tests {
     #[test]
     fn a_fact_with_ts_gives_its_timestamp_then_its_payload() {
         let got = run(false, Vec::new(), |f| {
-            let fed = f.fact(3, Some(30), fact("A", &[1, 2]));
+            let fed = f.fact(0, Some(30), fact("A", &[1, 2]));
             assert_eq!(fed, FactFed { admitted: true, gave_ts: true });
-            let again = f.fact(3, Some(30), fact("A", &[3, 4]));
+            let again = f.fact(0, Some(30), fact("A", &[3, 4]));
             assert_eq!(again, FactFed { admitted: true, gave_ts: false });
         });
-        assert_eq!(got.time, vec![(TimePoint(3), vec![30])]);
+        assert_eq!(got.time, vec![(TimePoint(0), vec![30])]);
         assert_eq!(
             got.data.iter().flat_map(|(t, d)| d.iter().map(move |x| (t.clone(), x.clone()))).collect::<Vec<_>>(),
-            vec![(TimePoint(3), fact("A", &[1, 2])), (TimePoint(3), fact("A", &[3, 4]))]
+            vec![(TimePoint(0), fact("A", &[1, 2])), (TimePoint(0), fact("A", &[3, 4]))]
         );
         assert!(got.counters.is_clean());
     }
@@ -432,6 +470,7 @@ mod tests {
     #[test]
     fn a_timestamp_line_gives_a_timestamp_and_no_fact() {
         let got = run(false, Vec::new(), |f| {
+            assert_eq!(f.timestamp_line(0, 0), FactFed { admitted: true, gave_ts: true });
             assert_eq!(f.timestamp_line(1, 10), FactFed { admitted: true, gave_ts: true });
             assert_eq!(f.fact(1, Some(11), fact("A", &[1, 1])), FactFed { admitted: true, gave_ts: false });
             assert_eq!(f.fact(2, None, fact("A", &[2, 2])), FactFed { admitted: true, gave_ts: false });
@@ -439,7 +478,10 @@ mod tests {
             assert_eq!(f.timestamp_line(2, 21), FactFed { admitted: true, gave_ts: false });
             assert_eq!(f.timestamp_line(3, 30), FactFed { admitted: true, gave_ts: true });
         });
-        assert_eq!(got.time, vec![(TimePoint(1), vec![10]), (TimePoint(2), vec![20]), (TimePoint(3), vec![30])]);
+        assert_eq!(
+            got.time,
+            vec![(TimePoint(0), vec![0]), (TimePoint(1), vec![10]), (TimePoint(2), vec![20]), (TimePoint(3), vec![30])]
+        );
         assert_eq!(
             got.data.iter().flat_map(|(t, d)| d.iter().map(move |x| (t.clone(), x.clone()))).collect::<Vec<_>>(),
             vec![(TimePoint(1), fact("A", &[1, 1])), (TimePoint(2), fact("A", &[2, 2]))]
@@ -449,7 +491,8 @@ mod tests {
 
     /// A timestamp line at a time point a claim settled, or below the
     /// watermark, is late as a fact line there is: dropped with a warning,
-    /// its timestamp not given, and counted apart from the facts. Under
+    /// its timestamp not given, and counted apart from the facts. The claims
+    /// settled 0 to 3 without a timestamp, which the guard counts. Under
     /// `--tp-eq-ts` one whose timestamp is not its time point is dropped, and
     /// one that keeps the promise names its time point.
     #[test]
@@ -461,7 +504,7 @@ mod tests {
             assert_eq!(f.timestamp_line(3, 30), FactFed::default());
         });
         assert!(got.time.is_empty() && got.data.is_empty());
-        assert!(got.counters.is_clean(), "{:?}", got.counters);
+        assert_eq!(got.counters, SourceCounters { late_timestamp_lines: 2, settled_without_timestamp: 4, ..Default::default() });
         let got = run(true, Vec::new(), |f| {
             assert_eq!(f.timestamp_line(5, 5), FactFed { admitted: true, gave_ts: true });
             assert_eq!(f.timestamp_line(7, 9), FactFed::default());
@@ -510,11 +553,11 @@ mod tests {
     #[test]
     fn an_elapse_keeps_the_timestamp_a_fact_gave() {
         let got = run(false, Vec::new(), |f| {
-            f.fact(2, Some(20), fact("A", &[1, 2]));
-            f.elapsed(2);
+            f.fact(0, Some(20), fact("A", &[1, 2]));
+            f.elapsed(0);
         });
-        assert_eq!(got.time, vec![(TimePoint(2), vec![20])]);
-        assert_eq!(got.data, vec![(TimePoint(2), vec![fact("A", &[1, 2])])]);
+        assert_eq!(got.time, vec![(TimePoint(0), vec![20])]);
+        assert_eq!(got.data, vec![(TimePoint(0), vec![fact("A", &[1, 2])])]);
         assert!(got.counters.is_clean());
         let got = run(true, Vec::new(), |f| {
             f.fact(1, None, fact("A", &[1, 2]));
@@ -523,6 +566,64 @@ mod tests {
         });
         assert_eq!(spelled(&got.time), vec![(true, 1, 1, vec![1]), (false, 2, 3, vec![2])]);
         assert!(got.counters.is_clean());
+    }
+
+    /// The timestamp contract, checked at the source: a WATERMARK, an ELAPSED
+    /// claim or the end of the input that settles a time point without a
+    /// timestamp is counted, with or without facts there; the trace starts at
+    /// 0 and ends at the highest time point named. The run goes on: the facts
+    /// and timestamps go out as without the check. Data before its timestamp
+    /// is in contract and counts nothing, nor does a time point the input
+    /// gave its timestamp before settling it. A timestamp line after its time
+    /// point settled is a late timestamp line. Under `--tp-eq-ts` every time
+    /// point has its timestamp by the promise, so nothing counts.
+    #[test]
+    fn time_points_settled_without_a_timestamp_are_counted() {
+        let script = |f: &mut InputFeeder| {
+            f.fact(0, Some(0), fact("A", &[1, 1]));
+            f.fact(1, None, fact("A", &[2, 2]));
+            // 1 has no timestamp
+            f.elapsed(1);
+            f.fact(3, Some(30), fact("A", &[3, 3]));
+            f.timestamp_line(4, 40);
+            // settles 0 and 2: 2, which no line names, has no timestamp
+            assert!(f.watermark(3));
+            // late: 1 is settled
+            assert_eq!(f.timestamp_line(1, 10), FactFed::default());
+            f.fact(5, None, fact("A", &[4, 4]));
+            f.fact(6, None, fact("A", &[5, 5]));
+            f.timestamp_line(6, 60);
+            // 7 has neither facts nor a timestamp
+            f.elapsed(7);
+            // late: 7 is settled
+            f.timestamp_line(7, 70);
+            // the end of the input settles 3 to 6: 5 has no timestamp
+        };
+        let got = run(false, Vec::new(), script);
+        assert_eq!(got.counters, SourceCounters { late_timestamp_lines: 2, settled_without_timestamp: 4, ..Default::default() });
+        assert!(!got.counters.is_clean(), "a late timestamp line is dropped");
+        assert!(SourceCounters { late_timestamp_lines: 0, ..got.counters }.is_clean(), "the count only warns");
+        assert_eq!(got.time.iter().map(|(_, ts)| ts[0]).collect::<Vec<_>>(), [0, 30, 40, 60]);
+        assert_eq!(got.data.iter().map(|(_, d)| d.len()).sum::<usize>(), 5);
+        let in_contract = run(false, Vec::new(), |f| {
+            f.fact(1, None, fact("A", &[1, 1]));
+            f.timestamp_line(0, 0);
+            f.timestamp_line(1, 10);
+            f.elapsed(1);
+            f.fact(2, Some(20), fact("A", &[2, 2]));
+            assert!(f.watermark(2));
+            f.timestamp_line(3, 30);
+            f.elapsed(3);
+        });
+        assert!(in_contract.counters.is_clean(), "{:?}", in_contract.counters);
+        let got = run(true, Vec::new(), |f| {
+            f.fact(1, None, fact("A", &[1, 1]));
+            f.elapsed(1);
+            assert!(f.watermark(3));
+            f.elapsed(7);
+            f.fact(9, None, fact("A", &[2, 2]));
+        });
+        assert!(got.counters.is_clean(), "{:?}", got.counters);
     }
 
     /// The time messages as (stamped at one time point, lo, hi, payload):
@@ -643,16 +744,16 @@ mod tests {
 
     #[test]
     fn prefeed_does_not_check_timestamps() {
-        // Pre-fed out of tp/ts order: check_ts would flag 5 -> 1 against 4 -> 9.
+        // Pre-fed out of tp/ts order: check_ts would flag 1 -> 1 against 0 -> 9.
         let got = run(false, Vec::new(), |f| {
-            f.prefeed_timestamp(4, 9);
-            f.prefeed_timestamp(5, 1);
-            f.prefeed_timestamp(4, 9);
+            f.prefeed_timestamp(0, 9);
+            f.prefeed_timestamp(1, 1);
+            f.prefeed_timestamp(0, 9);
             assert_eq!(f.counters().ts_violations, 0);
             // a later timestamp of its own is checked against nothing pre-fed
-            assert!(!f.timestamp(4, 9), "already given");
+            assert!(!f.timestamp(0, 9), "already given");
         });
-        assert_eq!(got.time, vec![(TimePoint(4), vec![9]), (TimePoint(5), vec![1])]);
+        assert_eq!(got.time, vec![(TimePoint(0), vec![9]), (TimePoint(1), vec![1])]);
         assert!(got.counters.is_clean());
     }
 

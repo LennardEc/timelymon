@@ -10,6 +10,14 @@ pub struct SourceCounters {
     pub malformed_facts: usize,
     pub ts_violations: usize,
     pub tp_ts_mismatches: usize,
+    /// Timestamp lines at a time point that was settled already (below the
+    /// watermark or claimed by an ELAPSED line): dropped, their timestamp
+    /// not given.
+    pub late_timestamp_lines: usize,
+    /// Time points a WATERMARK, an ELAPSED claim or the end of the input
+    /// settled before they had a timestamp. The timestamp contract rules
+    /// that out (see [`SourceGuard::settled_without_timestamp`]).
+    pub settled_without_timestamp: usize,
 }
 
 impl SourceCounters {
@@ -21,14 +29,18 @@ impl SourceCounters {
         "malformed_facts",
         "ts_violations",
         "tp_ts_mismatches",
+        "late_timestamp_lines",
+        "settled_without_timestamp",
     ];
 
     /// How many counts there are.
-    pub const COUNT: usize = 5;
+    pub const COUNT: usize = 7;
 
-    /// Nothing was refused, dropped or flagged.
+    /// Nothing was refused, dropped or flagged. Time points settled without
+    /// a timestamp are left out: the source only warns about them, and
+    /// verify judges a trace that has such time points by its completions.
     pub fn is_clean(&self) -> bool {
-        *self == SourceCounters::default()
+        SourceCounters { settled_without_timestamp: 0, ..*self } == SourceCounters::default()
     }
 
     /// The counts in [`SourceCounters::NAMES`] order.
@@ -39,12 +51,30 @@ impl SourceCounters {
             self.malformed_facts,
             self.ts_violations,
             self.tp_ts_mismatches,
+            self.late_timestamp_lines,
+            self.settled_without_timestamp,
         ]
     }
 
     pub fn from_fields(f: [usize; SourceCounters::COUNT]) -> SourceCounters {
-        let [ignored_watermarks, dropped_facts, malformed_facts, ts_violations, tp_ts_mismatches] = f;
-        SourceCounters { ignored_watermarks, dropped_facts, malformed_facts, ts_violations, tp_ts_mismatches }
+        let [
+            ignored_watermarks,
+            dropped_facts,
+            malformed_facts,
+            ts_violations,
+            tp_ts_mismatches,
+            late_timestamp_lines,
+            settled_without_timestamp,
+        ] = f;
+        SourceCounters {
+            ignored_watermarks,
+            dropped_facts,
+            malformed_facts,
+            ts_violations,
+            tp_ts_mismatches,
+            late_timestamp_lines,
+            settled_without_timestamp,
+        }
     }
 }
 
@@ -80,6 +110,9 @@ pub struct SourceGuard {
     /// --tp-eq-ts, those whose timestamp is not their tp (`tp_ts_mismatches`).
     late_timestamp_lines: usize,
     timestamp_line_mismatches: usize,
+    /// The time points settled before they had a timestamp
+    /// ([`SourceGuard::settled_without_timestamp`]).
+    settled_without_timestamp: usize,
     /// tp -> ts for the still-open region (tp >= watermark). Pruned below the
     /// watermark on advance so the map stays bounded to the live window,
     /// mirroring obs_seq's own GC; the finalized prefix is summarized by a
@@ -131,6 +164,7 @@ impl SourceGuard {
             tp_ts_mismatches: 0,
             late_timestamp_lines: 0,
             timestamp_line_mismatches: 0,
+            settled_without_timestamp: 0,
             open_ts: BTreeMap::new(),
             committed_max_ts: None,
         }
@@ -308,6 +342,15 @@ impl SourceGuard {
         }
     }
 
+    /// A WATERMARK, an ELAPSED claim or the end of the input settled `n`
+    /// time points that had no timestamp. The timestamp contract rules that
+    /// out: every time point of the trace, from 0 on and with or without
+    /// facts, gets its timestamp before it is settled. The monitor runs on,
+    /// and [`SourceGuard::report`] warns once at the end.
+    pub fn settled_without_timestamp(&mut self, n: usize) {
+        self.settled_without_timestamp = self.settled_without_timestamp.saturating_add(n);
+    }
+
     /// End-of-source summary; silent when nothing was refused.
     pub fn report(&self) {
         if self.tp_ts_mismatches > 0 {
@@ -339,10 +382,18 @@ impl SourceGuard {
         if self.late_timestamp_lines > 0 {
             eprintln!("source guard: {} late timestamp line(s) dropped", self.late_timestamp_lines);
         }
+        if self.settled_without_timestamp > 0 {
+            eprintln!(
+                "warning: {} time point(s) settled without a timestamp: the input breaks the timestamp \
+                 contract (every time point gets its timestamp before a WATERMARK, an ELAPSED claim or the \
+                 end of the input settles it)",
+                self.settled_without_timestamp
+            );
+        }
     }
 
-    /// The counts `report` summarises for watermarks and facts, as a value
-    /// (the dropped timestamp lines are summarised on stderr only).
+    /// The counts `report` summarises, as a value (the timestamp lines
+    /// dropped under --tp-eq-ts are summarised on stderr only).
     pub fn counters(&self) -> SourceCounters {
         SourceCounters {
             ignored_watermarks: self.ignored_watermarks,
@@ -350,13 +401,15 @@ impl SourceGuard {
             malformed_facts: self.malformed_facts,
             ts_violations: self.ts_violations,
             tp_ts_mismatches: self.tp_ts_mismatches,
+            late_timestamp_lines: self.late_timestamp_lines,
+            settled_without_timestamp: self.settled_without_timestamp,
         }
     }
 }
 
 #[cfg(test)]
 mod source_guard_tests {
-    use super::{LineKind, SourceGuard};
+    use super::{LineKind, SourceCounters, SourceGuard};
 
     #[test]
     fn regressing_watermark_is_ignored_and_state_keeps_max() {
@@ -475,7 +528,9 @@ mod source_guard_tests {
         assert!(g.admit_tp_eq_ts(LineKind::Timestamp, 5, Some(5)));
         assert!(!g.admit_tp_eq_ts(LineKind::Timestamp, 5, Some(6)));
         assert_eq!((g.late_timestamp_lines, g.timestamp_line_mismatches), (2, 1));
-        assert!(g.counters().is_clean(), "{:?}", g.counters());
+        let fact_counts = SourceCounters { late_timestamp_lines: 0, ..g.counters() };
+        assert!(fact_counts.is_clean(), "{:?}", g.counters());
+        assert_eq!(g.counters().late_timestamp_lines, 2);
     }
 
     #[test]
