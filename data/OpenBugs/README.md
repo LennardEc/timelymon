@@ -605,9 +605,13 @@ temporals): all cleanly REJECT (rc=2) or parse-error (rc=1), NO panics -- the P6
 Adversarial TRACES (ts/tp/watermark regression, garbage lines, empty trace):
 handled by SourceGuard, no crash. The two live `todo!()` (init_truncation_function_past,
 AggrDefault::add_cst) are DEAD CODE (zero callers / never produced by the AggFunc
-dispatch) -- latent traps, not input-reachable. G11 (SUM/AVG i64 overflow) is a
-release-mode silent WRAP on values near i64::MAX summed within one group, not a
-crash -- extreme edge, deferred.
+dispatch) -- latent traps, not input-reachable. G11 (integer aggregation
+overflow), as of 2026-10-29: SUM and AVG add their integers in i128, so the
+running sum does not wrap. A SUM whose result leaves the i64 range panics when
+it is read ("SUM exceeds the i64 range"); VeriMon's integers have no bound, and
+what SUM should do there is still open. AVG divides the i128 sum as a float.
+MED of an even count takes its two middle values as floats before it adds
+them, as VeriMon does, so it no longer wraps.
 
 ## Verdict-correctness reconciliation (2026-07-21)
 - `once_relevant_range_a_b_special` (the "third T11 copy") is ALREADY CONSOLIDATED

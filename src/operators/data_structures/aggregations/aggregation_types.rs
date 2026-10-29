@@ -192,6 +192,15 @@ impl AggregationLogic for AggrAvg {
     }
 }
 
+/// A numeric constant as a float, as MED reads its values.
+fn float_of(cst: &Constant) -> f64 {
+    match cst {
+        Int(x) => *x as f64,
+        Constant::Flt(DecimalOrInf::Decimal(d)) => d.clone().reverse(),
+        _ => panic!("MED undefined on this constant"),
+    }
+}
+
 impl AggrMed {
     /// n-th smallest value of the multiset (0-indexed, respecting multiplicities).
     fn nth(&self, n: usize) -> Constant {
@@ -220,9 +229,12 @@ impl AggregationLogic for AggrMed {
     fn extract(&mut self) -> Constant {
         let length = self.count;
         if length % 2 == 0 && length >= 2 {
-            let mid_l = self.nth(length / 2 - 1);
-            let mid_r = self.nth(length / 2);
-            (mid_l + mid_r) / Int(2)
+            // The mean of the two middle values, each taken as a float before
+            // they are added, as VeriMon defines it: two integers near the
+            // ends of i64 would overflow if added as integers.
+            let mid_l = float_of(&self.nth(length / 2 - 1));
+            let mid_r = float_of(&self.nth(length / 2));
+            Constant::Flt(DecimalOrInf::Decimal(Decimal::new((mid_l + mid_r) / 2.0)))
         } else {
             // Coerce the median to a float so MED's output type is uniform;
             // `Int + Flt` is not a supported Constant operation.
@@ -339,5 +351,48 @@ impl AggregationLogic for AggrDefault {
 
     fn as_any(&self) -> &dyn Any {
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::init_aggregation_logic_term;
+    use crate::parser::formula_syntax_tree::Constant::{Flt, Int};
+    use crate::parser::formula_syntax_tree::{AggFunc, Constant, Decimal, DecimalOrInf};
+
+    /// MED of `values`, in the order given.
+    fn median(values: &[i64]) -> Constant {
+        let mut med = init_aggregation_logic_term(AggFunc::Med, Int(values[0]));
+        for &x in &values[1..] {
+            med.add_cst(Int(x));
+        }
+        med.extract()
+    }
+
+    fn float(x: f64) -> Constant {
+        Flt(DecimalOrInf::Decimal(Decimal::new(x)))
+    }
+
+    /// The two middle values of an even count near the ends of i64: their
+    /// sum leaves i64, which wrapped to a negative median at i64::MAX and to
+    /// 0 at i64::MIN. VeriMon takes each as a float before adding them.
+    #[test]
+    fn median_of_an_even_count_near_the_ends_of_i64() {
+        assert_eq!(median(&[i64::MAX, i64::MAX]), float(i64::MAX as f64));
+        assert_eq!(median(&[i64::MAX, 0, i64::MAX - 1, i64::MAX]), float(2f64.powi(63)));
+        assert_eq!(median(&[i64::MIN, i64::MIN]), float(i64::MIN as f64));
+        assert_eq!(median(&[i64::MIN, i64::MAX]), float(0.0));
+    }
+
+    /// Above 2^53 a float cannot hold every integer: 2^53 + 1 becomes 2^53,
+    /// and 2^53 + 1.0 rounds back to 2^53. VeriMon rounds each middle value
+    /// before adding, so the median of {1, 2^53 + 1} is 2^52, not the
+    /// 2^52 + 1 that adding the integers first gives.
+    #[test]
+    fn median_of_an_even_count_rounds_each_middle_value_first() {
+        let big = (1i64 << 53) + 1;
+        assert_eq!(median(&[1, big]), float((1i64 << 52) as f64));
+        assert_eq!(median(&[1, 2, 4, 7]), float(3.0));
+        assert_eq!(median(&[5, 1, 3]), float(3.0));
     }
 }
