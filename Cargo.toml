@@ -58,3 +58,7 @@ path = "src/bin/scale.rs"
 [[bin]]
 name = "memcap"
 path = "src/bin/memcap.rs"
+
+[[bin]]
+name = "walk_probe"
+path = "src/bin/walk_probe.rs"

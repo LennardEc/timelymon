@@ -13,3 +13,4 @@ pub mod stable_hash;
 pub mod verdicts;
 pub mod verify;
 pub mod verify_matrix;
+pub mod walk_probe;
