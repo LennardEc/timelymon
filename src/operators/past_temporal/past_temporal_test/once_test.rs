@@ -1892,13 +1892,17 @@ mod test {
     // A timestamp below a beta without one places it (ONCE [1,2], the first
     // 7 lines of a differential-test case): A(0,2) at 358 and A(2,1) at 357
     // arrive before their timestamps, 359 has 610. 357's timestamp (609)
-    // bounds 358 to [609, 610], so 360 (611) lies in its window. That
-    // timestamp updated only the betas reaching 357's outputs; the beta at
-    // 358 waited for an update that happened to find its key, and its
-    // verdict at 360 came with 358's own timestamp, or was lost when that
-    // never came. It must come with 357's. The time points the case left
-    // without a timestamp get theirs: 0 to 356 first, 358 its own (610) right
-    // after 357's.
+    // bounds 358 to [609, 610], so 360 (611) lies in the window of the beta
+    // at 358, and its verdict at 360 must come out by 357's step. The betas
+    // whose window reaches 357's outputs do not include 358, so the sweep of
+    // that timestamp must be widened to reach it; without a widening the
+    // verdict comes out only with 358's own timestamp. What this pins is
+    // that the sweep reaches the time point right above 357: the band a
+    // sweep reads is closed at its upper end, so a sweep widened to 357
+    // alone reaches 358 as well as one widened to the whole stretch without
+    // timestamps next to 357. The time points the case left without a
+    // timestamp get theirs: 0 to 356 first, 358 its own (610) right after
+    // 357's.
     #[test]
     fn once_a_timestamp_below_a_beta_without_one_places_it() {
         use crate::operators::test_infrastructure::{came_by, run_unary_scripted_by_step, step_of, times, ScriptStep::*, ScriptedOperator};
