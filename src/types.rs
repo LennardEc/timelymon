@@ -1356,8 +1356,9 @@ impl SettledCut {
 ///
 /// The clamp relabels the batch, as the waiver bucket of a partitioned send
 /// does (`cover_target`), so `TIMELYMON_COVERPROBE` reports it too, with the
-/// capability it clamped to, and debug and checks builds refuse it
-/// (`progress::output::EMISSION_CHECKS`).
+/// capability it clamped to, debug and checks builds refuse it
+/// (`progress::output::EMISSION_CHECKS`), and release builds count it for the
+/// warning at the end of the run (`progress::output::count_relabel`).
 pub fn min_stamp_clamped(
     cap: &timely::dataflow::operators::Capability<TDataTime>,
     lowest_tp: usize,
@@ -1370,6 +1371,7 @@ pub fn min_stamp_clamped(
         if crate::progress::output::EMISSION_CHECKS {
             panic!("min-stamped emission relabels time point {lowest_tp} up to {floor}: held capability {:?}", cap.time());
         }
+        crate::progress::output::count_relabel();
     }
     cap.delayed(&TDataTime::TimePoint(floor.max(lowest_tp)))
 }

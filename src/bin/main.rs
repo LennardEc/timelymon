@@ -36,6 +36,7 @@ use ooomonitor::parser::csv_parser::{
     Segment,
 };
 use ooomonitor::parser::signature_parser::parse_signature;
+use ooomonitor::progress::output::relabel_warning;
 use ooomonitor::progress::{release_drain, warm_up_timestamps, InputFeeder};
 
 #[derive(Debug, StructOpt)]
@@ -398,6 +399,13 @@ fn main() {
             execute_from_stdin(new_policy.clone(), options.clone(), args.eager_steps, args.progress)
         }
     };
+
+    // Every worker has finished. Release builds send a batch of verdicts
+    // whose stamp lies above its time points rather than lose it, and the run
+    // says so once, here.
+    if let Some(warning) = relabel_warning() {
+        eprintln!("{warning}");
+    }
 
     if res.is_empty() {
         return;

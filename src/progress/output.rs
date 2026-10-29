@@ -11,6 +11,7 @@
 use crate::building_blocks::fast_hash::FastMap;
 use crate::types::{cover_target, range_to_transmission_range, TDataTime, TransmissionRange, TransmissionType, Valuation};
 use std::ops::Range;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use timely::dataflow::operators::{Capability, CapabilitySet};
 
 /// Debug and checks builds refuse an emission that relabels a verdict or
@@ -20,8 +21,32 @@ use timely::dataflow::operators::{Capability, CapabilitySet};
 /// (`types::min_stamp_clamped`), and a staged batch cleared for want of a
 /// capability. A relabelled batch's stamp no longer covers its time points,
 /// and a dropped one is a lost verdict. Release builds relabel and drop as
-/// before; `TIMELYMON_COVERPROBE` reports each relabel and drop of a send.
+/// before, and count each relabelled batch ([`count_relabel`]);
+/// `TIMELYMON_COVERPROBE` reports each relabel and drop of a send.
 pub(crate) const EMISSION_CHECKS: bool = cfg!(any(debug_assertions, feature = "checks"));
+
+/// The batches of verdicts this process sent relabelled: release builds send
+/// them, and the binary warns once at the end of a run when there were any
+/// ([`relabel_warning`]).
+static RELABELLED: AtomicUsize = AtomicUsize::new(0);
+
+/// A batch of verdicts goes out relabelled: under a stamp above some of its
+/// time points.
+pub(crate) fn count_relabel() {
+    RELABELLED.fetch_add(1, Ordering::Relaxed);
+}
+
+/// The warning for the batches of verdicts this process sent relabelled, to
+/// print once at the end of a run; `None` when there were none.
+pub fn relabel_warning() -> Option<String> {
+    let n = RELABELLED.load(Ordering::Relaxed);
+    (n > 0).then(|| {
+        format!(
+            "warning: {n} batch(es) of verdicts went out under a stamp above their own time points (relabelled): \
+             such a verdict can follow the SETTLED line that covers it. A checks build (--features checks) refuses this"
+        )
+    })
+}
 
 /// What an operator has computed and not yet sent, by valuation.
 ///
@@ -162,15 +187,18 @@ impl OutputStage {
         };
         self.batch.extend(self.staged.drain());
         let target = cover_target(caps.iter().filter_map(|c| c.time().bounds()), lo, hi);
-        if let (true, Some(target)) = (EMISSION_CHECKS, &target) {
-            assert!(
-                target.bounds().is_some_and(|(from, _)| from == lo),
+        let relabels = target.as_ref().is_some_and(|target| !target.bounds().is_some_and(|(from, _)| from == lo));
+        if let (true, true, Some(target)) = (EMISSION_CHECKS, relabels, &target) {
+            panic!(
                 "single-cover emission relabels [{lo},{hi}] up to {target:?}: caps={:?}",
                 caps.iter().map(|c| c.time()).collect::<Vec<_>>()
             );
         }
         let cap = target.and_then(|target| caps.try_delayed(&target));
         if let Some(cap) = &cap {
+            if relabels {
+                count_relabel();
+            }
             give(cap, &mut self.batch);
         } else if crate::core::diag::diag().cover_probe {
             eprintln!(
@@ -391,6 +419,9 @@ impl Partition {
                         cap.time(),
                         caps.iter().map(|c| c.time()).collect::<Vec<_>>()
                     );
+                }
+                if ix == waiver {
+                    count_relabel();
                 }
                 give(&cap, &mut self.buckets[ix]);
             } else {
@@ -654,7 +685,7 @@ pub(crate) mod legacy {
 
 #[cfg(test)]
 mod tests {
-    use super::{legacy, OutputStage, Partition, EMISSION_CHECKS};
+    use super::{legacy, relabel_warning, OutputStage, Partition, EMISSION_CHECKS, RELABELLED};
     use crate::building_blocks::fast_hash::FastMap;
     use crate::operators::test_infrastructure::test_seeds;
     use crate::parser::formula_syntax_tree::Constant::Int;
@@ -667,6 +698,7 @@ mod tests {
     use rand::rngs::StdRng;
     use rand::RngExt;
     use std::ops::Range;
+    use std::sync::atomic::Ordering;
     use timely::dataflow::operators::{Capability, CapabilitySet};
     use timely::order::PartialOrder;
 
@@ -1264,12 +1296,16 @@ mod tests {
     /// - A min stamp at 2 under the held capability open from 5: release
     ///   builds stamp the batch at 5.
     /// - A clear of a staged verdict: release builds drop it.
+    ///
+    /// Release builds count each relabelled send for the warning at the end
+    /// of the run. Other tests relabel in parallel, so a relabelled send must
+    /// raise the count, and nothing here can tell how far.
     #[test]
     fn a_relabelling_or_dropping_emission_is_refused_in_debug_and_checks_builds() {
         with_root(|root| {
             let open_5 = caps_of(root, &[TDataTime::open(5)]);
             let one = |tp: usize| (val(0), vec![Single(tp)]);
-            let cases: [(&str, Box<dyn Fn() -> (Option<String>, Sent)>, Sent); 5] = [
+            let cases: [(&str, Box<dyn Fn() -> (Option<String>, Sent)>, Sent, bool); 5] = [
                 (
                     "partitioned emission relabels [2,2], which no held capability covers, up to TimePoint(5)",
                     Box::new(|| {
@@ -1277,6 +1313,7 @@ mod tests {
                         (panic_of(|| stage.flush_partitioned(&open_5, recorder(&mut sent))), sent)
                     }),
                     vec![(TimePoint(5), vec![one(2)])],
+                    true,
                 ),
                 (
                     "partitioned emission with no mintable cover for [2,2]: caps=[] bucket_tps=[[(2, 2)]]",
@@ -1285,6 +1322,7 @@ mod tests {
                         (panic_of(|| stage.flush_partitioned(&CapabilitySet::new(), recorder(&mut sent))), sent)
                     }),
                     vec![],
+                    false,
                 ),
                 (
                     "single-cover emission relabels [2,3] up to TimePoint(5)",
@@ -1300,6 +1338,7 @@ mod tests {
                         }
                         vec![(TimePoint(5), map.drain().collect())]
                     },
+                    true,
                 ),
                 (
                     "min-stamped emission relabels time point 2 up to 5: held capability Interval(5, 18446744073709551615)",
@@ -1309,6 +1348,7 @@ mod tests {
                         (panic_of(|| stage.flush_scalar(|lo| min_stamp_clamped(&held, lo), recorder(&mut sent))), sent)
                     }),
                     vec![(TimePoint(5), vec![one(2)])],
+                    true,
                 ),
                 (
                     "a scalar send dropped 1 staged valuation(s), the lowest time point Some(2), with no capability to send them under",
@@ -1319,15 +1359,23 @@ mod tests {
                         (refused, Sent::new())
                     }),
                     vec![],
+                    false,
                 ),
             ];
-            for (message, emit, released) in cases {
+            for (message, emit, released, relabels) in cases {
+                let before = RELABELLED.load(Ordering::Relaxed);
                 let (refused, sent) = emit();
                 if EMISSION_CHECKS {
                     assert!(refused.as_deref().is_some_and(|m| m.starts_with(message)), "{message}: {refused:?}");
                 } else {
                     assert_eq!(refused, None, "release builds refuse nothing: {message}");
                     assert_sent(&sent, &released, || message.to_string());
+                    if relabels {
+                        let after = RELABELLED.load(Ordering::Relaxed);
+                        assert!(after > before, "{message}: counted {before} before and {after} after");
+                        let warning = relabel_warning().unwrap();
+                        assert!(warning.starts_with("warning: ") && warning.contains("relabelled"), "{warning}");
+                    }
                 }
             }
         });
