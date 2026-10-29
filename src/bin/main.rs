@@ -174,9 +174,12 @@ pub struct ProgArgs {
     /// tp; a fact or timestamp line whose timestamp differs from its tp breaks
     /// the promise and is dropped, with a warning. An ELAPSED claim itself
     /// gives no timestamp. The time points that join the trace together go to
-    /// the operators as one
-    /// message, however many they are: a claim ten billion time points away
-    /// costs what a near one costs. Not with --merged-connectives
+    /// the operators as one message, however many they are, in constant
+    /// memory: a claim ten billion time points away is one message. What
+    /// stays per time point is printing -m 0 output, taking a verdict over
+    /// such a stretch into another temporal operator or a cross product, and
+    /// a LETPAST, whose recursion steps through every time point of it. Not
+    /// with --merged-connectives
     #[structopt(long = "tp-eq-ts")]
     tp_eq_ts: bool,
     /// Evaluate `B AND ((NOT A) SINCE C)` as a negated SINCE joined with B
