@@ -36,11 +36,15 @@ pub(crate) struct Since {
     /// [a,b] and [a,*): an output can move a run's lowest point down, and with
     /// it the key's due window.
     lowers: bool,
+    /// The verdicts go to a sink that takes them in order
+    /// (`Sink::order_sensitive`): a [0,b] key visits its subscribers in the
+    /// map's order.
+    order_sensitive: bool,
 }
 
 impl Since {
-    pub(crate) fn new(interval: TimeInterval, rhs_key: Projection) -> Self {
-        Since { interval, rhs_key, lowers: interval.get_start() > 0 }
+    pub(crate) fn new(interval: TimeInterval, rhs_key: Projection, order_sensitive: bool) -> Self {
+        Since { interval, rhs_key, lowers: interval.get_start() > 0, order_sensitive }
     }
 
     /// Lowers `key`'s window for each tuple of `emitted` that holds somewhere.
@@ -63,7 +67,7 @@ impl Family for Since {
     const INPUTS: InputSet = InputSet::DATA;
 
     fn new_state(&self) -> Self::State {
-        init_overlap_free_partial_since(self.interval)
+        init_overlap_free_partial_since(self.interval, self.order_sensitive)
     }
 
     fn store_key<'t>(&self, port: Port, tuple: &'t Valuation) -> Cow<'t, Valuation> {

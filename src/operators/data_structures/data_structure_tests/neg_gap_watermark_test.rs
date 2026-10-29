@@ -66,7 +66,7 @@ mod neg_gap_watermark_test {
     #[test]
     fn past_since_0_b_cleanup_can_empty_alpha_seq_while_key_survives() {
         let interval = TimeInterval::new(0, TS::new(5));
-        let mut ds = BetaAlphaSequence0::new(interval);
+        let mut ds = BetaAlphaSequence0::new(interval, false);
         let mut obs = ObservationSequence::init();
         let beta_val = vec![Int(7)];
 

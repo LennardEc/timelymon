@@ -2159,7 +2159,7 @@ macro_rules! subscriber_subject {
 subscriber_subject!(
     SinceWithin,
     Since,
-    SinceWithin::new,
+    |interval| SinceWithin::new(interval, false),
     |key: &SinceWithin| Some(key.interval),
     |key: &SinceWithin| key.seq_ceiling
 );

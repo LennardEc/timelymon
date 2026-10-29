@@ -1,7 +1,8 @@
 //! The keyed store of a temporal operator: each key's state in a map and,
 //! when the operator keeps one, the agenda of its time path beside it
-//! ([`super::agenda`]). A SINCE [0,b] key keeps one of its own, of its
-//! subscribers, each filed at its reach (`variant_0_b::Reach`).
+//! ([`super::agenda`]). A SINCE [0,b] key whose verdicts may come in any
+//! order keeps one of its own, of its subscribers, each filed at its reach
+//! (`variant_0_b::Reach`).
 //!
 //! The store keeps the agenda in step with the map: every method that hands
 //! out a state to change refiles the key when its slot moved (`upsert`, the

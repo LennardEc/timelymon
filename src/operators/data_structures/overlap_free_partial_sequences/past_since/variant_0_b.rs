@@ -31,8 +31,8 @@ impl SubscriberKey for BetaAlphaSequence0 {
     type Entry = PastSats0;
     type Rules = Since;
     /// The alpha runs, the interval, the agenda ceiling and the subscribers'
-    /// reach.
-    type Shared<'a> = (&'a PartialSequence, TimeInterval, &'a mut usize, &'a mut KeyedStore<Valuation, Reach>);
+    /// reach, if the key keeps one.
+    type Shared<'a> = (&'a PartialSequence, TimeInterval, &'a mut usize, &'a mut Option<KeyedStore<Valuation, Reach>>);
 
     fn split(&mut self) -> (Self::Shared<'_>, &mut HashMap<Valuation, PastSats0>) {
         ((&self.satisfactions, self.interval, &mut self.seq_ceiling, &mut self.reach), &mut self.subscribers)
@@ -43,13 +43,15 @@ impl SubscriberKey for BetaAlphaSequence0 {
         Placement::Places(insert_beta_compute_sat(relevant_seq, obs_seq, *interval, tp))
     }
 
-    /// The agenda ceiling and the subscriber's reach take in the end of the
-    /// record's alpha stretch, also where it is the beta itself because no
-    /// alpha follows it.
+    /// The agenda ceiling and the subscriber's reach, if the key keeps one,
+    /// take in the end of the record's alpha stretch, also where it is the
+    /// beta itself because no alpha follows it.
     fn fold((_, _, seq_ceiling, reach): &mut Self::Shared<'_>, tuple: &Valuation, _tp: usize, p: &Placement<PastSat0, ()>) {
         if let Placement::Places(sat) = p {
             **seq_ceiling = (**seq_ceiling).max(sat.seq);
-            reach.upsert(tuple, Reach::default, |r, _| r.raise(sat.seq));
+            if let Some(reach) = reach.as_mut() {
+                reach.upsert(tuple, Reach::default, |r, _| r.raise(sat.seq));
+            }
         }
     }
 
@@ -98,24 +100,17 @@ pub fn insert_alpha_variant(
         beta_alpha.seq_ceiling = beta_alpha.seq_ceiling.max(iv.flatten().1);
     }
 
-    // Only the subscribers filed at the band's start less one or above have
-    // a run the band selects. The insert raises the stretch end of a run it
-    // selects to the interval's end, never beyond, and the subscriber's
-    // reach takes that end in.
+    // The insert raises the stretch end of a run it selects to the
+    // interval's end, never beyond, and the subscriber's reach takes that
+    // end in.
     let interval = beta_alpha.interval;
-    let BetaAlphaSequence0 { subscribers, reach, .. } = beta_alpha;
     let mut results = Vec::new();
     for new_interval in new_intervals {
         let (lower, upper) = new_interval.flatten();
-        reach.walk_band(lower.saturating_sub(1), upper, Stale::Abort, "SINCE [0,b] alpha", |valuation, r| {
-            let Some(sats) = subscribers.get_mut(valuation) else {
-                return;
-            };
-            let Some(span) = select(&sats.satisfactions, Band::SinceReach, new_interval) else {
-                return;
-            };
+        visit_reaching(beta_alpha, lower, upper, "SINCE [0,b] alpha", |valuation, sats| {
+            let span = select(&sats.satisfactions, Band::SinceReach, new_interval)?;
             results.push((valuation.clone(), insert_alpha_sats_update(sats, span, new_interval, interval, obs_seq)));
-            r.raise(upper);
+            Some(upper)
         });
     }
     results
@@ -183,22 +178,61 @@ pub fn update_time_variant(
     if beta_alpha.satisfactions.is_empty() {
         return Vec::new();
     }
-    // Only the subscribers filed at the band's start less one or above have
-    // a run the band selects. A time update raises no alpha stretch end, so
-    // every subscriber stays where it is filed.
+    // A time update raises no alpha stretch end, so every subscriber stays
+    // where it is filed.
     let interval = beta_alpha.interval;
-    let BetaAlphaSequence0 { subscribers, reach, .. } = beta_alpha;
     let mut result = Vec::new();
-    reach.walk_band(relevant_range.start.saturating_sub(1), relevant_range.end, Stale::Abort, "SINCE [0,b] time", |valuation, _| {
-        let Some(sats) = subscribers.get_mut(valuation) else {
-            return;
-        };
+    visit_reaching(beta_alpha, relevant_range.start, relevant_range.end, "SINCE [0,b] time", |valuation, sats| {
         let res = update_time_sats(sats, interval, obs_seq, &relevant_range);
         if !res.is_empty() {
             result.push((valuation.clone(), res));
         }
+        None
     });
     result
+}
+
+/// Visits the subscribers of `beta_alpha` whose runs a band from `lo` to
+/// `hi` can select, and raises the reach of each to the stretch end that
+/// `visit` returns. A key with a reach visits the subscribers filed at
+/// `lo - 1` or above, in the order of their reach. A key without one (its
+/// verdicts go to a sink that takes them in order: SUM and AVG fold their
+/// terms in the order they come) visits every subscriber in the map's order,
+/// as the operator visits its keys for such a sink. `op` names the caller in
+/// the message of the check of debug builds.
+fn visit_reaching(
+    beta_alpha: &mut BetaAlphaSequence0,
+    lo: usize,
+    hi: usize,
+    op: &str,
+    mut visit: impl FnMut(&Valuation, &mut PastSats0) -> Option<usize>,
+) {
+    let BetaAlphaSequence0 { subscribers, reach, .. } = beta_alpha;
+    let Some(reach) = reach else {
+        for (valuation, sats) in subscribers.iter_mut() {
+            #[cfg(test)]
+            VISITED_HERE.with(|n| n.set(n.get() + 1));
+            visit(valuation, sats);
+        }
+        return;
+    };
+    reach.walk_band(lo.saturating_sub(1), hi, Stale::Abort, op, |valuation, r| {
+        let Some(sats) = subscribers.get_mut(valuation) else {
+            return;
+        };
+        #[cfg(test)]
+        VISITED_HERE.with(|n| n.set(n.get() + 1));
+        if let Some(end) = visit(valuation, sats) {
+            r.raise(end);
+        }
+    });
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The subscribers the walks of this thread visited: tests run in
+    /// parallel, so a test pins the visits of its own walks here.
+    static VISITED_HERE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// A subscriber's reach in a SINCE [0,b] key, its slot in the key's store of
@@ -206,9 +240,10 @@ pub fn update_time_variant(
 /// runs. A band from `lo` selects a run only when its stretch reaches
 /// `lo - 1` (`Band::SinceReach`), so a time update or an alpha insert visits
 /// the subscribers filed at `lo - 1` or above and passes over the others
-/// without a look. Until clean-up a key keeps every subscriber it ever had,
-/// and the stretches of almost all of them may have ended long ago: a user
-/// who creates a page every few seconds is one key with a subscriber per page.
+/// without a look (`visit_reaching`). Until clean-up a key keeps every
+/// subscriber it ever had, and the stretches of almost all of them may have
+/// ended long ago: a user who creates a page every few seconds is one key
+/// with a subscriber per page.
 /// Whatever raises a `seq` raises the reach: a beta's record (the fold) and
 /// an alpha insert. A merge of runs keeps the farther end of their two
 /// stretches, which raises nothing beyond them, and a run that clean-up drops
@@ -346,7 +381,9 @@ pub fn clean_up(
         );
         let keep = !subs.satisfactions.is_empty();
         if !keep {
-            reach.retain_key(valuation, |_| false);
+            if let Some(reach) = reach.as_mut() {
+                reach.retain_key(valuation, |_| false);
+            }
         }
         keep
     });
@@ -380,13 +417,16 @@ pub fn clean_up(
 
 #[cfg(test)]
 mod tests {
-    //! The walks over the subscribers filed at a band's start against the
-    //! walks over every subscriber that they replaced, on random scripts, and
-    //! where a subscriber is filed.
+    //! The walks over the subscribers filed at a band's start, and those in
+    //! the map's order, against the walks over every subscriber that they
+    //! replaced, on random scripts; where a subscriber is filed; and which
+    //! subscribers an alpha insert and a time update visit.
 
     use super::*;
     use crate::operators::data_structures::observation_sequence::TimestampLookup;
-    use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::OverlapFreePartialSequencesPast;
+    use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::{
+        init_overlap_free_partial_since, OverlapFreePartialSequencesPast,
+    };
     use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::{insert_alpha_subscribers_generic, update_time_subscribers};
     use crate::operators::past_temporal::past_shared_functionalities::since_message_selector;
     use crate::parser::formula_syntax_tree::Constant;
@@ -398,7 +438,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     /// The alpha insert as it was before the subscribers were filed: it
-    /// visits every subscriber.
+    /// visits every subscriber, in the map's order.
     fn alphas_over_every(
         key: &mut BetaAlphaSequence0,
         tps: Vec<TransmissionRange>,
@@ -418,7 +458,7 @@ mod tests {
     }
 
     /// The time update as it was before the subscribers were filed: it visits
-    /// every subscriber.
+    /// every subscriber, in the map's order.
     fn time_over_every(
         key: &mut BetaAlphaSequence0,
         obs: &mut ObservationSequence,
@@ -432,10 +472,10 @@ mod tests {
     }
 
     /// The positions of `out` by subscriber, each with how often it came out.
-    fn positions(out: Vec<(Valuation, Vec<Range<usize>>)>) -> BTreeMap<(Valuation, usize), usize> {
+    fn positions(out: &[(Valuation, Vec<Range<usize>>)]) -> BTreeMap<(Valuation, usize), usize> {
         let mut m = BTreeMap::new();
         for (valuation, ranges) in out {
-            for p in ranges.into_iter().flatten() {
+            for p in ranges.iter().cloned().flatten() {
                 *m.entry((valuation.clone(), p)).or_insert(0) += 1;
             }
         }
@@ -448,24 +488,35 @@ mod tests {
     }
 
     fn reach_of(key: &BetaAlphaSequence0, valuation: &Valuation) -> Option<usize> {
-        key.reach.get(valuation).map(|r| r.0)
+        key.reach.as_ref()?.get(valuation).map(|r| r.0)
+    }
+
+    /// How many subscribers the walks of `f` visit.
+    fn visits(f: impl FnOnce()) -> usize {
+        let before = VISITED_HERE.with(|n| n.get());
+        f();
+        VISITED_HERE.with(|n| n.get()) - before
     }
 
     /// Random scripts of time messages, alphas, betas of four subscribers and
     /// clean-ups at settled frontiers over twelve time points, under windows
-    /// [0,b]: the key that visits the subscribers by reach (betas through
-    /// the range driver, every operation with the structure's checks, which
-    /// include that every subscriber is filed at or above every `seq` of its
-    /// runs) emits every position as often as the key that visits every
-    /// subscriber (betas one by one), and leaves the same runs. Data and time
-    /// messages arrive in any order, and nothing arrives below a frontier
-    /// once the key has been cleaned up there.
+    /// [0,b], against the key that visits every subscriber (betas one by
+    /// one). Every other script runs a key with a reach, the others a key
+    /// whose verdicts go to a sink that takes them in order; betas go in
+    /// through the range driver, every operation with the structure's checks,
+    /// which include that every subscriber is filed at or above every `seq`
+    /// of its runs. The key with a reach emits every position as often; the
+    /// other emits the same verdicts in the same order on an alpha insert and
+    /// a time update. Both leave the same runs. Data and time messages arrive
+    /// in any order, and nothing arrives below a frontier once the key has
+    /// been cleaned up there.
     #[test]
-    fn the_walk_by_reach_emits_as_the_walk_over_every_subscriber() {
+    fn the_walks_emit_as_the_walk_over_every_subscriber() {
         const TPS: usize = 12;
         let mut rng = StdRng::seed_from_u64(0x5ab5_c41b);
         let mut cleaned = 0;
-        for case in 0..600 {
+        for case in 0..1200 {
+            let order_sensitive = case % 2 == 1;
             let b = [0, 1, 2, 3, 5, 8][rng.random_range(0..6)];
             let interval = TimeInterval::new(0, TS::new(b));
             let mut stamps = Vec::with_capacity(TPS);
@@ -474,7 +525,7 @@ mod tests {
                 stamps.push(ts);
                 ts += rng.random_range(0..3);
             }
-            let (mut key, mut reference) = (BetaAlphaSequence0::new(interval), BetaAlphaSequence0::new(interval));
+            let (mut key, mut reference) = (BetaAlphaSequence0::new(interval, order_sensitive), BetaAlphaSequence0::new(interval, true));
             let (mut obs, mut obs_ref) =
                 (ObservationSequence::new(TimestampLookup::Given), ObservationSequence::new(TimestampLookup::Given));
             let mut named = vec![false; TPS];
@@ -484,6 +535,10 @@ mod tests {
                 let tp = rng.random_range(frontier..TPS);
                 let hi = (tp + rng.random_range(0..3)).min(TPS - 1);
                 let range = if tp == hi { Single(tp) } else { Multiple(tp, hi) };
+                // an alpha insert and a time update of a key without a reach
+                // emit in the reference's order; the range driver splits a
+                // subscriber's betas into other ranges
+                let mut same_order = order_sensitive;
                 let (out, out_ref) = match rng.random_range(0..9) {
                     0..=2 => {
                         let open: Vec<usize> = (frontier..TPS).filter(|&t| !named[t]).collect();
@@ -509,6 +564,7 @@ mod tests {
                     5..=7 => {
                         let valuation = vec![Constant::Int(rng.random_range(0..4))];
                         script.push(format!("betas {valuation:?} {range:?}"));
+                        same_order = false;
                         let out = key.insert_betas(&valuation, &[range], &mut obs);
                         let out_ref: Vec<Range<usize>> =
                             (tp..=hi).flat_map(|t| reference.insert_subscriber_beta(&valuation, t, &mut obs_ref)).collect();
@@ -529,23 +585,28 @@ mod tests {
                         (Vec::new(), Vec::new())
                     }
                 };
-                assert_eq!(positions(out), positions(out_ref), "case {case}, b {b}, stamps {stamps:?}: {script:?}");
-                assert_eq!(runs(&key), runs(&reference), "case {case}, b {b}, stamps {stamps:?}: {script:?}");
-                assert_eq!(key.seq_ceiling, reference.seq_ceiling, "case {case}: {script:?}");
+                let ctx = || format!("case {case}, in order {order_sensitive}, b {b}, stamps {stamps:?}: {script:?}");
+                if same_order {
+                    assert_eq!(out, out_ref, "{}", ctx());
+                } else {
+                    assert_eq!(positions(&out), positions(&out_ref), "{}", ctx());
+                }
+                assert_eq!(runs(&key), runs(&reference), "{}", ctx());
+                assert_eq!(key.seq_ceiling, reference.seq_ceiling, "{}", ctx());
             }
         }
-        assert!(cleaned > 600, "the scripts clean up only {cleaned} times");
+        assert!(cleaned > 1200, "the scripts clean up only {cleaned} times");
     }
 
     /// A subscriber is filed at the end of the alpha stretch of its runs: a
     /// beta's record files it there, an alpha insert that extends the
     /// stretch files it higher, an alpha stretch that starts above it leaves
-    /// it where it is, and clean-up takes it out with its last run. A band
-    /// whose start lies more than one above the end of a subscriber's
-    /// stretch passes it over.
+    /// it where it is, and clean-up takes it out with its last run. An alpha
+    /// insert or a time update whose band starts more than one above the end
+    /// of a subscriber's stretch passes it over.
     #[test]
     fn a_subscriber_is_filed_at_the_end_of_its_alpha_stretch() {
-        let mut key = BetaAlphaSequence0::new(TimeInterval::new(0, TS::new(3)));
+        let mut key = BetaAlphaSequence0::new(TimeInterval::new(0, TS::new(3)), false);
         let mut obs = ObservationSequence::new(TimestampLookup::Identity);
         let (early, late) = (vec![Constant::Int(1)], vec![Constant::Int(2)]);
         key.insert_alpha(vec![Multiple(2, 4)], &mut obs);
@@ -553,19 +614,54 @@ mod tests {
         key.insert_beta(&early, 1, &mut obs);
         key.insert_beta(&late, 7, &mut obs);
         assert_eq!((reach_of(&key, &early), reach_of(&key, &late)), (Some(4), Some(7)));
-        // the alpha at 8 extends the stretch of the beta at 7 alone
-        key.insert_alpha(vec![Single(8)], &mut obs);
+        // the alpha at 8 extends the stretch of the beta at 7 alone, and
+        // visits its subscriber alone
+        assert_eq!(visits(|| drop(key.insert_alpha(vec![Single(8)], &mut obs))), 1);
         assert_eq!((reach_of(&key, &early), reach_of(&key, &late)), (Some(4), Some(8)));
-        // an alpha stretch from 11 on reaches no run: neither moves
-        key.insert_alpha(vec![Multiple(11, 12)], &mut obs);
+        // an alpha stretch from 11 on reaches no run: it visits no
+        // subscriber, and neither moves
+        assert_eq!(visits(|| drop(key.insert_alpha(vec![Multiple(11, 12)], &mut obs))), 0);
         assert_eq!((reach_of(&key, &early), reach_of(&key, &late)), (Some(4), Some(8)));
-        // a band from 6 visits the subscribers filed at 5 or above
-        let mut visited = Vec::new();
-        key.reach.walk_band(5, 9, Stale::Abort, "test", |valuation, _| visited.push(valuation.clone()));
-        assert_eq!(visited, vec![late.clone()]);
+        // a time update over a band from 6 visits the subscribers filed at 5
+        // or above
+        assert_eq!(visits(|| drop(key.insert_time(&mut obs, 6..9, 6))), 1);
         // below the frontier 6 the stretch after the beta at 1 has ended
         key.clean_up(6, &mut obs);
         assert_eq!((reach_of(&key, &early), reach_of(&key, &late)), (None, Some(8)));
-        assert_eq!(key.reach.len(), 1);
+        assert_eq!(key.reach.as_ref().map(KeyedStore::len), Some(1));
+    }
+
+    /// A key whose verdicts go to a sink that takes them in order, as the
+    /// SINCE family builds it for SUM and AVG, keeps no reach: an alpha insert
+    /// and a time update visit every subscriber, also one whose stretch ended
+    /// long before the band, where a key with a reach visits one. The alpha
+    /// insert hands the verdicts out in the order of the subscribers' map,
+    /// which differs from the order of their valuations.
+    #[test]
+    fn a_key_for_a_sink_that_takes_verdicts_in_order_walks_in_the_maps_order() {
+        let interval = TimeInterval::new(0, TS::new(3));
+        let (early, late) = (vec![Constant::Int(1)], vec![Constant::Int(2)]);
+        for order_sensitive in [false, true] {
+            let mut key = init_overlap_free_partial_since(interval, order_sensitive);
+            let mut obs = ObservationSequence::new(TimestampLookup::Identity);
+            key.insert_alpha(vec![Multiple(2, 4)], &mut obs);
+            key.insert_beta(&early, 1, &mut obs);
+            key.insert_beta(&late, 7, &mut obs);
+            let visited = if order_sensitive { 2 } else { 1 };
+            assert_eq!(visits(|| drop(key.insert_alpha(vec![Single(8)], &mut obs))), visited, "in order {order_sensitive}");
+            assert_eq!(visits(|| drop(key.insert_time(&mut obs, 6..9, 6))), visited, "in order {order_sensitive}");
+        }
+
+        let mut key = BetaAlphaSequence0::new(interval, true);
+        let mut obs = ObservationSequence::new(TimestampLookup::Identity);
+        let mut subscribers: Vec<Valuation> = (0..16).map(|x| vec![Constant::Int(x)]).collect();
+        for subscriber in &subscribers {
+            key.insert_beta(subscriber, 1, &mut obs);
+        }
+        let emitted: Vec<Valuation> = key.insert_alpha(vec![Single(2)], &mut obs).into_iter().map(|(v, _)| v).collect();
+        let order: Vec<Valuation> = key.subscribers.keys().cloned().collect();
+        assert_eq!(emitted, order);
+        subscribers.sort();
+        assert_ne!(order, subscribers, "the map's order is the order of the valuations");
     }
 }

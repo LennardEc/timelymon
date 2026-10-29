@@ -43,7 +43,7 @@ mod since_clean_up_rules_test {
     #[test]
     fn alpha_only_key_is_removed_in_every_variant() {
         for interval in intervals() {
-            let mut ds = init_overlap_free_partial_since(interval);
+            let mut ds = init_overlap_free_partial_since(interval, false);
             let mut obs = identity_obs(20);
             ds.insert_alpha(vec![TransmissionRange::Single(1)], &mut obs);
             assert_eq!(CleanUp::CleanUp, ds.clean_up(15, &mut obs), "{:?}", interval);
@@ -56,7 +56,7 @@ mod since_clean_up_rules_test {
     #[test]
     fn beta_only_key_is_removed_in_every_variant() {
         for interval in intervals() {
-            let mut ds = init_overlap_free_partial_since(interval);
+            let mut ds = init_overlap_free_partial_since(interval, false);
             let mut obs = identity_obs(20);
             ds.insert_beta(&vec![Int(7)], 1, &mut obs);
             assert_eq!(CleanUp::CleanUp, ds.clean_up(15, &mut obs), "{:?}", interval);
@@ -70,7 +70,7 @@ mod since_clean_up_rules_test {
     #[test]
     fn key_with_alpha_and_beta_at_one_tp_is_removed_in_every_variant() {
         for interval in intervals() {
-            let mut ds = init_overlap_free_partial_since(interval);
+            let mut ds = init_overlap_free_partial_since(interval, false);
             let mut obs = identity_obs(20);
             ds.insert_alpha(vec![TransmissionRange::Single(1)], &mut obs);
             ds.insert_beta(&vec![Int(7)], 1, &mut obs);
@@ -82,7 +82,7 @@ mod since_clean_up_rules_test {
     // window start ts 3: parked, owes nothing, dropped once the cut passes 2.
     #[test]
     fn a_inf_parked_beta_whose_run_ends_before_the_window_is_dropped() {
-        let mut ds = init_overlap_free_partial_since(TimeInterval::new(2, TS::INFINITY));
+        let mut ds = init_overlap_free_partial_since(TimeInterval::new(2, TS::INFINITY), false);
         let mut obs = identity_obs(20);
         assert!(ds.insert_beta(&vec![Int(7)], 1, &mut obs).is_empty());
         let res = ds.insert_alpha(vec![TransmissionRange::Single(2)], &mut obs);
@@ -95,7 +95,7 @@ mod since_clean_up_rules_test {
     // owes the verdict at 3 once alpha and timestamp at 3 arrive.
     #[test]
     fn a_inf_parked_beta_with_open_run_is_kept_and_later_emits() {
-        let mut ds = init_overlap_free_partial_since(TimeInterval::new(2, TS::INFINITY));
+        let mut ds = init_overlap_free_partial_since(TimeInterval::new(2, TS::INFINITY), false);
         let mut obs = identity_obs(2);
         let beta = vec![Int(7)];
         assert!(ds.insert_beta(&beta, 1, &mut obs).is_empty());

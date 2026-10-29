@@ -566,9 +566,10 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
             summaries,
             move |capability, _| {
                 let progress = HullsProgress::new(past_window_capability(capability, interval), interval, cycle, &[Port::Beta], PastHulls::default());
-                let family = Since::new(interval, rhs_key);
+                let sink = Verdicts;
+                let family = Since::new(interval, rhs_key, sink.order_sensitive());
                 let due = SinceDue::new(interval);
-                let mut op = TemporalOp::new("since", family, due, path, end, obs, Verdicts, progress);
+                let mut op = TemporalOp::new("since", family, due, path, end, obs, sink, progress);
                 move |(time_input, time_frontier), (lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
                     time_input.for_each_time(|time, data| {
                         op.on_time(time.time(), TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))));
@@ -595,8 +596,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
     /// on it when an operand reads the loop's feedback. A band from 0 visits
     /// every key, one above it the keys the agenda files there; many keys
     /// fold into one group's aggregate, so SUM and AVG visit every key in the
-    /// map's order (`Aggregate::order_sensitive`). The terms are merged as
-    /// they come. The place decides:
+    /// map's order (`Aggregate::order_sensitive`), and a [0,b] key every
+    /// subscriber in its map's order. The terms are merged as they come. The
+    /// place decides:
     /// - the progress: off the cycle the owed hulls with the lowest parked
     ///   aggregate kept owed, all three inputs in the open tail (the operator
     ///   parks no arrival mints, and dropping the capability once only time
@@ -679,7 +681,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                 } else {
                     PastAggregationProgress::Hulls(HullsProgress::new(capability, interval, cycle, &[], PastHulls::default()))
                 };
-                let family = Since::new(interval, rhs_key);
+                let family = Since::new(interval, rhs_key, sink.order_sensitive());
                 let due = SinceDue::new(interval);
                 let mut op = TemporalOp::new("since_agg", family, due, path, end, obs, sink, progress);
                 move |(time_input, time_frontier), (lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
