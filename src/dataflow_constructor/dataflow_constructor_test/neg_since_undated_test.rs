@@ -93,4 +93,34 @@ mod tests {
             }
         }
     }
+
+    /// C(1) at 0 and no alpha over the time points 0 to 4, timestamp = time
+    /// point. Every fact comes first, so the alphas are settled while the
+    /// timestamp of one time point trails the others, as a time message on
+    /// another worker can. The beta at 0 starts its run at the lowest time
+    /// point whose timestamp lies in the window; with the trailing one right
+    /// below that, it must wait for it, since the run's start is never
+    /// lowered: `[2,*)` lost 2 when 2's timestamp trailed, `[1,3]` and
+    /// `[1,5]` lost 1 when 1's did, and so did the recursive forms.
+    #[test]
+    fn a_run_starts_at_a_time_point_whose_timestamp_trails_the_alphas() {
+        let rounds: Vec<Round> = vec![(0, 0, vec!["C(1)".into()]), (1, 1, vec![]), (2, 2, vec![]), (3, 3, vec![]), (4, 4, vec![])];
+        let cases: [(&str, &[usize]); 6] = [
+            ("(NOT A(x0)) SINCE [2,*) C(x0)", &[2, 3, 4]),
+            ("(NOT A(x0)) SINCE [2,5] C(x0)", &[2, 3, 4]),
+            ("(NOT A(x0)) SINCE [1,3] C(x0)", &[1, 2, 3]),
+            ("(NOT A(x0)) SINCE [1,5] C(x0)", &[1, 2, 3, 4]),
+            ("LETPAST rec(x0) = ((C(x0)) OR ((NOT A(x0)) SINCE [1,5] rec(x0))) IN rec(x0)", &[0, 1, 2, 3, 4]),
+            ("LETPAST rec(x0) = ((C(x0)) OR ((NOT A(x0)) SINCE [1,*) rec(x0))) IN rec(x0)", &[0, 1, 2, 3, 4]),
+        ];
+        for (policy, tps) in cases {
+            let want: Verdicts = tps.iter().map(|&tp| ("1".to_string(), tp)).collect();
+            for late in 1..=3 {
+                for workers in [1, 2] {
+                    let got = run(policy, &rounds, workers, Feed::TimeTrails(late), false, false);
+                    assert_eq!(got, want, "`{policy}`, {workers} worker(s), timestamp of {late} last");
+                }
+            }
+        }
+    }
 }

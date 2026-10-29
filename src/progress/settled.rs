@@ -66,6 +66,33 @@ impl SettledView {
             self.elements.extend(f.iter().filter_map(TDataTime::bounds).map(|(lo, hi)| Run { lo, hi }));
             self.any_top_only |= !f.is_empty() && self.elements.len() == before;
         }
+        self.settle();
+        if crate::core::diag::diag().clamp_hit {
+            if let (Some(lo), Some(tail)) = (self.clamp_hit(), self.tail) {
+                eprintln!(
+                    "[CLAMP-HIT] live stretch lo={lo} would have claimed up to {} but tail={tail} caps it at {}",
+                    lo - 1,
+                    tail - 1
+                );
+            }
+        }
+    }
+
+    /// The view of the inputs of `views` together: what one reread of all
+    /// their frontiers gives.
+    pub fn union(views: &[&SettledView]) -> SettledView {
+        let mut view = SettledView::new();
+        for v in views {
+            view.elements.extend_from_slice(&v.elements);
+            view.any_top_only |= v.any_top_only;
+        }
+        view.settle();
+        view
+    }
+
+    /// The live set of the elements read: sorted, the tail and the live
+    /// stretches below it.
+    fn settle(&mut self) {
         self.elements.sort_unstable();
         // sorted by `lo`, so the first open element is the lowest
         self.tail = self.elements.iter().find(|e| e.hi == usize::MAX).map(|e| e.lo);
@@ -77,15 +104,6 @@ impl SettledView {
                 .filter(|e| e.hi != usize::MAX && e.lo < below)
                 .map(|e| Run { lo: e.lo, hi: e.hi.min(below - 1) }),
         );
-        if crate::core::diag::diag().clamp_hit {
-            if let (Some(lo), Some(tail)) = (self.clamp_hit(), self.tail) {
-                eprintln!(
-                    "[CLAMP-HIT] live stretch lo={lo} would have claimed up to {} but tail={tail} caps it at {}",
-                    lo - 1,
-                    tail - 1
-                );
-            }
-        }
         #[cfg(any(test, debug_assertions, feature = "checks"))]
         self.check();
     }
@@ -535,6 +553,29 @@ mod tests {
                 for eos in [0, 5, 8, MAX] {
                     assert_cut_is_legacy(&view, &fs, eos, &xs);
                 }
+            }
+        }
+    }
+
+    /// The union of two views is the view of both their inputs: every pair
+    /// of antichains of at most 2 elements on 0..=6, `{Top}` and the empty
+    /// one included.
+    #[test]
+    fn a_union_of_views_is_the_view_of_their_inputs() {
+        let all = antichains(6, 2);
+        let mut both = SettledView::new();
+        for a in &all {
+            let one = SettledView::read(&[a.borrow()]);
+            for b in &all {
+                let other = SettledView::read(&[b.borrow()]);
+                let fs = [a.borrow(), b.borrow()];
+                both.reread(fs);
+                let union = SettledView::union(&[&one, &other]);
+                let at = Inputs(&fs);
+                assert_eq!(union.elements, both.elements, "elements of {at:?}");
+                assert_eq!(union.tail, both.tail, "tail of {at:?}");
+                assert_eq!(union.live_stretches, both.live_stretches, "live stretches of {at:?}");
+                assert_eq!(union.any_top_only, both.any_top_only, "top of {at:?}");
             }
         }
     }

@@ -5,7 +5,8 @@
 //! reaches no key: the operator resolves its pending betas after every
 //! activation's input (`resolve`), by walking the agenda, which files the keys
 //! with a pending subscriber at their earliest pending time point, up to the
-//! left operand's settled cut. A key with no pending subscriber emits nothing
+//! left operand's settled cut (a window from a above 0: the left operand's
+//! and the time input's). A key with no pending subscriber emits nothing
 //! and stays out of the agenda. An alpha changes no subscriber, so it cannot
 //! move its key's slot. [0,*) reads no timestamp: its time points stay
 //! unnamed.
@@ -33,7 +34,7 @@ use crate::operators::past_temporal::since_due::SinceDue;
 use crate::operators::skipped_sweep::SweepState;
 use crate::parser::formula_syntax_tree::Constant;
 use crate::progress::frontiers::{InputSet, Port};
-use crate::progress::settled::TimedView;
+use crate::progress::settled::{SettledView, TimedView};
 use crate::state::agenda::{AgendaSlot, Banded, Stale};
 use crate::state::store::{Entry, KeyedStore};
 use crate::timeunits::TimeInterval;
@@ -288,7 +289,8 @@ impl Family for NotSince {
         }
     }
 
-    /// The pending betas the left operand's settled set lets go, per record:
+    /// The pending betas the left operand's settled set lets go (a window
+    /// from a above 0: the left operand's and the time input's), per record:
     /// `compute_sats` asks the cut for a bound per satisfaction entry,
     /// relative to that entry's own evidence window, so a gap holds back
     /// exactly the records whose window crosses it. The cut's eos is the
@@ -351,8 +353,20 @@ impl Family for NotSince {
             }
             return;
         }
-        let ports = cx.ports;
-        let cut = ports[0].cut(cx.clocks.all.highest().unwrap_or(0) + 1);
+        // A window from a above 0 reads its run's first output off the
+        // timestamps once, and later passes only extend the run upwards. So
+        // its alphas are read only where the time input has settled them
+        // too: every time point there has its timestamp, also one whose time
+        // message trailed the alphas, which could still lie in the window.
+        let (ports, clocks) = (cx.ports, cx.clocks);
+        let timed;
+        let settled = if self.interval.get_start() > 0 {
+            timed = SettledView::union(&[&ports[0], &clocks.time_view]);
+            &timed
+        } else {
+            &ports[0]
+        };
+        let cut = settled.cut(clocks.all.highest().unwrap_or(0) + 1);
         store.walk_through(cut.scan_end(), Stale::Drop, |key, state| {
             let mut lowered = Vec::new();
             for (tuple, verdicts) in state.seq.compute_sats(&cut, cx.obs) {

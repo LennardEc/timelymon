@@ -29,6 +29,11 @@ pub(super) enum Feed {
     DataThenTime,
     /// Facts two time points ahead of their timestamps.
     DataLeads,
+    /// All facts first, then the timestamps in order but that of the given
+    /// round, which comes last: the facts' input is settled while that time
+    /// point has no timestamp yet, which a time message that trails the
+    /// facts on another worker can leave an operator with.
+    TimeTrails(usize),
     /// Time points (timestamp and facts together) in a random order, each
     /// input's frontier at its lowest time point not yet delivered (a
     /// watermark).
@@ -206,6 +211,11 @@ pub(super) fn run(policy: &str, rounds: &[Round], workers: usize, feed: Feed, la
                 Feed::DataThenTime => {
                     steps.extend((0..rounds.len()).map(|round| (Some(round), None)));
                     steps.extend((0..rounds.len()).map(|round| (None, Some(round))));
+                }
+                Feed::TimeTrails(late) => {
+                    steps.extend((0..rounds.len()).map(|round| (Some(round), None)));
+                    steps.extend((0..rounds.len()).filter(|&round| round != late).map(|round| (None, Some(round))));
+                    steps.push((None, Some(late)));
                 }
                 Feed::DataLeads => {
                     steps.extend((0..rounds.len() + 2).map(|step| {
