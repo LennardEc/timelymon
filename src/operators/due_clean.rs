@@ -105,18 +105,21 @@
 //! [a,*), whose keys never die, keeps its history.
 //!
 //! A window start inside the settled stretch from time point 0 holds the
-//! history back only as far as the key's state still reads dates there.
+//! history back only as far as the key's state still needs timestamps there.
 //! Nothing below the stretch's end can still reach the state, and a due
 //! decision reads such a start only through the stretch
 //! (`SettledCut::bound_from`), the same for every start inside it. Counted
 //! as computed, the start of a run that never breaks (its first position is
 //! the dedup memory of all it emitted) would hold the history from there for
-//! good. What the state still reads differs by family, as their reads below
+//! good. What the state still needs differs by family, as their reads below
 //! the kept history do:
 //! - ONCE and the ONCE aggregation file such a start at their first read
-//!   (`DueSeq::first_read`: the deciding beta of the first run, or the first
-//!   parked beta; `filed`): a run whose deciding beta's date is gone reads its
-//!   end as unknown and would never go.
+//!   (`DueSeq::first_read`: the deciding beta of the first run, its last, or
+//!   the first parked beta; `filed`): a run whose deciding beta's timestamp is
+//!   gone reads its end as unknown and would never go. A run in ONCE [a,b]
+//!   also reads its first beta; that timestamp goes only once the beta's
+//!   window has closed below a settled time point, and the run then reads
+//!   its last beta alone.
 //! - EVENTUALLY and its aggregations prune without the stored starts
 //!   (`HistoryCut::bound_open`): below the kept history a run reads the first
 //!   kept timestamp, no less than its own, which only widens its window; the
@@ -172,11 +175,15 @@ pub(crate) trait DueSeq: AgendaSlot {
     fn due_window(&mut self, obs_seq: &mut ObservationSequence) -> Option<DueWindow>;
     /// Earliest stored item; it moves when a visit removed something.
     fn oldest(&mut self) -> Option<usize>;
-    /// The first time point whose date the key's state still reads, apart
-    /// from the dates its window's start is computed from; `None` files the
-    /// start as computed. A start inside the settled prefix is filed no lower
-    /// than it (`DueClean::filed`). A family that prunes without the stored
-    /// starts (`HistoryCut::bound_open`) names none.
+    /// The first time point whose timestamp the key's state still needs,
+    /// apart from the timestamps its window's start is computed from; `None`
+    /// files the start as computed. The state may read lower ones it no
+    /// longer needs: a run in ONCE [a,b] reads its first beta, whose
+    /// timestamp the history drops once that beta's window has closed below
+    /// a settled time point, and the run then reads its last beta alone. A
+    /// start inside the settled prefix is filed no lower than it
+    /// (`DueClean::filed`). A family that prunes without the stored starts
+    /// (`HistoryCut::bound_open`) names none.
     fn first_read(&mut self) -> Option<usize> {
         None
     }
@@ -424,7 +431,12 @@ impl HistoryCut {
 ///   `DueClean::filed`), and a live time point (with it every owed hull,
 ///   erosion anchor and release range) lies above the prefix. None reads
 ///   further back than a window, and the dated time point before every window
-///   start above the prefix stays.
+///   start above the prefix stays. One read can go lower: a run in ONCE
+///   [a,b] also reads its first beta, which can lie below the key's first
+///   read, at or below `x`. That timestamp goes only once it lies more than b
+///   below x's, so the beta's window has closed inside the prefix with every
+///   position in it taken into the run. The read then finds no timestamp, and
+///   the run reads its last beta alone.
 /// - [0,*) reads no past timestamp: the history goes up to the settled prefix.
 /// - [a,*) with a > 0 reads its betas' timestamps for good and keeps its
 ///   history, as on development.
@@ -762,7 +774,7 @@ impl DueClean {
         self.clean(&TimedView::read(fs), states, obs_seq).is_some()
     }
 
-    /// The last time point whose date no stored state reads any more: the
+    /// The last time point whose timestamp no stored state needs any more: the
     /// window from time point 0 to it is settled under `cut`, and every key's
     /// due window starts after it. The families prune their timestamp history
     /// below it, less what later input at a live time point can still read.

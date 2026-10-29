@@ -55,20 +55,25 @@
 //! below a settled prefix that every filed window lies above
 //! (`DueClean::history_bound`), less the window's reach back from there. A key
 //! is filed from its window's start, or, when that start lies inside the
-//! settled prefix, from the first beta whose date its runs and parked betas
-//! read (`first_read`, at most the prefix's end; `DueClean::filed`): a run that
-//! never breaks keeps its first position as the dedup memory of all it
-//! emitted, and its start would hold the history from there for good, while no
-//! time point below the prefix's end can still reach it. That keeps every date
-//! a stored run, a live time point, the owed hulls, the erosion anchors and the
-//! region-wise release still read: they all lie at or above the first live time
-//! point, a key's first read or a window's start above the prefix. It also
-//! keeps the dated time point below every such window start; a start the
-//! history no longer reaches below is its first kept time point, and everything
-//! under that is settled for good on every input, so the window is settled from
-//! there exactly when it is from its own start. The cut is the core's
-//! `PastHistoryCut`, which the SINCE family shares (it files its starts as
-//! computed).
+//! settled prefix, from the first beta whose timestamp its runs and parked
+//! betas still need (`first_read`, at most the prefix's end;
+//! `DueClean::filed`): a run that never breaks keeps its first position as the
+//! dedup memory of all it emitted, and its start would hold the history from
+//! there for good, while no time point below the prefix's end can still reach
+//! it. That keeps every timestamp a stored run, a live time point, the owed
+//! hulls, the erosion anchors and the aggregation's release still need: they
+//! all lie at or above the first live time point, a key's first read or a
+//! window's start above the prefix. It also keeps the timestamped time point
+//! below every such window start; a start the history no longer reaches below
+//! is its first kept time point, and everything under that is settled for good
+//! on every input, so the window is settled from there exactly when it is from
+//! its own start. One read lies lower: a run in ONCE [a,b] also reads its
+//! first beta, which can lie below the key's first read. The history drops
+//! that beta's timestamp only once the beta's window has closed inside the
+//! settled prefix, with every position in it taken into the run; the read then
+//! finds no timestamp, and the run reads its last beta alone. The cut is the
+//! core's `PastHistoryCut`, which the SINCE family shares (it files its starts
+//! as computed).
 
 use crate::building_blocks::state_cleaner_data_structures::due_index::{DueWindow, Finish};
 use crate::operators::data_structures::observation_sequence::{
@@ -181,8 +186,8 @@ impl DueSeq for dyn OnceSeq {
     }
 }
 
-/// The first time point whose date the key's runs and parked betas read,
-/// apart from the dates of their window's start: the deciding beta of the
+/// The first time point whose timestamp the key's runs and parked betas still
+/// need, apart from those of their window's start: the deciding beta of the
 /// first run (`first_due`), its last, or the first parked beta. A run reads
 /// the timestamps of the betas it keeps; a parked beta reads its own to be
 /// placed. A merged run in ONCE [0,b] keeps its last beta only. One in ONCE
