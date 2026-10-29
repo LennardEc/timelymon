@@ -23,7 +23,7 @@ fn refused(policy: &str, reason: &str) {
 
 #[test]
 fn an_aggregation_undefined_on_its_column_in_a_left_operand_is_refused() {
-    refused("(s <- SUM x A(x)) SINCE [0,3] B(s)", "undefined on the string column");
+    refused("(s <- SUM x A(x)) SINCE [0,3] A(s)", "undefined on the string column");
     refused("(s <- MED x (I(x) OR F(x))) SINCE [0,3] B(s)", "'x' has the type");
     refused("(s <- MED x (I(x) OR F(x))) UNTIL [0,3] B(s)", "'x' has the type");
 }
@@ -31,6 +31,8 @@ fn an_aggregation_undefined_on_its_column_in_a_left_operand_is_refused() {
 #[test]
 fn a_variable_of_two_types_across_the_operands_is_refused() {
     refused("A(x) SINCE [0,3] B(x)", "'x' has the type");
+    // The SUM's result has its term's type.
+    refused("(s <- SUM x A(x)) SINCE [0,3] B(s)", "'s' has the type");
     refused("(NOT A(x)) SINCE [0,3] B(x)", "'x' has the type");
     refused("B(x) UNTIL [0,3] A(x)", "'x' has the type");
 }

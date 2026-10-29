@@ -1,15 +1,19 @@
-//! A recursive LETPAST binding has the types its alpha gives it, and each
-//! recursive use meets what it is joined with under those types, as in
-//! VeriMon's type check. A MED or AVG over an Int column binds a Float, so
-//! `A(x,y) OR rec(x,y)` gives `x` two types and the formula is refused when
-//! the plan is built (exit 2). Before, MED aborted a worker on Int + Float and
-//! AVG ran on.
+//! A recursive LETPAST binding has the types the whole formula gives it, as
+//! in VeriMon's type check: its definition, where each recursive use meets
+//! what it is joined with, its body and the formula around it. A MED or AVG
+//! over an Int column binds a Float, so `A(x,y) OR rec(x,y)` gives `x` two
+//! types and the formula is refused when the plan is built (exit 2). Before,
+//! MED aborted a worker on Int + Float and AVG ran on.
 //!
 //! The types are tracked per column, in the head's argument order. A
 //! standalone equality, a join partner that binds some of the recursion's
 //! columns, a LET alias, a head in another order than its definition and a
 //! definition without a base case are typed, not a worker panic or a false
-//! refusal. Every expected verdict set here is VeriMon's on the same trace.
+//! refusal. A column the definition does not ground, such as an ungrouped
+//! SUM of the recursion itself, takes the type the rest of the formula gives
+//! it. Every expected verdict set here is VeriMon's on the same trace, except
+//! for one refusal that VeriMon does not share (two equal definitions grounded
+//! with two types).
 
 mod common;
 
@@ -44,8 +48,10 @@ fn refused(sig: &str, log: &str, policy: &str, reason: &str) {
 
 #[test]
 fn a_float_aggregate_fed_back_into_an_int_column_is_refused() {
+    // The head column z is the recursion's x, an Int, and the aggregate, a
+    // Float.
     for agg in ["MED", "AVG"] {
-        refused(SIG, LOG, &aggregated(agg), "'x' has the type");
+        refused(SIG, LOG, &aggregated(agg), "'z' has the type INT on one side and FLOAT on the other");
     }
 }
 
@@ -99,7 +105,8 @@ fn an_equality_of_another_type_than_its_partner_is_refused() {
 #[test]
 fn a_definition_without_base_case_is_monitored() {
     monitored(S_SIG, S_LOG, "LETPAST r(u) = PREVIOUS [0,*) r(u) IN r(u) AND S(u)", &[]);
-    // Inside a nested definition too, where a worker types the column INT.
+    // Inside a nested definition too, whose anti-join gives the outer
+    // column its type.
     monitored(
         S_SIG,
         S_LOG,
@@ -176,5 +183,63 @@ fn a_let_bound_predicate_used_with_a_constant_is_monitored() {
         D_LOG,
         "LETPAST r(x,y) = D(x,y) OR (PREVIOUS [0,*) r(x,y)) IN s <- SUM y r(\"a\", y)",
         &[(0, "(1)"), (1, "(1)"), (2, "(4)")],
+    );
+}
+
+const G_SIG: &str = "F(float)\nI(int)\nS(string)\n";
+const G_LOG: &str = "F, tp=0, ts=0, x=0.0\nI, tp=0, ts=0, x=0\nF, tp=1, ts=1, x=1.5\nI, tp=1, ts=1, x=3\n\
+S, tp=1, ts=1, x=a\nF, tp=2, ts=2, x=0.0\nI, tp=2, ts=2, x=0\n";
+
+/// Holds the SUM of nothing, 0, at every time point.
+const SUM_OF_ITSELF: &str = "LETPAST r(s) = s <- SUM x (PREVIOUS [0,*) r(x)) IN r(s)";
+
+// Nothing in the definition grounds the column, so it takes the type the
+// rest of the formula gives it: the body, the formula around the LETPAST,
+// a comparison. Before, it was an Int 0 that no float equals.
+#[test]
+fn a_default_aggregate_has_the_type_the_formula_gives_it() {
+    for policy in [
+        format!("{SUM_OF_ITSELF} AND F(s)"),
+        format!("({SUM_OF_ITSELF}) AND F(s)"),
+        format!("LET q(s) = ({SUM_OF_ITSELF}) IN q(s) AND F(s)"),
+    ] {
+        monitored(G_SIG, G_LOG, &policy, &[(0, "(0.0)"), (2, "(0.0)")]);
+    }
+    monitored(
+        G_SIG,
+        G_LOG,
+        &format!("{SUM_OF_ITSELF} AND s = 0.0"),
+        &[(0, "(0.0)"), (1, "(0.0)"), (2, "(0.0)")],
+    );
+}
+
+#[test]
+fn a_sum_the_formula_types_as_a_string_is_refused() {
+    refused(G_SIG, G_LOG, &format!("{SUM_OF_ITSELF} AND S(s)"), "undefined on the string column");
+}
+
+// Equal definitions over LET bindings of different types are monitored
+// apart.
+#[test]
+fn equal_definitions_over_differently_typed_bindings_are_monitored() {
+    let let_past = "LETPAST r(x) = q(x) OR (PREVIOUS [0,*) r(x)) IN EXISTS x. r(x)";
+    monitored(
+        G_SIG,
+        G_LOG,
+        &format!("(LET q(x) = I(x) IN ({let_past})) AND (LET q(x) = S(x) IN ({let_past}))"),
+        &[(1, "()"), (2, "()")],
+    );
+}
+
+// Two equal definitions that read no binding from outside are one stream.
+// Grounded with two types, the formula is refused, though VeriMon types
+// each on its own and accepts it.
+#[test]
+fn equal_definitions_grounded_with_two_types_are_refused() {
+    refused(
+        G_SIG,
+        G_LOG,
+        &format!("(EXISTS s. (({SUM_OF_ITSELF}) AND F(s))) AND (EXISTS s. (({SUM_OF_ITSELF}) AND I(s)))"),
+        "is used twice with the same definition",
     );
 }

@@ -251,6 +251,7 @@ pub fn create_dataflow<'scope, T: Timestamp>(
     let blue_prints = extract_base_blue_prints(optimized_plan.clone());
     let mut type_system = TypeSystem::build_type_system(options.get_signature_file());
     let infused_signature = type_system.infuse_signature(blue_prints);
+    type_system.type_plan(&optimized_plan);
     let sent_once = facts_sent_once(&optimized_plan);
     let mapping = SourceBase::source_base(data_stream.clone(), infused_signature, &sent_once);
 
@@ -485,18 +486,14 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                 let scope = self.data_stream.scope();
                 let (handle, stream) = scope.feedback(crate::types::TpOffset::By(0));
 
-                // The recursion is typed against the bindings visible here
-                // (outer LET and LETPAST predicates the definition may use).
+                // The head's column types are those the typing of the whole
+                // plan gave this LETPAST, told apart from an equal one by the
+                // types of the bindings visible here.
                 let bindings = let_map
                     .iter()
                     .map(|(key, (sig, _))| (key.clone(), sig.clone()))
                     .collect::<HashMap<(String, usize), Vec<SigType>>>();
-                let inferred_alpha_sig = self.type_system.infer_type(
-                    pred.clone(),
-                    pred_args.clone(),
-                    *alpha.clone(),
-                    bindings,
-                );
+                let inferred_alpha_sig = self.type_system.let_past_head(&plan, &bindings);
 
                 // MFOTL scope: the binding is visible only inside this Let
                 // (alpha, recursively, and the IN body). Remember any shadowed

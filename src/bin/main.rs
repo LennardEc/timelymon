@@ -21,7 +21,6 @@ use ooomonitor::types::{flatten_transmission_ranges, OperatorOptions, TDataTime,
 use ooomonitor::{check_monitorable, create_dataflow, generate_evaluation_plan, parse_formula, Formula};
 use ooomonitor::dataflow_constructor::type_system::TypeSystem;
 use ooomonitor::types::extract_base_blue_prints;
-use ooomonitor::building_blocks::fast_hash::FastMap;
 use rand::RngExt;
 use std::path::PathBuf;
 use structopt::StructOpt;
@@ -190,7 +189,8 @@ pub struct ProgArgs {
 /// Main-thread pre-flight type check. Runs the same parse + plan + type
 /// resolution the dataflow builder would, on the main thread, capturing any
 /// panic. Recognized build-time errors (unknown predicate, SUM/AVG/MED over a
-/// string column, a variable of two types, malformed signature) become a clean
+/// string column, a variable of two types, two equal LETPASTs that need
+/// different column types, malformed signature) become a clean
 /// `Err(reason)` -> exit 2;
 /// any other panic is not a formula error, so it returns Ok and the normal
 /// build proceeds unchanged -- a valid formula is never rejected here. Uses the
@@ -217,8 +217,8 @@ fn preflight_type_check(policy: &str, options: &OperatorOptions) -> Result<(), S
         let mut type_system = TypeSystem::build_type_system(sig_file).refusing_conflicts();
         // Checks every base predicate against the signature.
         let _ = type_system.infuse_signature(blue_prints);
-        // Recurse the whole plan so every operator is typed.
-        let _ = type_system.infer_type(String::new(), vec![], optimized, FastMap::default());
+        // Type the whole plan, every operator of it.
+        type_system.type_plan(&optimized);
     }));
     std::panic::set_hook(saved_hook);
     match result {
@@ -229,6 +229,7 @@ fn preflight_type_check(policy: &str, options: &OperatorOptions) -> Result<(), S
                 || msg.contains("Predicate not in Signature")
                 || msg.contains("No signature known")
                 || msg.contains("on one side and")
+                || msg.contains("is used twice with the same definition")
                 || msg.contains("Cst survived");
             if genuine {
                 Err(msg)
