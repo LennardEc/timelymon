@@ -70,10 +70,7 @@ impl AggregationTable {
     }
 
     /// Debug and checks builds refuse a verdict of the operand at a time point
-    /// `group` has released: a released aggregate is final, and the group
-    /// would drop the verdict (`GroupAggregationSeqs::range_insert`). Every
-    /// release rule releases only time points whose whole window is settled,
-    /// so such a verdict comes only from an input outside the contract.
+    /// `group` has released (`GroupAggregationSeqs::check_unreleased`).
     fn check_unreleased(&self, group: &Valuation, vals: &[Range<usize>]) {
         if !EMISSION_CHECKS {
             return;
@@ -82,9 +79,7 @@ impl AggregationTable {
             return;
         };
         for range in vals.iter().filter(|r| r.start < r.end) {
-            if let Some(tp) = seqs.first_released_in(range.start, range.end - 1) {
-                panic!("an aggregation got its operand's verdict at time point {tp} of group {group:?}, which it has released");
-            }
+            seqs.check_unreleased(group, range.start, range.end - 1);
         }
     }
 

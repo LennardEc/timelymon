@@ -9,7 +9,7 @@ use crate::operators::data_structures::satisfaction_sequence::shared_functions::
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::data_structures::types::CleanUp::Keep;
 use crate::parser::formula_syntax_tree::{AggFunc, Constant};
-use crate::progress::output::OutputStage;
+use crate::progress::output::{OutputStage, EMISSION_CHECKS};
 use crate::parser::formula_syntax_tree::Constant::Int;
 use crate::types::TransmissionRange;
 use crate::types::TransmissionRange::{Multiple, Single};
@@ -123,6 +123,20 @@ impl GroupAggregationSeqs {
         (next <= hi).then_some(next)
     }
 
+    /// Debug and checks builds refuse a verdict of the operand at a time point
+    /// of `lo..=hi` that `group` has released: a released aggregate is final,
+    /// and `range_insert` would clip the verdict away. Every release rule
+    /// releases only time points whose whole window is settled, so such a
+    /// verdict comes only from an input outside the contract.
+    pub fn check_unreleased(&self, group: &[Constant], lo: usize, hi: usize) {
+        if !EMISSION_CHECKS {
+            return;
+        }
+        if let Some(tp) = self.first_released_in(lo, hi) {
+            panic!("an aggregation got its operand's verdict at time point {tp} of group {group:?}, which it has released");
+        }
+    }
+
     /// Record `[from, up_to]` as emitted, coalescing with what is there.
     fn mark_released(&mut self, from: usize, up_to: usize) {
         if from > up_to {
@@ -145,7 +159,8 @@ impl GroupAggregationSeqs {
             //
             // Not an assert here: this sequence's tests exercise the clipping
             // on purpose (`released_time_points_clip_late_inserts`). The
-            // operators' inserts go through `AggregationTable`, whose debug and
+            // temporal aggregations (`AggregationTable`) and the ungrouped one
+            // call `check_unreleased` before they insert, so their debug and
             // checks builds refuse an insert at a released time point.
             for (lo, hi) in self.unreleased_parts(range.start(), range.end()) {
                 let range = if lo == hi { Single(lo) } else { Multiple(lo, hi) };
@@ -378,6 +393,36 @@ impl GroupAggregationSeqs {
         } else {
             Keep
         }
+    }
+
+    /// `release_range` of the one group of an aggregation without group-by,
+    /// which has a value at every time point: the time points of the window
+    /// that the sequence has not released and holds no aggregate at get
+    /// `default`.
+    pub fn release_range_or_default(
+        self: &mut Self,
+        from: usize,
+        up_to: usize,
+        default: &Constant,
+        res: &mut OutputStage,
+    ) {
+        if from <= up_to {
+            for gap in self.released.gaps_in(from, up_to + 1) {
+                // the parked aggregates are sorted and disjoint
+                let first = self.sats.partition_point(|aggr| aggr.upper() < gap.lo);
+                let mut next = gap.lo;
+                for aggr in self.sats[first..].iter().take_while(|aggr| aggr.lower() <= gap.hi) {
+                    if next < aggr.lower() {
+                        res.push_transmission(vec![default.clone()], vec![Run::new(next, aggr.lower() - 1).into()]);
+                    }
+                    next = aggr.upper() + 1;
+                }
+                if next <= gap.hi {
+                    res.push_transmission(vec![default.clone()], vec![Run::new(next, gap.hi).into()]);
+                }
+            }
+        }
+        self.release_range(from, up_to, Vec::new(), res);
     }
 
     pub fn release(

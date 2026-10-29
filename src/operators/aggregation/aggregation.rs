@@ -15,7 +15,6 @@ use crate::progress::time_message::TimeMessage;
 use crate::progress::trace_domain::TraceDomain;
 use crate::dataflow_constructor::dataflow_constructor::{MonitorReturn, MonitorStream, TimeStream};
 use crate::operators::data_structures::aggregations::aggregation_sequences::group_aggregations_sequence::GroupAggregationSeqs;
-use crate::operators::data_structures::aggregations::aggregation_sequences::no_group_aggregation_sequence::NoGroupAggregationSeqs;
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::non_temporal_shared_functions::{split_keys};
 use crate::operators::support::support_operators::{
@@ -73,20 +72,32 @@ impl AggregationState for Grouped {
     }
 }
 
-/// An ungrouped aggregation: one aggregation sequence of the term, with the
-/// default value where nothing holds.
+/// An ungrouped aggregation: the aggregation sequence of the term as one
+/// group without columns, and the default value where nothing holds. Its
+/// released time points are final: release builds clip an operand verdict
+/// there away, and debug and checks builds refuse it.
 struct Ungrouped {
-    seqs: NoGroupAggregationSeqs,
+    seqs: GroupAggregationSeqs,
+    default: Constant,
     term_index: usize,
+}
+
+impl Ungrouped {
+    fn new(agg_f: AggFunc, default: Constant, term_index: usize) -> Self {
+        Ungrouped { seqs: GroupAggregationSeqs::init(agg_f), default, term_index }
+    }
 }
 
 impl AggregationState for Ungrouped {
     fn insert(&mut self, tuple: Valuation, ranges: Vec<TransmissionRange>) {
-        self.seqs.insert(tuple[self.term_index].clone(), ranges);
+        for range in &ranges {
+            self.seqs.check_unreleased(&[], range.start(), range.end());
+        }
+        self.seqs.range_insert(tuple[self.term_index].clone(), ranges);
     }
 
     fn release_range(&mut self, lo: usize, hi: usize, res: &mut OutputStage) {
-        self.seqs.release_range(lo, hi, res);
+        self.seqs.release_range_or_default(lo, hi, &self.default, res);
     }
 }
 
@@ -412,7 +423,7 @@ fn ungrouped<'scope>(
     default: Constant,
     options: &OperatorOptions,
 ) -> MonitorStream<'scope, TDataTime> {
-    let state = Ungrouped { seqs: NoGroupAggregationSeqs::init(default, agg_f.clone()), term_index };
+    let state = Ungrouped::new(agg_f, default, term_index);
     let peers = operand.scope().peers();
     let index = operand.scope().index();
 
@@ -528,4 +539,131 @@ pub(crate) fn get_group_by_indices(attrs: &Vec<String>, group_by: &Vec<String>) 
 
 pub(crate) fn get_term_index(attrs: &Vec<String>, term: String) -> Option<usize> {
     attrs.iter().position(|x| *x == term)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AggregationState, Ungrouped};
+    use crate::parser::formula_syntax_tree::AggFunc;
+    use crate::parser::formula_syntax_tree::Constant::Int;
+    use crate::progress::output::{OutputStage, EMISSION_CHECKS};
+    use crate::types::TransmissionRange;
+    use crate::types::TransmissionRange::{Multiple, Single};
+    use itertools::Itertools;
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+
+    /// Every `(time point, value)` a stage holds, sorted, taken from it.
+    fn pairs(res: &mut OutputStage) -> Vec<(usize, i64)> {
+        let mut out = Vec::new();
+        for (val, ranges) in res.drain() {
+            let Some(Int(v)) = val.first() else { panic!("unexpected valuation {val:?}") };
+            for r in ranges {
+                out.extend((r.start()..=r.end()).map(|tp| (tp, *v)));
+            }
+        }
+        out.sort_unstable();
+        out
+    }
+
+    /// `value` at each time point of `lo..=hi`.
+    fn at(lo: usize, hi: usize, value: i64) -> Vec<(usize, i64)> {
+        (lo..=hi).map(|tp| (tp, value)).collect()
+    }
+
+    /// An operand verdict at a time point below the released prefix: release
+    /// builds clip it away, debug and checks builds refuse it. Either way the
+    /// time points released later get one value each.
+    #[test]
+    fn an_insert_at_a_released_time_point_is_clipped_or_refused() {
+        let mut state = Ungrouped::new(AggFunc::Sum, Int(0), 0);
+        state.insert(vec![Int(1)], vec![Multiple(0, 5)]);
+        let mut first = OutputStage::default();
+        state.release_range(0, 4, &mut first);
+        assert_eq!(pairs(&mut first), at(0, 4, 1));
+
+        let late = catch_unwind(AssertUnwindSafe(|| state.insert(vec![Int(7)], vec![Single(2)])));
+        match late {
+            Err(e) => {
+                assert!(EMISSION_CHECKS, "release builds refuse nothing");
+                let message = e.downcast_ref::<String>().cloned().unwrap_or_default();
+                assert!(message.starts_with("an aggregation got its operand's verdict at time point 2 of group []"), "{message}");
+            }
+            Ok(()) => assert!(!EMISSION_CHECKS, "debug and checks builds refuse the insert at 2"),
+        }
+        let mut later = OutputStage::default();
+        state.release_range(6, 10, &mut later);
+        state.release_range(5, 5, &mut later);
+        assert_eq!(pairs(&mut later), [at(5, 5, 1), at(6, 10, 0)].concat());
+    }
+
+    /// A settled stretch above a live gap is released when it settles, and the
+    /// gap later, each time point once.
+    #[test]
+    fn a_stretch_above_a_gap_and_the_gap_are_released_once_each() {
+        let mut state = Ungrouped::new(AggFunc::Sum, Int(0), 0);
+        state.insert(vec![Int(5)], vec![Multiple(0, 5)]);
+        let mut stretch = OutputStage::default();
+        state.release_range(3, 5, &mut stretch);
+        assert_eq!(pairs(&mut stretch), at(3, 5, 5));
+
+        let mut gap = OutputStage::default();
+        state.release_range(0, 5, &mut gap);
+        assert_eq!(pairs(&mut gap), at(0, 2, 5), "only the time points not released before");
+
+        let mut again = OutputStage::default();
+        state.release_range(0, 9, &mut again);
+        assert_eq!(pairs(&mut again), at(6, 9, 0));
+    }
+
+    /// The ungrouped aggregate has a value at every time point: the default
+    /// where nothing holds.
+    #[test]
+    fn untouched_time_points_get_the_default() {
+        let mut state = Ungrouped::new(AggFunc::Sum, Int(0), 0);
+        state.insert(vec![Int(7)], vec![Single(5)]);
+        let mut res = OutputStage::default();
+        state.release_range(0, 6, &mut res);
+        assert_eq!(pairs(&mut res), [at(0, 4, 0), at(5, 5, 7), at(6, 6, 0)].concat());
+    }
+
+    /// The records in every order give the same aggregates, released in one
+    /// window or in two whose upper one goes first.
+    #[test]
+    fn the_aggregates_do_not_depend_on_the_order_of_the_records() {
+        let records: Vec<(i64, Vec<TransmissionRange>)> = vec![
+            (10, vec![Multiple(3, 9), Multiple(20, 24)]),
+            (5, vec![Multiple(3, 9), Multiple(20, 24)]),
+            (20, vec![Single(5)]),
+            (100, vec![Single(13)]),
+            (30, vec![Multiple(15, 22)]),
+        ];
+        let expected = [
+            at(0, 2, 0),
+            at(3, 4, 15),
+            at(5, 5, 35),
+            at(6, 9, 15),
+            at(10, 12, 0),
+            at(13, 13, 100),
+            at(14, 14, 0),
+            at(15, 19, 30),
+            at(20, 22, 45),
+            at(23, 24, 15),
+            at(25, 25, 0),
+        ]
+        .concat();
+        for order in records.iter().permutations(records.len()) {
+            for split in [None, Some(10)] {
+                let mut state = Ungrouped::new(AggFunc::Sum, Int(0), 0);
+                for (value, ranges) in order.iter() {
+                    state.insert(vec![Int(*value)], ranges.clone());
+                }
+                let mut res = OutputStage::default();
+                if let Some(split) = split {
+                    state.release_range(split, 25, &mut res);
+                }
+                state.release_range(0, 25, &mut res);
+                assert_eq!(pairs(&mut res), expected, "order {order:?}, first released from {split:?}");
+            }
+        }
+    }
 }
