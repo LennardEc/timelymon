@@ -412,7 +412,7 @@ fn fit_sig(args: Vec<Arg>, sig: Vec<SigType>) -> Vec<SigType> {
     tmp_args.iter().map(|(_, sig)| sig.clone()).collect()
 }
 
-fn fit_sig_args(args: Vec<Arg>, sig: Vec<SigType>) -> (Vec<String>, Vec<SigType>) {
+pub(crate) fn fit_sig_args(args: Vec<Arg>, sig: Vec<SigType>) -> (Vec<String>, Vec<SigType>) {
     let mut tmp_args = zip(args.clone(), sig.clone()).collect::<Vec<(Arg, SigType)>>();
     // remove constants
     tmp_args.retain(|(arg, _)| if let Arg::Cst(_) = arg { false } else { true });

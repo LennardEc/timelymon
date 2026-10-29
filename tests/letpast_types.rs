@@ -160,3 +160,21 @@ fn an_aggregation_joined_on_its_group_by_attribute_is_monitored() {
         ],
     );
 }
+
+// A use site with a constant has fewer columns than the binding; each keeps
+// its own type.
+#[test]
+fn a_let_bound_predicate_used_with_a_constant_is_monitored() {
+    monitored(
+        D_SIG,
+        D_LOG,
+        "LET r(x,y) = D(x,y) IN s <- SUM y r(\"a\", y)",
+        &[(0, "(1)"), (1, "(0)"), (2, "(3)")],
+    );
+    monitored(
+        D_SIG,
+        D_LOG,
+        "LETPAST r(x,y) = D(x,y) OR (PREVIOUS [0,*) r(x,y)) IN s <- SUM y r(\"a\", y)",
+        &[(0, "(1)"), (1, "(1)"), (2, "(4)")],
+    );
+}

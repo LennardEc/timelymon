@@ -31,7 +31,8 @@ use crate::operators::operator_templates::general_operators_template::{
 use crate::dataflow_constructor::evaluation_plan_generator::Expr::*;
 use crate::dataflow_constructor::evaluation_plan_generator::*;
 use crate::dataflow_constructor::type_system::{
-    aggregation_result_type, constant_to_type, get_reordered_signature, merge_signature, TypeSystem,
+    aggregation_result_type, constant_to_type, fit_sig_args, get_reordered_signature,
+    merge_signature, TypeSystem,
 };
 use crate::operators::aggregation::aggregation::{
     get_group_by_indices, get_term_index, AggregationOperators,
@@ -651,7 +652,10 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                             'scope,
                             TDataTime,
                         >>::let_base(let_stream.clone(), plan);
-                    return (sig.clone(), attrs, stream);
+                    // The binding's types are in head-argument order; a use
+                    // site with a constant or a repeated variable has fewer
+                    // attributes, like a base predicate's.
+                    return (fit_sig_args(f_args, sig.clone()).1, attrs, stream);
                 }
 
                 if let Some((sig, output)) = self.expr_to_base.get(&plan) {
