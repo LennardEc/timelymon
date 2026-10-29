@@ -31,9 +31,7 @@ pub fn capped(policy: &str, input: &str, workers: &str, extra: &[&str]) -> (Opti
 }
 
 /// One run of `policy` on `input` with the flags `flags`, through memcap at
-/// 256 MB, with `-S step` and a time limit of `seconds`. The input is written
-/// from a thread of its own, so a run that prints while it reads cannot stall
-/// on a full pipe.
+/// 256 MB, with `-S step` and a time limit of `seconds`.
 pub fn capped_with(
     policy: &str,
     input: &str,
@@ -42,17 +40,37 @@ pub fn capped_with(
     seconds: &str,
     flags: &[&str],
 ) -> (Option<i32>, String, usize) {
+    let mut args = vec!["-w", workers, "-m", "1", "-S", step];
+    args.extend(flags);
+    let run = capped_run(policy, signature(), &args, input, seconds);
+    (run.code, run.stdout, run.peak_total_mb)
+}
+
+/// What a capped run of the binary gave.
+pub struct CappedRun {
+    pub code: Option<i32>,
+    pub stdout: String,
+    pub stderr: String,
+    /// The highest total footprint (MB).
+    pub peak_total_mb: usize,
+}
+
+/// One run of `policy` over the signature file `sig` with the arguments
+/// `args`, through memcap at 256 MB and a time limit of `seconds`, `input` on
+/// stdin. The input is written from a thread of its own, so a run that
+/// prints while it reads cannot stall on a full pipe.
+pub fn capped_run(policy: &str, sig: &str, args: &[&str], input: &str, seconds: &str) -> CappedRun {
     static RUNS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let run = RUNS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let peak = std::env::temp_dir().join(format!("timelymon_tests_peak_{}_{run}", std::process::id()));
-    let mut args = vec!["256", "256", seconds, "--peak", peak.to_str().unwrap(), "--", env!("CARGO_BIN_EXE_timelymon")];
-    args.extend([policy, "--sig-file", signature(), "-w", workers, "-m", "1", "-S", step]);
-    args.extend(flags);
+    let mut memcap_args = vec!["256", "256", seconds, "--peak", peak.to_str().unwrap(), "--", env!("CARGO_BIN_EXE_timelymon")];
+    memcap_args.extend([policy, "--sig-file", sig]);
+    memcap_args.extend(args);
     let mut child = Command::new(env!("CARGO_BIN_EXE_memcap"))
-        .args(&args)
+        .args(&memcap_args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .expect("memcap");
     let mut stdin = child.stdin.take().unwrap();
@@ -63,11 +81,16 @@ pub fn capped_with(
     });
     let output = child.wait_with_output().unwrap();
     writer.join().unwrap();
-    let total = std::fs::read_to_string(&peak)
+    let peak_total_mb = std::fs::read_to_string(&peak)
         .ok()
         .and_then(|p| p.split_whitespace().find_map(|f| f.strip_prefix("peak_total_mb=")?.parse().ok()))
         .unwrap_or(0);
-    (output.status.code(), String::from_utf8(output.stdout).unwrap(), total)
+    CappedRun {
+        code: output.status.code(),
+        stdout: String::from_utf8(output.stdout).unwrap(),
+        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        peak_total_mb,
+    }
 }
 
 /// Verdicts as (time point, rendered valuation).
@@ -81,8 +104,8 @@ pub struct Stepped {
 }
 
 /// One run of `policy` on the CSV `log` over the signature `sig`, both
-/// written to files of their own, one worker, `-m 1`: its exit code, its
-/// verdicts and its stderr.
+/// written to files of their own, one worker, `-m 1`, through memcap at
+/// 256 MB and 30 s: its exit code, its verdicts and its stderr.
 pub fn run_typed(sig: &str, log: &str, policy: &str) -> (Option<i32>, Verdicts, String) {
     static RUNS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let run = RUNS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -91,19 +114,16 @@ pub fn run_typed(sig: &str, log: &str, policy: &str) -> (Option<i32>, Verdicts, 
     let (sig_path, log_path) = (dir.join("t.sig"), dir.join("t.csv"));
     std::fs::write(&sig_path, sig).unwrap();
     std::fs::write(&log_path, log).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_timelymon"))
-        .args([policy, log_path.to_str().unwrap(), "-s", sig_path.to_str().unwrap(), "-m", "1", "-w", "1"])
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
+    let args = [log_path.to_str().unwrap(), "-m", "1", "-w", "1"];
+    let run = capped_run(policy, sig_path.to_str().unwrap(), &args, "", "30");
     let mut verdicts = Verdicts::new();
-    for line in String::from_utf8(output.stdout).unwrap().lines() {
+    for line in run.stdout.lines() {
         let Some((valuation, tps)) = line.split_once(": Time point(s) ") else { continue };
         if valuation != "SETTLED" {
             verdicts.extend(time_points(tps).map(|tp| (tp, valuation.to_string())));
         }
     }
-    (output.status.code(), verdicts, String::from_utf8_lossy(&output.stderr).into_owned())
+    (run.code, verdicts, run.stderr)
 }
 
 /// The time points of a `-m 1` range, `a` or `a-b`.
