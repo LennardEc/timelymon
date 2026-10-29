@@ -7,7 +7,7 @@ mod test {
     use crate::operators::future_temporal::future_operators::FutureOperators;
     use crate::operators::support::support_operators::SupportOperators;
     use crate::operators::test_infrastructure::{
-        ArrivalOrder, test_seeds, run_unary_scripted, sampled_perms,
+        ArrivalOrder, test_seeds, run_unary_scripted, run_unary_scripted_by_step, came_by, sampled_perms, step_of, times,
         print_operator_result_t, sort_operator_result, ScriptedOperator, StreamData, NUMBER_OF_ROUNDS,
         NUM_WORKERS,
     };
@@ -1553,8 +1553,10 @@ mod test {
     // does not count parked betas; the timestamp's arrival unparks it ahead of
     // the key's first run, while the key stayed filed under that run's later
     // death. The schedule is the failing run's, reduced to 8 steps (time
-    // points shifted by 198, timestamps by 261). The verdicts must not depend
-    // on whether the fact came first.
+    // points shifted by 198, timestamps by 261), with the timestamps of the
+    // time points it left without one (1 to 3 before their completion, 6 to
+    // 8 at the end). The verdicts must not depend on whether the fact came
+    // first.
     #[test]
     fn eventually_unparked_beta_moves_its_key() {
         use crate::operators::test_infrastructure::ScriptStep::{Complete, Fact, Time};
@@ -1569,10 +1571,16 @@ mod test {
                 (Time(5, 9), 8),
                 (Time(9, 14), 8),
                 (Fact(9, vec![3, 4]), 8),
+                (Time(1, 1), 0),
+                (Time(2, 2), 0),
+                (Time(3, 3), 8),
                 (Complete(3), 0),
                 (first, 0),
                 (Time(10, 15), 8),
                 (second, 0),
+                (Time(6, 10), 0),
+                (Time(7, 11), 0),
+                (Time(8, 12), 8),
             ]
         };
         let op = ScriptedOperator::Eventually(TimeInterval::new(2, TS::FINITE(6)));
@@ -1583,29 +1591,35 @@ mod test {
     }
 
     // A differential-test case (EVENTUALLY [0,3], 8 lines): A(1,0) at
-    // 48 and at 73, both undated; a watermark settles 0..=54 and the run at 48
-    // goes (its window [0, 53] is settled). 72's date (127) and 74's (129)
-    // bound 73 to [127, 129], so 72 lies in its window. 74's date updated only
-    // the betas whose window reaches 74, and the beta at 73 waited for an
-    // update that happened to find its key: 70's date did while the run at 48
-    // kept the key's band low, and none did once it was gone. The date next
-    // to an undated beta places it, whatever comes after.
+    // 48 and at 73, 73's fact before its timestamp; the time points the case
+    // left without one get theirs, before their completion or after the steps
+    // here. 72's timestamp (127) and 74's (129) bound 73 to [127, 129], so 72
+    // lies in its window. 74's timestamp updated only the betas whose window
+    // reaches 74, and the beta at 73 waited for an update that happened to
+    // find its key: 70's timestamp did while the run at 48 kept the key's
+    // band low, and none did once it was gone. The timestamp next to a beta
+    // without one places it, before its own timestamp and whatever comes
+    // after.
     #[test]
-    fn eventually_date_next_to_an_undated_beta_places_it() {
+    fn eventually_a_timestamp_next_to_a_beta_without_one_places_it() {
         use crate::operators::test_infrastructure::ScriptStep::{Complete, Fact, Time};
         let schedule = |incidental: bool| {
-            let mut steps = vec![
-                (Fact(48, vec![1, 0]), 8),
-                (Time(50, 88), 8),
+            let mut steps = times((0..48).map(|tp| (tp, tp)), 8);
+            steps.extend([(Fact(48, vec![1, 0]), 8), (Time(48, 86), 8), (Time(49, 87), 0), (Time(50, 88), 8)]);
+            steps.extend(times([(51, 90), (52, 92), (53, 94)], 0));
+            steps.extend([
                 (Time(54, 96), 8),
                 (Complete(54), 8),
                 (Fact(73, vec![1, 0]), 8),
                 (Time(72, 127), 8),
                 (Time(74, 129), 8),
-            ];
+            ]);
             if incidental {
                 steps.push((Time(70, 123), 8));
             }
+            steps.push((Time(73, 128), 8));
+            steps.extend(times((55..70).map(|tp| (tp, tp + 42)), 0));
+            steps.extend(times([(70, 123), (71, 123)].into_iter().skip(incidental as usize), 8));
             steps
         };
         let op = ScriptedOperator::Eventually(TimeInterval::new(0, TS::FINITE(3)));
@@ -1613,24 +1627,31 @@ mod test {
         let expected: Vec<(usize, Vec<Constant>)> =
             [48, 72, 73].into_iter().map(|tp| (tp, vec![Int(1), Int(0)])).collect();
         for incidental in [false, true] {
-            let got = run_unary_scripted(op, attrs.clone(), schedule(incidental), 1).unwrap();
-            assert_eq!(got, expected, "with 70's date: {incidental}");
+            let steps = schedule(incidental);
+            let by = step_of(&steps, &Time(74, 129));
+            let by_step = run_unary_scripted_by_step(op, attrs.clone(), steps, 1).unwrap();
+            let mut got: Vec<(usize, Vec<Constant>)> = by_step.iter().map(|(_, tp, val)| (*tp, val.clone())).collect();
+            got.sort();
+            assert_eq!(got, expected, "with 70's timestamp: {incidental}");
+            came_by(&by_step, &expected[1..], by);
         }
     }
 
-    // A timestamp above an undated beta extends that beta's run (EVENTUALLY
-    // [0,2], 8 lines): B(1,3)
-    // at 72 arrives after 71 is dated (103) and before 73 is (104), which
-    // bounds it to [103, 104]: 70 (102) and 71 lie in its window. The run at
-    // 60 goes once 0..=64 are settled, and the date at 73 must extend the run
-    // at 72 itself; 66's later date reached it only through the run at 60.
+    // A timestamp above a beta without one extends that beta's run
+    // (EVENTUALLY [0,2], 8 lines): B(1,3) at 72 arrives after 71 has its
+    // timestamp (103) and before 73 has (104), which bounds it to [103, 104]:
+    // 70 (102) and 71 lie in its window. The run at 60 goes once 0..=64 are
+    // settled, and the timestamp of 73 must extend the run at 72 itself,
+    // before 72's own; 66's later timestamp reached it only through the run
+    // at 60. The time points the case left without a timestamp get theirs,
+    // before their completion or at the end.
     #[test]
-    fn eventually_date_above_an_undated_beta_extends_its_run() {
+    fn eventually_a_timestamp_above_a_beta_without_one_extends_its_run() {
         use crate::operators::test_infrastructure::ScriptStep::{Complete, Fact, Time};
-        let steps = vec![
-            (Time(65, 96), 8),
-            (Time(60, 89), 0),
-            (Fact(60, vec![1, 3]), 8),
+        let mut steps = times((0..60).map(|tp| (tp, tp)), 8);
+        steps.extend([(Time(65, 96), 8), (Time(60, 89), 0), (Fact(60, vec![1, 3]), 8)]);
+        steps.extend(times([(61, 90), (62, 91), (63, 92), (64, 93)], 8));
+        steps.extend([
             (Time(71, 103), 8),
             (Complete(64), 8),
             (Fact(72, vec![1, 3]), 8),
@@ -1638,41 +1659,57 @@ mod test {
             (Fact(70, vec![3, 2]), 8),
             (Time(73, 104), 8),
             (Time(66, 96), 8),
-        ];
+            (Time(72, 104), 8),
+        ]);
+        steps.extend(times([(67, 97), (68, 98), (69, 99)], 8));
+        let by = step_of(&steps, &Time(73, 104));
         let op = ScriptedOperator::Eventually(TimeInterval::new(0, TS::FINITE(2)));
         let attrs: Vec<String> = vec!["x0".into(), "x1".into()];
-        let got = run_unary_scripted(op, attrs, steps, 1).unwrap();
-        let mut expected: Vec<(usize, Vec<Constant>)> =
-            [60, 70, 71, 72].into_iter().map(|tp| (tp, vec![Int(1), Int(3)])).collect();
-        expected.push((70, vec![Int(3), Int(2)]));
+        let by_step = run_unary_scripted_by_step(op, attrs, steps, 1).unwrap();
+        let mut got: Vec<(usize, Vec<Constant>)> = by_step.iter().map(|(_, tp, val)| (*tp, val.clone())).collect();
+        got.sort();
+        let extended: Vec<(usize, Vec<Constant>)> = [70, 71, 72].into_iter().map(|tp| (tp, vec![Int(1), Int(3)])).collect();
+        let mut expected = extended.clone();
+        expected.extend([(60, vec![Int(1), Int(3)]), (70, vec![Int(3), Int(2)])]);
         expected.sort();
         assert_eq!(got, expected);
+        came_by(&by_step, &extended, by);
     }
 
     // The verdict comes with the timestamp that places it (EVENTUALLY [0,2],
-    // a differential-test case cut after its sixth
-    // line: A(2,0) at 30 arrives undated after 29 is dated (63); 31's date (64)
-    // bounds it to [63, 64], so 29 lies in its window. The verdict at 29 must
-    // come with that date, not with a later one that happens to reach the key
-    // (30's own, or 26's while an older run kept the key's band low).
+    // a differential-test case cut after its sixth line): A(2,0) at 30
+    // arrives before its timestamp, after 29 has its own (63); 31's (64)
+    // bounds 30 to [63, 64], so 29 lies in its window. The verdict at 29 must
+    // come with that timestamp, not with a later one that happens to reach
+    // the key (30's own, or 26's while an older run kept the key's band low).
+    // The time points the case left without a timestamp get theirs, before
+    // their completion or after the steps here.
     #[test]
-    fn eventually_date_above_an_undated_beta_emits_with_it() {
+    fn eventually_a_timestamp_above_a_beta_without_one_emits_with_it() {
         use crate::operators::test_infrastructure::ScriptStep::{Complete, Fact, Time};
-        let steps = vec![
-            (Time(12, 21), 0),
-            (Fact(12, vec![2, 0]), 8),
-            (Time(22, 38), 8),
+        let mut steps = times((0..12).map(|tp| (tp, tp)), 8);
+        steps.extend([(Time(12, 21), 0), (Fact(12, vec![2, 0]), 8)]);
+        steps.extend(times((13..22).map(|tp| (tp, tp + 9)), 8));
+        steps.push((Time(22, 38), 8));
+        steps.extend(times([(23, 39), (24, 40), (25, 41)], 8));
+        steps.extend([
             (Complete(25), 8),
             (Time(29, 63), 8),
             (Fact(30, vec![2, 0]), 8),
             (Time(31, 64), 8),
-        ];
+            (Time(30, 63), 8),
+        ]);
+        steps.extend(times([(26, 50), (27, 51), (28, 52)], 8));
+        let by = step_of(&steps, &Time(31, 64));
         let op = ScriptedOperator::Eventually(TimeInterval::new(0, TS::FINITE(2)));
         let attrs: Vec<String> = vec!["x0".into(), "x1".into()];
-        let got = run_unary_scripted(op, attrs, steps, 1).unwrap();
+        let by_step = run_unary_scripted_by_step(op, attrs, steps, 1).unwrap();
+        let mut got: Vec<(usize, Vec<Constant>)> = by_step.iter().map(|(_, tp, val)| (*tp, val.clone())).collect();
+        got.sort();
         let expected: Vec<(usize, Vec<Constant>)> =
             [12, 29, 30].into_iter().map(|tp| (tp, vec![Int(2), Int(0)])).collect();
         assert_eq!(got, expected);
+        came_by(&by_step, &expected[1..2], by);
     }
 
     /// Where a time point stays live while everything above it streams

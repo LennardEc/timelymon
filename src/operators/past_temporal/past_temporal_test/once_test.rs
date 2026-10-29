@@ -1889,37 +1889,46 @@ mod test {
         assert_eq!(expected, got);
     }
 
-    // A timestamp below an undated beta places it (ONCE [1,2], the first 7
-    // lines of a differential-test case): A(0,2)
-    // at 358 and A(2,1) at 357 arrive undated, 359 is dated 610. 357's date
-    // (609) bounds 358 to [609, 610], so 360 (611) lies in its window. That
-    // date updated only the betas reaching 357's outputs; the beta at 358
-    // waited for an update that happened to find its key, and with none
-    // before the end its verdict at 360 was lost (with a later fact of the
-    // key it came after the watermark had settled 360).
+    // A timestamp below a beta without one places it (ONCE [1,2], the first
+    // 7 lines of a differential-test case): A(0,2) at 358 and A(2,1) at 357
+    // arrive before their timestamps, 359 has 610. 357's timestamp (609)
+    // bounds 358 to [609, 610], so 360 (611) lies in its window. That
+    // timestamp updated only the betas reaching 357's outputs; the beta at
+    // 358 waited for an update that happened to find its key, and its
+    // verdict at 360 came with 358's own timestamp, or was lost when that
+    // never came. It must come with 357's. The time points the case left
+    // without a timestamp get theirs: 0 to 356 first, 358 its own (610) right
+    // after 357's.
     #[test]
-    fn once_date_below_an_undated_beta_places_it() {
-        use crate::operators::test_infrastructure::{run_unary_scripted, ScriptStep::*, ScriptedOperator};
-        let steps = vec![
+    fn once_a_timestamp_below_a_beta_without_one_places_it() {
+        use crate::operators::test_infrastructure::{came_by, run_unary_scripted_by_step, step_of, times, ScriptStep::*, ScriptedOperator};
+        let mut steps = times((0..357).map(|tp| (tp, tp)), 8);
+        steps.extend([
             (Fact(358, vec![0, 2]), 8),
             (Fact(357, vec![2, 1]), 8),
             (Time(359, 610), 0),
             (Fact(359, vec![1, 1]), 8),
             (Time(360, 611), 8),
             (Time(357, 609), 8),
+            (Time(358, 610), 8),
             (Time(361, 613), 8),
             (Complete(361), 8),
-        ];
+        ]);
+        let by = step_of(&steps, &Time(357, 609));
         let op = ScriptedOperator::Once(TimeInterval::new(1, TS::FINITE(2)));
         let attrs: Vec<String> = vec!["x0".into(), "x1".into()];
-        let got = run_unary_scripted(op, attrs, steps, 1).unwrap();
+        let by_step = run_unary_scripted_by_step(op, attrs, steps, 1).unwrap();
+        let mut got: Vec<(usize, Vec<Constant>)> = by_step.iter().map(|(_, tp, val)| (*tp, val.clone())).collect();
+        got.sort();
         let expected = vec![
+            (358, vec![Int(2), Int(1)]),
             (359, vec![Int(2), Int(1)]),
             (360, vec![Int(0), Int(2)]),
             (360, vec![Int(1), Int(1)]),
             (360, vec![Int(2), Int(1)]),
         ];
         assert_eq!(got, expected);
+        came_by(&by_step, &[(360, vec![Int(0), Int(2)])], by);
     }
 
     /// Time point 0 stays live in an island of the data input while the facts

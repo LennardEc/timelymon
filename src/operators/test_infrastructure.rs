@@ -589,13 +589,17 @@ mod scripted {
         default_options, flatten_transmission_ranges, DistributeOperatorType, TDataTime, TransmissionRange,
         TransmissionType,
     };
-    use timely::dataflow::operators::capture::Event;
+    use std::collections::BTreeSet;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::mpsc::Sender;
+    use std::sync::{Arc, Mutex};
+    use timely::dataflow::operators::capture::{Event, EventPusher};
     use timely::dataflow::operators::vec::{Broadcast, UnorderedInput};
     use timely::dataflow::operators::Capture;
 
     /// One step of a scripted run of a unary temporal operator (see
     /// `run_unary_scripted`).
-    #[derive(Clone, Debug)]
+    #[derive(Clone, Debug, PartialEq)]
     pub enum ScriptStep {
         /// A time point's timestamp.
         Time(usize, usize),
@@ -612,24 +616,111 @@ mod scripted {
         Eventually(TimeInterval),
     }
 
+    /// The timestamps of the time points `tps`, one step each, the last
+    /// stepped `after` times.
+    pub fn times(tps: impl IntoIterator<Item = (usize, usize)>, after: usize) -> Vec<(ScriptStep, usize)> {
+        let mut steps: Vec<(ScriptStep, usize)> = tps.into_iter().map(|(tp, ts)| (ScriptStep::Time(tp, ts), 0)).collect();
+        if let Some(last) = steps.last_mut() {
+            last.1 = after;
+        }
+        steps
+    }
+
+    /// Where `step` is in `steps`.
+    pub fn step_of(steps: &[(ScriptStep, usize)], step: &ScriptStep) -> usize {
+        steps.iter().position(|(s, _)| s == step).unwrap_or_else(|| panic!("{step:?} is no step of the script"))
+    }
+
+    /// Each of `verdicts` came out (`run_unary_scripted_by_step`) no later
+    /// than step `by`.
+    pub fn came_by(by_step: &[(usize, usize, Vec<Constant>)], verdicts: &[(usize, Vec<Constant>)], by: usize) {
+        for (tp, val) in verdicts {
+            let at = by_step.iter().find(|(_, t, v)| t == tp && v == val).map(|(at, _, _)| *at);
+            assert!(at.is_some_and(|at| at <= by), "{val:?} at {tp} came out at step {at:?}, not by step {by}");
+        }
+    }
+
+    /// The first breach of the timestamp contract in `steps`: a completion
+    /// that settles a time point before its timestamp, or a time point up to
+    /// the highest one the script names that never gets one (the trace starts
+    /// at time point 0, and the end of the script settles every time point).
+    fn contract_breach(steps: &[(ScriptStep, usize)]) -> Option<String> {
+        let mut timed = BTreeSet::new();
+        let mut highest = None;
+        for (i, (step, _)) in steps.iter().enumerate() {
+            match step {
+                ScriptStep::Time(tp, _) => {
+                    timed.insert(*tp);
+                    highest = highest.max(Some(*tp));
+                }
+                ScriptStep::Fact(tp, _) => highest = highest.max(Some(*tp)),
+                ScriptStep::Complete(tp) => {
+                    if let Some(missing) = (0..=*tp).find(|t| !timed.contains(t)) {
+                        return Some(format!("step {i} completes time point {missing} before its timestamp"));
+                    }
+                    highest = highest.max(Some(*tp));
+                }
+            }
+        }
+        let missing = (0..=highest?).find(|t| !timed.contains(t))?;
+        Some(format!("time point {missing} never gets its timestamp"))
+    }
+
+    /// The captured output of a scripted run, each event with the step the
+    /// script was at when it came out (the number of steps once the script
+    /// has ended).
+    struct AtStep {
+        step: Arc<AtomicUsize>,
+        tx: Sender<(usize, Event<TDataTime, Vec<TransmissionType>>)>,
+    }
+
+    impl EventPusher<TDataTime, Vec<TransmissionType>> for AtStep {
+        fn push(&mut self, event: Event<TDataTime, Vec<TransmissionType>>) {
+            // The receiver lives until the run is collected.
+            let _ = self.tx.send((self.step.load(Ordering::SeqCst), event));
+        }
+    }
+
     /// Runs `op` over the steps in order, wired as the dataflow constructor wires
     /// it. Worker 0 gives each timestamp and fact, every worker advances its
     /// capabilities at a completion (to the open tail above it), and after each
     /// step the workers step `after` times (0 puts the step into one activation
     /// with the next). So the operator sees what a run across workers can
     /// deliver: a fact before its time point's timestamp, and frontier advances
-    /// one by one or coalesced. Returns the sorted (tp, tuple) verdicts, or the
-    /// error of a panicking worker (its message goes to stderr).
+    /// one by one or coalesced. The script keeps the timestamp contract: no
+    /// completion settles a time point before its timestamp, and every time
+    /// point up to the highest one named gets one. Returns the sorted (tp,
+    /// tuple) verdicts, or the error of a panicking worker (its message goes
+    /// to stderr).
     pub fn run_unary_scripted(
         op: ScriptedOperator,
         attrs: Vec<String>,
         steps: Vec<(ScriptStep, usize)>,
         workers: usize,
     ) -> Result<Vec<(usize, Vec<Constant>)>, String> {
+        let mut verdicts: Vec<(usize, Vec<Constant>)> =
+            run_unary_scripted_by_step(op, attrs, steps, workers)?.into_iter().map(|(_, tp, val)| (tp, val)).collect();
+        verdicts.sort();
+        Ok(verdicts)
+    }
+
+    /// `run_unary_scripted`, each verdict with the step after whose input it
+    /// came out (the number of steps for those that came at the end of the
+    /// script), in the order they came. Exact at one worker.
+    pub fn run_unary_scripted_by_step(
+        op: ScriptedOperator,
+        attrs: Vec<String>,
+        steps: Vec<(ScriptStep, usize)>,
+        workers: usize,
+    ) -> Result<Vec<(usize, usize, Vec<Constant>)>, String> {
+        if let Some(breach) = contract_breach(&steps) {
+            panic!("the script breaks the timestamp contract, {breach}: {steps:?}");
+        }
+        let at = Arc::new(AtomicUsize::new(0));
         let (send, recv) = std::sync::mpsc::channel();
-        let send = std::sync::Arc::new(std::sync::Mutex::new(send));
+        let send = Arc::new(Mutex::new(send));
         let guards = timely::execute(timely::Config::process(workers), move |worker| {
-            let send = send.lock().unwrap().clone();
+            let tx = send.lock().unwrap().clone();
             let attrs = attrs.clone();
             let ((mut fact_input, mut cap_fact), (mut time_input, mut cap_time)) =
                 worker.dataflow::<TDataTime, _, _>(|scope| {
@@ -645,10 +736,13 @@ mod scripted {
                             facts.eventually(time_stream.broadcast(), &attrs, interval, default_options()).1
                         }
                     };
-                    out.sink_costume(default_options()).capture_into(send);
+                    out.sink_costume(default_options()).capture_into(AtStep { step: at.clone(), tx });
                     (fact_input, time_input)
                 });
-            for (step, after) in &steps {
+            for (i, (step, after)) in steps.iter().enumerate() {
+                if worker.index() == 0 {
+                    at.store(i, Ordering::SeqCst);
+                }
                 match step {
                     ScriptStep::Time(tp, ts) if worker.index() == 0 => {
                         time_input.activate().session(&cap_time.delayed(&TimePoint(*tp))).give(*ts);
@@ -670,21 +764,23 @@ mod scripted {
                     worker.step();
                 }
             }
+            if worker.index() == 0 {
+                at.store(steps.len(), Ordering::SeqCst);
+            }
         })?;
         for r in guards.join() {
             r?;
         }
-        let mut verdicts: Vec<(usize, Vec<Constant>)> = Vec::new();
-        for event in recv {
+        let mut verdicts = Vec::new();
+        for (step, event) in recv {
             if let Event::Messages(_time, data) = event {
                 for (val, tps) in data {
                     for tp in flatten_transmission_ranges(tps) {
-                        verdicts.push((tp, val.clone()));
+                        verdicts.push((step, tp, val.clone()));
                     }
                 }
             }
         }
-        verdicts.sort();
         Ok(verdicts)
     }
 }
