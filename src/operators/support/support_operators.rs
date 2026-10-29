@@ -175,7 +175,11 @@ impl<'scope> SupportOperators<'scope, TDataTime> for MonitorStream<'scope, TData
                     }
                 },
             ),
-            1 => {
+            mode @ (1 | 2) => {
+                // `-m 1` prints the lines of every activation, `-m 2` waits
+                // until `-b` lines have gathered. Once the input frontier is
+                // empty no further line comes, so both print what they hold.
+                let batch_size = if mode == 1 { 1 } else { options.get_output_batch() };
                 unary_sink(self.clone(), Pipeline, "Stdout", move |_| {
                     // Advancement state: every settled range already announced,
                     // and the highest real time-point (to cap the settled tail).
@@ -187,14 +191,15 @@ impl<'scope> SupportOperators<'scope, TDataTime> for MonitorStream<'scope, TData
                     // activation.
                     let mut view = SettledView::new();
                     let mut settled: Vec<Intervals> = Vec::new();
+                    // The lines not printed yet.
+                    let mut lines: Vec<String> = Vec::new();
                     move |(data_input, data_frontier)| {
-                        let mut tmp_res = Vec::with_capacity(4);
                         data_input.for_each_time(|_time, data| {
                             for (val, sats) in data.flat_map(|d| d.drain(..)) {
                                 let value = format_record(val.clone());
                                 for sat in sats {
                                     max_tp = max_tp.max(sat.end());
-                                    tmp_res.push(format!(
+                                    lines.push(format!(
                                         "{value}: Time point(s) {}",
                                         sat.stringify()
                                     ));
@@ -207,46 +212,12 @@ impl<'scope> SupportOperators<'scope, TDataTime> for MonitorStream<'scope, TData
                             &mut settled,
                             &mut announced,
                             &mut max_tp,
-                            &mut tmp_res,
+                            &mut lines,
                         );
-                        if !tmp_res.is_empty() {
-                            println!("{}", tmp_res.join("\n"));
-                        }
-                    }
-                });
-                empty(self.scope())
-            }
-            2 => {
-                let batch_size = options.get_output_batch();
-                let mut res = Vec::with_capacity(batch_size);
-                let mut announced = SettledDelta::new();
-                let mut max_tp: usize = 0;
-                // See the `-m 1` sink.
-                let mut view = SettledView::new();
-                let mut settled: Vec<Intervals> = Vec::new();
-
-                unary_sink(self.clone(), Pipeline, "Stdout Batch", move |_| {
-                    move |(data_input, data_frontier)| {
-                        data_input.for_each_time(|_time, data| {
-                            for (val, sats) in data.flat_map(|d| d.drain(..)) {
-                                let value = format_record(val.clone());
-                                for sat in sats {
-                                    max_tp = max_tp.max(sat.end());
-                                    res.push(format!("{value}: Time point(s) {}", sat.stringify()));
-                                }
-                            }
-                        });
-                        progress_lines(
-                            data_frontier.frontier(),
-                            &mut view,
-                            &mut settled,
-                            &mut announced,
-                            &mut max_tp,
-                            &mut res,
-                        );
-                        if res.len() >= batch_size {
-                            println!("{}", res.join("\n"));
-                            res.clear();
+                        let ended = data_frontier.frontier().is_empty();
+                        if !lines.is_empty() && (lines.len() >= batch_size || ended) {
+                            println!("{}", lines.join("\n"));
+                            lines.clear();
                         }
                     }
                 });

@@ -35,6 +35,9 @@ use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 use std::time::Duration;
 
+mod common;
+
+use common::{blocks, with_sorted_tuples};
 use ooomonitor::parser::csv_parser::{parser_extended_wrapper, ParserReturn};
 use ooomonitor::tools::external_inputs::{agreed, Root};
 use ooomonitor::tools::prefixed::strip_due_prefix;
@@ -278,74 +281,6 @@ fn run(bin: &str, case: &Case, input: &Input, flags: &[&str], file_mode: bool) -
     }
     run_with_deadline_fed(cmd, fed, Some(Duration::from_secs(300)))
         .unwrap_or_else(|e| panic!("{} ({bin}): {e}", case.name))
-}
-
-/// The text `-m 1` prints between a valuation and its time points.
-const VERDICT_SEPARATOR: &str = ": Time point(s) ";
-
-/// A `-m 1` verdict line: a valuation and its time points, the valuation
-/// neither SETTLED nor a `#` note.
-fn is_verdict(line: &str) -> bool {
-    line.rfind(VERDICT_SEPARATOR).is_some_and(|at| &line[..at] != "SETTLED" && !line.starts_with('#'))
-}
-
-/// A `-m 0` line (`(time point tp): (..) (..)`, from a baseline that
-/// printed timestamps `@ts (time point tp): ..`) without the timestamp and
-/// with its tuples sorted; any other line as it is. A tuple ends at the `)`
-/// that closes its `(`, outside quotes.
-fn with_sorted_tuples(line: &str) -> String {
-    let line = match line.strip_prefix('@').and_then(|rest| rest.split_once(' ')) {
-        Some((_, rest)) if rest.starts_with("(time point ") => rest,
-        _ => line,
-    };
-    let Some(at) = line.find("): ").filter(|_| line.starts_with("(time point ")) else {
-        return line.to_string();
-    };
-    let (head, rest) = line.split_at(at + 3);
-    let mut tuples = Vec::new();
-    let (mut depth, mut quoted, mut start) = (0usize, false, 0);
-    for (i, c) in rest.char_indices() {
-        match c {
-            '\'' => quoted = !quoted,
-            '(' if !quoted => depth += 1,
-            ')' if !quoted && depth > 0 => {
-                depth -= 1;
-                if depth == 0 {
-                    tuples.push(rest[start..=i].trim());
-                    start = i + 1;
-                }
-            }
-            _ => {}
-        }
-    }
-    let tail = rest[start..].trim();
-    if !tail.is_empty() {
-        tuples.push(tail);
-    }
-    tuples.sort_unstable();
-    format!("{head}{}", tuples.join(" "))
-}
-
-/// `stdout` as the comparison reads it: its lines in order, each run of
-/// verdict lines that no other line separates sorted, and each `-m 0` line's
-/// tuples sorted. A run goes out after the same input, so its order carries
-/// nothing; every other line bounds the runs and keeps its place.
-fn blocks(stdout: &[u8]) -> Vec<String> {
-    let text = String::from_utf8_lossy(stdout);
-    let mut out = Vec::new();
-    let mut run: Vec<&str> = Vec::new();
-    for line in text.lines() {
-        if is_verdict(line) {
-            run.push(line);
-            continue;
-        }
-        run.sort_unstable();
-        out.extend(run.drain(..).map(str::to_string));
-        out.push(with_sorted_tuples(line));
-    }
-    run.sort_unstable();
-    out.extend(run.drain(..).map(str::to_string));
-    out
 }
 
 fn same(a: &Output, b: &Output) -> bool {

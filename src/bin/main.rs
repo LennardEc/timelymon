@@ -75,7 +75,8 @@ pub struct ProgArgs {
     #[structopt(short = "S", long, default_value = "1000")]
     step: usize,
 
-    /// Batched output: number of outputs grouped together when -m 2 is set
+    /// Batched output: with -m 2, a worker prints once this many output lines
+    /// have gathered, and the lines left when the input ends
     #[structopt(short = "b", long, default_value = "1")]
     batch_output: usize,
 

@@ -58,7 +58,7 @@ The monitor supports two modes: offline and online monitoring.
   ```-m 1```
   * 0: Write to file, sorted by time point, one line `(time point tp): (..) (..)` per time point (prints to stdout when no output file is given)
   * 1: Print to stdout (potentially out-of-order)
-  * 2: Print to stdout in batches (potentially out-of-order)
+  * 2: Print to stdout in batches of at least `-b` lines (default 1), and the lines left when the input ends (potentially out-of-order)
   * 3: Disregard output
 
 - **Output File (optional):**  
