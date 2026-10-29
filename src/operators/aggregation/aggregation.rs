@@ -1,5 +1,3 @@
-use crate::building_blocks::fast_hash::FastMap as HashMap;
-
 use std::collections::BTreeMap;
 use timely::dataflow::{operators::Operator};
 use timely::dataflow::channels::pact::Pipeline;
@@ -14,8 +12,8 @@ use crate::progress::settled::{SettledDelta, SettledView};
 use crate::progress::time_message::TimeMessage;
 use crate::progress::trace_domain::TraceDomain;
 use crate::dataflow_constructor::dataflow_constructor::{MonitorReturn, MonitorStream, TimeStream};
+use crate::operators::aggregation::table::AggregationTable;
 use crate::operators::data_structures::aggregations::aggregation_sequences::group_aggregations_sequence::GroupAggregationSeqs;
-use crate::operators::data_structures::types::CleanUp;
 use crate::operators::non_temporal_shared_functions::{split_keys};
 use crate::operators::support::support_operators::{
     owned_ranges, time_segment_length, SupportOperators,
@@ -39,10 +37,12 @@ trait AggregationState {
     fn release_range(&mut self, lo: usize, hi: usize, res: &mut OutputStage);
 }
 
-/// A grouped aggregation: one aggregation sequence of the term per group.
+/// A grouped aggregation: one aggregation sequence of the term per group, in
+/// the table the temporal aggregations keep their groups in. A group's
+/// released time points are final: release builds clip an operand verdict
+/// there away, and debug and checks builds refuse it.
 struct Grouped {
-    groups: HashMap<Valuation, GroupAggregationSeqs>,
-    agg_f: AggFunc,
+    table: AggregationTable,
     /// A tuple's group: its group-by columns, in the group-by order.
     group_by: Projection,
     term_index: usize,
@@ -50,25 +50,18 @@ struct Grouped {
 
 impl Grouped {
     fn new(agg_f: AggFunc, group_by: Projection, term_index: usize) -> Self {
-        Grouped {
-            groups: HashMap::from_iter([(vec![], GroupAggregationSeqs::init(agg_f))]),
-            agg_f,
-            group_by,
-            term_index,
-        }
+        Grouped { table: AggregationTable::new(agg_f), group_by, term_index }
     }
 }
 
 impl AggregationState for Grouped {
     fn insert(&mut self, tuple: Valuation, ranges: Vec<TransmissionRange>) {
-        let group = self.group_by.gather(&tuple);
         let term = tuple[self.term_index].clone();
-        let agg_f = self.agg_f;
-        self.groups.entry(group).or_insert_with(|| GroupAggregationSeqs::init(agg_f)).range_insert(term, ranges);
+        self.table.insert_ranges(self.group_by.gather(&tuple), term, ranges);
     }
 
     fn release_range(&mut self, lo: usize, hi: usize, res: &mut OutputStage) {
-        self.groups.retain(|group, agg| CleanUp::Keep == agg.release_range(lo, hi, group.clone(), res));
+        self.table.release_range(lo, hi, res);
     }
 }
 
@@ -543,7 +536,8 @@ pub(crate) fn get_term_index(attrs: &Vec<String>, term: String) -> Option<usize>
 
 #[cfg(test)]
 mod tests {
-    use super::{AggregationState, Ungrouped};
+    use super::{AggregationState, Grouped, Ungrouped};
+    use crate::core::projection::{OutOfRange, Projection};
     use crate::parser::formula_syntax_tree::AggFunc;
     use crate::parser::formula_syntax_tree::Constant::Int;
     use crate::progress::output::{OutputStage, EMISSION_CHECKS};
@@ -594,6 +588,35 @@ mod tests {
         state.release_range(6, 10, &mut later);
         state.release_range(5, 5, &mut later);
         assert_eq!(pairs(&mut later), [at(5, 5, 1), at(6, 10, 0)].concat());
+    }
+
+    /// The grouped aggregation alike: an operand verdict at a time point its
+    /// group has released is clipped away in release builds and refused in
+    /// debug and checks builds. A group that has released nothing takes its
+    /// first verdicts there.
+    #[test]
+    fn a_grouped_insert_at_a_released_time_point_is_clipped_or_refused() {
+        // the term in column 0, the group in column 1
+        let mut state = Grouped::new(AggFunc::Sum, Projection::new(vec![1], 2, OutOfRange::Panic), 0);
+        state.insert(vec![Int(1), Int(9)], vec![Multiple(0, 5)]);
+        let mut first = OutputStage::default();
+        state.release_range(0, 4, &mut first);
+        assert_eq!(pairs(&mut first), at(0, 4, 1));
+
+        let late = catch_unwind(AssertUnwindSafe(|| state.insert(vec![Int(7), Int(9)], vec![Single(2)])));
+        match late {
+            Err(e) => {
+                assert!(EMISSION_CHECKS, "release builds refuse nothing");
+                let message = e.downcast_ref::<String>().cloned().unwrap_or_default();
+                assert!(message.starts_with("an aggregation got its operand's verdict at time point 2 of group [Int(9)]"), "{message}");
+            }
+            Ok(()) => assert!(!EMISSION_CHECKS, "debug and checks builds refuse the insert at 2"),
+        }
+        state.insert(vec![Int(3), Int(8)], vec![Single(2)]);
+        let mut later = OutputStage::default();
+        state.release_range(2, 2, &mut later);
+        state.release_range(5, 5, &mut later);
+        assert_eq!(pairs(&mut later), [at(2, 2, 3), at(5, 5, 1)].concat());
     }
 
     /// A settled stretch above a live gap is released when it settles, and the

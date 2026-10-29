@@ -1,7 +1,8 @@
-//! The groups of a temporal aggregation (SINCE, ONCE and their LETPAST
-//! twins, UNTIL and EVENTUALLY): one aggregation sequence of the term per
-//! group, the insert of a record's verdicts into its group, and the passes
-//! that release the aggregates of settled time points.
+//! The groups of an aggregation, the plain grouped one and the temporal ones
+//! (SINCE, ONCE and their LETPAST twins, UNTIL and EVENTUALLY): one
+//! aggregation sequence of the term per group, the insert of a record's
+//! verdicts into its group, and the passes that release the aggregates of
+//! settled time points.
 //!
 //! The map is the operators' own `FastMap`, and every pass touches it in the
 //! order the operators did, so the order the groups are released in, and with
@@ -11,11 +12,12 @@ use crate::building_blocks::fast_hash::FastMap as HashMap;
 use crate::core::run::Run;
 use crate::operators::data_structures::aggregations::aggregation_sequences::group_aggregations_sequence::GroupAggregationSeqs;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
+use crate::operators::data_structures::satisfaction_sequence::shared_functions::ranges_to_transmission_range;
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::future_temporal::future_shared_functionalities::release_cut_off;
 use crate::parser::formula_syntax_tree::{AggFunc, Constant};
 use crate::progress::output::{OutputStage, EMISSION_CHECKS};
-use crate::types::Valuation;
+use crate::types::{TransmissionRange, Valuation};
 use std::ops::Range;
 
 /// The timestamp a past erosion measures a settled stretch's releasable part
@@ -37,7 +39,7 @@ pub(crate) enum Erosion {
     Future { b: usize },
 }
 
-/// The groups of a temporal aggregation (module doc).
+/// The groups of an aggregation (module doc).
 pub(crate) struct AggregationTable {
     groups: HashMap<Valuation, GroupAggregationSeqs>,
     agg_f: AggFunc,
@@ -53,15 +55,21 @@ impl AggregationTable {
 
     /// The term `cst` of a record of `group` holds at the time points `vals`.
     pub(crate) fn insert(&mut self, group: Valuation, cst: Constant, vals: Vec<Range<usize>>) {
-        self.check_unreleased(&group, &vals);
+        self.insert_ranges(group, cst, ranges_to_transmission_range(vals));
+    }
+
+    /// `insert` of the time points `ranges`, as a record of the operand
+    /// stream names them.
+    pub(crate) fn insert_ranges(&mut self, group: Valuation, cst: Constant, ranges: Vec<TransmissionRange>) {
+        self.check_unreleased(&group, ranges.iter().map(|r| (r.start(), r.end())));
         let agg_f = self.agg_f;
-        self.groups.entry(group).or_insert_with(|| GroupAggregationSeqs::init(agg_f)).insert(cst, vals);
+        self.groups.entry(group).or_insert_with(|| GroupAggregationSeqs::init(agg_f)).range_insert(cst, ranges);
     }
 
     /// `insert` within a batch whose records reach many keys of one group (ONCE's
     /// time walk): each group merges once, at `finish_batch`.
     pub(crate) fn insert_batched(&mut self, group: Valuation, cst: Constant, vals: Vec<Range<usize>>) {
-        self.check_unreleased(&group, &vals);
+        self.check_unreleased(&group, vals.iter().filter(|r| r.start < r.end).map(|r| (r.start, r.end - 1)));
         let agg_f = self.agg_f;
         let seqs = self.groups.entry(group.clone()).or_insert_with(|| GroupAggregationSeqs::init(agg_f));
         if seqs.insert_unmerged(cst, vals) {
@@ -70,16 +78,17 @@ impl AggregationTable {
     }
 
     /// Debug and checks builds refuse a verdict of the operand at a time point
-    /// `group` has released (`GroupAggregationSeqs::check_unreleased`).
-    fn check_unreleased(&self, group: &Valuation, vals: &[Range<usize>]) {
+    /// of `spans` (each `(lo, hi)`, both ends included) that `group` has
+    /// released (`GroupAggregationSeqs::check_unreleased`).
+    fn check_unreleased(&self, group: &Valuation, spans: impl IntoIterator<Item = (usize, usize)>) {
         if !EMISSION_CHECKS {
             return;
         }
         let Some(seqs) = self.groups.get(group) else {
             return;
         };
-        for range in vals.iter().filter(|r| r.start < r.end) {
-            seqs.check_unreleased(group, range.start, range.end - 1);
+        for (lo, hi) in spans {
+            seqs.check_unreleased(group, lo, hi);
         }
     }
 
@@ -140,10 +149,15 @@ impl AggregationTable {
                     Run::new(stretch_lo, a - 1)
                 }
             };
-            self.groups
-                .retain(|group, agg| CleanUp::Keep == agg.release_range(run.lo, run.hi, group.clone(), out));
+            self.release_range(run.lo, run.hi, out);
             released(run);
         }
+    }
+
+    /// Releases every group's aggregates at the time points `lo..=hi` and
+    /// drops the groups left empty.
+    pub(crate) fn release_range(&mut self, lo: usize, hi: usize, out: &mut OutputStage) {
+        self.groups.retain(|group, agg| CleanUp::Keep == agg.release_range(lo, hi, group.clone(), out));
     }
 
     /// Releases every group's aggregates up to `tp` and drops the groups left

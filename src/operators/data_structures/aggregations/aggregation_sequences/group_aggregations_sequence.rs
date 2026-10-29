@@ -158,10 +158,10 @@ impl GroupAggregationSeqs {
             // the surviving ends would lose live contributions.
             //
             // Not an assert here: this sequence's tests exercise the clipping
-            // on purpose (`released_time_points_clip_late_inserts`). The
-            // temporal aggregations (`AggregationTable`) and the ungrouped one
-            // call `check_unreleased` before they insert, so their debug and
-            // checks builds refuse an insert at a released time point.
+            // on purpose (`released_time_points_clip_late_inserts`). Every
+            // aggregation calls `check_unreleased` before it inserts, the
+            // grouped ones through `AggregationTable`, so debug and checks
+            // builds refuse an insert at a released time point.
             for (lo, hi) in self.unreleased_parts(range.start(), range.end()) {
                 let range = if lo == hi { Single(lo) } else { Multiple(lo, hi) };
                 self.range_insert_one(cst.clone(), range);
