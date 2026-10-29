@@ -360,7 +360,7 @@ impl<K: AgendaKey> KeyAgenda<K> {
 
     /// Checks that the agenda files exactly the keys of `store` whose state
     /// has a slot, each once, at that slot. `op` names the caller.
-    #[cfg(debug_assertions)]
+    #[cfg(any(test, debug_assertions, feature = "checks"))]
     pub fn check_coherent<M: Borrow<K> + Hash + Eq, S: AgendaSlot>(&self, store: &FastMap<M, S>, op: &str) {
         let mut with_slot = 0;
         for (key, state) in store {
@@ -454,11 +454,8 @@ mod tests {
         KeyAgenda::from_pairs(slots)
     }
 
-    /// `check_coherent` in debug builds, where it exists.
     fn coherent(agenda: &KeyAgenda<Key>, store: &FastMap<Key, Cell>) {
-        #[cfg(debug_assertions)]
         agenda.check_coherent(store, "test");
-        let _ = (agenda, store);
     }
 
     /// Every store of up to four keys with slots 0..=5 or none, every bit of
@@ -671,10 +668,9 @@ mod tests {
         new.walk_through(4, &mut store, Stale::Abort, |_, _| {});
     }
 
-    /// The checks of debug builds find a key filed at a slot it does not
-    /// have, and one the band can change that is not filed at its start or
+    /// The checks find a key filed at a slot it does not have, and debug
+    /// builds one the band can change that is not filed at its start or
     /// above.
-    #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "test: the agenda does not file the key Key(1) at its slot 3")]
     fn check_coherent_finds_a_key_filed_elsewhere() {
@@ -683,7 +679,6 @@ mod tests {
         agenda(&BTreeSet::from([(2, Key(1))])).check_coherent(&store, "test");
     }
 
-    #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "test: the agenda holds 2 entries for the 1 keys with a slot")]
     fn check_coherent_finds_a_stale_key() {

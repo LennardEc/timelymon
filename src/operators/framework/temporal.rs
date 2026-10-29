@@ -263,7 +263,7 @@ impl<F: Family, K: Sink, P: Progress> TemporalOp<F, K, P> {
         let (pending, released) = (self.sink.pending_floor(), self.sink.take_released());
         self.progress.publish(time, data, &self.view, &self.clocks, pending, released, &mut self.obs);
         // Activation-end check: the agenda files each key at its slot.
-        #[cfg(debug_assertions)]
+        #[cfg(any(test, debug_assertions, feature = "checks"))]
         self.store.check_coherent(self.name);
         self.sink.check_held(self.progress.held());
     }

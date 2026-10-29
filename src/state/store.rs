@@ -198,7 +198,7 @@ impl<K: AgendaKey, S: AgendaSlot> KeyedStore<K, S> {
     /// Checks that the agenda, when the store keeps one, files exactly the
     /// keys whose state has a slot, each once, at that slot. `op` names the
     /// caller.
-    #[cfg(debug_assertions)]
+    #[cfg(any(test, debug_assertions, feature = "checks"))]
     pub fn check_coherent(&self, op: &str) {
         if let Some(agenda) = &self.agenda {
             agenda.check_coherent(&self.map, op);
@@ -377,7 +377,6 @@ mod tests {
                 Some(pairs) => assert_eq!(pairs, self.pairs, "agenda: {}", ctx()),
                 None => assert!(self.pairs.is_empty(), "pairs without an agenda: {}", ctx()),
             }
-            #[cfg(debug_assertions)]
             self.store.check_coherent("test");
         }
 
@@ -543,7 +542,6 @@ mod tests {
             assert_eq!(hashes(|| store.upsert(&Counted(1), fresh, to(None))), 1);
             assert_eq!(hashes(|| store.upsert(&Counted(2), fresh, to(Some(1)))), 2);
             assert_eq!(hashes(|| assert!(store.remove(Counted(1)).is_some())), 1);
-            #[cfg(debug_assertions)]
             store.check_coherent("test");
         }
         let mut map: FastMap<Counted, Cell> = FastMap::default();
@@ -652,7 +650,6 @@ mod tests {
             assert_eq!(hashes(|| assert_eq!(store.retain_key(&Counted(1), |cell| { cell.slot = Some(5); true }), Some(true))), 1);
             assert_eq!(hashes(|| assert_eq!(store.retain_key(&Counted(1), |_| false), Some(false))), 2);
             assert_eq!(store.retain_key(&Counted(1), |_| true), None);
-            #[cfg(debug_assertions)]
             store.check_coherent("test");
         }
     }
@@ -691,7 +688,6 @@ mod tests {
             store.upsert(&Counted(1), fresh, |cell, _| cell.slot = Some(3));
             assert_eq!(hashes(|| store.upsert_keeping_slot(&Counted(1), fresh, |cell, _| cell.next = Some(4))), 1);
             assert_eq!(hashes(|| store.upsert_keeping_slot(&Counted(2), fresh, |cell, _| cell.next = Some(4))), 2);
-            #[cfg(debug_assertions)]
             store.check_coherent("test");
         }
     }
