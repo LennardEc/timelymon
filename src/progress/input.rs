@@ -601,8 +601,8 @@ mod tests {
         };
         let got = run(false, Vec::new(), script);
         assert_eq!(got.counters, SourceCounters { late_timestamp_lines: 2, settled_without_timestamp: 4, ..Default::default() });
-        assert!(!got.counters.is_clean(), "a late timestamp line is dropped");
-        assert!(SourceCounters { late_timestamp_lines: 0, ..got.counters }.is_clean(), "the count only warns");
+        assert!(!SourceCounters { settled_without_timestamp: 0, ..got.counters }.is_clean(), "a late timestamp line is dropped");
+        assert!(!SourceCounters { late_timestamp_lines: 0, ..got.counters }.is_clean(), "a time point settled without a timestamp is flagged");
         assert_eq!(got.time.iter().map(|(_, ts)| ts[0]).collect::<Vec<_>>(), [0, 30, 40, 60]);
         assert_eq!(got.data.iter().map(|(_, d)| d.len()).sum::<usize>(), 5);
         let in_contract = run(false, Vec::new(), |f| {

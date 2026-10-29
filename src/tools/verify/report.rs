@@ -598,6 +598,10 @@ mod tests {
         assert_eq!(row.kinds.render(), "guard", "settled violations only counted");
         assert_eq!(row.counts.settled, 2, "counted whether or not they fail the run");
         assert_eq!(row.summary.unwrap().settled_total, 2);
+        let mut early = same.clone();
+        early.guard.settled_without_timestamp = 1;
+        let row = RunRow::judge(key(2), 0, 0, None, false, ExitClass::Ok, Some(&early), &oracles);
+        assert_eq!(row.kinds.render(), "guard", "a time point settled before its timestamp");
         let row = RunRow::judge(key(2), 0, 0, None, false, ExitClass::Abort { signal: 6 }, None, &oracles);
         assert_eq!(row.kinds.render(), "abort");
         assert_eq!((row.digest(), row.counts), (VerdictDigest::NO_VERDICTS, FailureCounts::default()));

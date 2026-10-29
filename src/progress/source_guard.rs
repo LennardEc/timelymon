@@ -36,11 +36,12 @@ impl SourceCounters {
     /// How many counts there are.
     pub const COUNT: usize = 7;
 
-    /// Nothing was refused, dropped or flagged. Time points settled without
-    /// a timestamp are left out: the source only warns about them, and
-    /// verify refuses a trace that has such time points before it runs it.
+    /// Nothing was refused, dropped or flagged, a time point settled before
+    /// its timestamp included. The source only warns about such a time
+    /// point and runs on; verify keeps every schedule in the timestamp
+    /// contract, so a run that settles one fails its guard check.
     pub fn is_clean(&self) -> bool {
-        SourceCounters { settled_without_timestamp: 0, ..*self } == SourceCounters::default()
+        *self == SourceCounters::default()
     }
 
     /// The counts in [`SourceCounters::NAMES`] order.
