@@ -12,7 +12,7 @@ use timely::dataflow::operators::vec::UnorderedInput;
 use timely::dataflow::operators::Probe;
 
 use super::cell::{Cell, InputMode, TsPlacement};
-use super::schedule::{Delivery, Schedule};
+use super::schedule::{Delivery, Schedule, TimestampSource};
 use super::trace::Trace;
 use crate::progress::{release_drain, InputFeeder, SourceCounters};
 use crate::tools::claims::ClaimLine;
@@ -22,8 +22,8 @@ use crate::{create_dataflow, parse_formula};
 /// The monitor flags verify varies. `tp_eq_ts` changes the trace: every time
 /// point from the lowest to the highest one the input names has its number as
 /// timestamp, the empty ones included, so a flag set with it is judged
-/// against VeriMon on that trace (`Completions::identity`) and a reference run
-/// under it; the others give the same verdicts.
+/// against VeriMon on that trace (`LogTimestamps::identity`) and a reference
+/// run under it; the others give the same verdicts.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct MonitorFlags {
     pub tp_eq_ts: bool,
@@ -41,6 +41,15 @@ impl MonitorFlags {
         options.set_tp_eq_ts(self.tp_eq_ts);
         options.set_lazy_neg_since(!self.eager_neg_since);
         options
+    }
+
+    /// Where a run under these flags takes its timestamps from.
+    pub fn timestamp_source(&self) -> TimestampSource {
+        if self.tp_eq_ts {
+            TimestampSource::Identity
+        } else {
+            TimestampSource::Deliveries
+        }
     }
 
     /// Whether a cell applies under these flags: with `--tp-eq-ts` the facts
@@ -253,7 +262,7 @@ mod tests {
         let flags = MonitorFlags::default();
         let run = |key: &str, workers: usize| {
             let cell = Cell::parse(key).unwrap();
-            let (s, _) = Schedule::build(&trace, &cell, &ScheduleKnobs::default(), 3, None);
+            let (s, _) = Schedule::build(&trace, &cell, &ScheduleKnobs::default(), 3, None, flags.timestamp_source());
             run_in_process(formula, &flags, &sig, trace.clone(), Arc::new(s), workers, &StepCadence::default_for(&cell))
         };
         let reference = run("in-order/first/none", 1);

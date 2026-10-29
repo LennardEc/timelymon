@@ -19,7 +19,7 @@ pub mod schedule;
 pub mod trace;
 
 pub use cell::{Cell, ClaimMode, Dimension, InputMode, TsPlacement};
-pub use oracle::{OracleChoice, OracleMode, OracleSpec, OracleTpBase, OracleUse};
+pub use oracle::{LogTimestamps, OracleChoice, OracleMode, OracleSpec, OracleTpBase, OracleUse};
 pub use run::{run_in_process, CapturedRun, MonitorFlags, StepCadence};
-pub use schedule::{DelayModel, Delivery, Schedule, ScheduleKnobs, ScheduleStats};
+pub use schedule::{DelayModel, Delivery, Schedule, ScheduleKnobs, ScheduleStats, TimestampSource};
 pub use trace::{FactSpan, Trace, TraceFormat, TracePoint, TraceSource, Unit};

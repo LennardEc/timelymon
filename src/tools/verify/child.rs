@@ -59,10 +59,11 @@ impl ChildJob {
     /// fact order (a `.order` file) of a cell whose only randomness it is.
     pub fn schedule_and_order(&self, trace: &Trace) -> Result<(Schedule, Option<Vec<usize>>), String> {
         if let Some(path) = &self.replay_schedule {
-            return Schedule::read(trace, path).map(|s| (s, None));
+            return Schedule::read(trace, path, self.flags.timestamp_source()).map(|s| (s, None));
         }
         let order = self.replay_order.as_deref().map(read_order_file).transpose()?;
-        let (schedule, drawn) = Schedule::build(trace, &self.cell, &self.knobs, self.seed, order.as_deref());
+        let (schedule, drawn) =
+            Schedule::build(trace, &self.cell, &self.knobs, self.seed, order.as_deref(), self.flags.timestamp_source());
         Ok((schedule, drawn.filter(|_| self.cell.is_order_only_randomized())))
     }
 

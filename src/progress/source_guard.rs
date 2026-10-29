@@ -38,7 +38,7 @@ impl SourceCounters {
 
     /// Nothing was refused, dropped or flagged. Time points settled without
     /// a timestamp are left out: the source only warns about them, and
-    /// verify judges a trace that has such time points by its completions.
+    /// verify refuses a trace that has such time points before it runs it.
     pub fn is_clean(&self) -> bool {
         SourceCounters { settled_without_timestamp: 0, ..*self } == SourceCounters::default()
     }

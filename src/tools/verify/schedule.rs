@@ -1,7 +1,8 @@
 //! A schedule: the exact sequence of deliveries one verify run gives the
 //! monitor (facts, timestamps on their own, WATERMARK and ELAPSED claims),
 //! built from a [`Trace`], a [`Cell`] and a seed, and always truthful: no
-//! claim settles a time point before everything of it was delivered.
+//! claim settles a time point before everything of it was delivered, its
+//! timestamp included (the timestamp contract).
 //!
 //! Building one has four steps, each drawing from its own random stream so
 //! one seed gives the same fact order in every placement and claim mode:
@@ -62,6 +63,23 @@ impl Default for ScheduleKnobs {
             hold_span: 8,
         }
     }
+}
+
+/// Where the monitor takes a time point's timestamp from, which decides when
+/// a claim may settle it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TimestampSource {
+    /// The trace's timestamps, from the deliveries that give them (a
+    /// timestamp on its own, or facts that carry it). The trace runs from
+    /// time point 0, and the timestamp contract gives each time point its
+    /// timestamp before a claim or the end of the input settles it.
+    Deliveries,
+    /// `--tp-eq-ts`: a time point has its number as timestamp once the input
+    /// names it, and a claim names the time points it settles. The trace runs
+    /// from the lowest time point named, and a time point the trace gives no
+    /// timestamp is complete once its facts are in. One the trace gives a
+    /// timestamp still has it delivered before its claim.
+    Identity,
 }
 
 /// One step of a schedule.
@@ -513,11 +531,11 @@ fn epoch_claims(trace: &Trace, order: &FactOrder, placed: &Placed, ends: &[usize
 }
 
 /// Step 4, `elapsed`: `>ELAPSED tp<` for every point of the trace once it is
-/// complete (after its last delivery, its timestamp included when it has
-/// one), plus `U{0..=claim_lag_max}` deliveries. A claim gives no timestamp,
-/// so a point without one is claimed like any other: it is complete once its
-/// facts are delivered, and a point with neither facts nor a timestamp is
-/// complete from the start.
+/// complete (after its last delivery, its timestamp included), plus
+/// `U{0..=claim_lag_max}` deliveries. A claim gives no timestamp: under the
+/// timestamp contract every point has one, delivered before its claim. Under
+/// `--tp-eq-ts` a point the trace gives no timestamp is complete once its
+/// facts are delivered, and from the start when it has none.
 fn elapsed_claims(trace: &Trace, ends: &[usize], len: usize, knobs: &ScheduleKnobs, seed: u64) -> Vec<PlacedClaim> {
     let mut rng = sub_stream(seed, "claim-lag");
     trace
@@ -577,6 +595,7 @@ fn merge(items: Vec<Delivery>, mut claims: Vec<PlacedClaim>) -> Vec<Delivery> {
 /// received so far and which points the claims settled.
 struct Audit<'a> {
     trace: &'a Trace,
+    timestamps: TimestampSource,
     /// facts of each point not delivered yet
     left: Vec<u32>,
     /// first global fact index of each point
@@ -594,7 +613,7 @@ struct Audit<'a> {
 }
 
 impl<'a> Audit<'a> {
-    fn new(trace: &'a Trace) -> Audit<'a> {
+    fn new(trace: &'a Trace, timestamps: TimestampSource) -> Audit<'a> {
         let points = trace.points();
         let mut offset = Vec::with_capacity(points.len());
         let mut total = 0;
@@ -604,6 +623,7 @@ impl<'a> Audit<'a> {
         }
         Audit {
             trace,
+            timestamps,
             left: points.iter().map(|p| p.facts.len() as u32).collect(),
             offset,
             delivered: vec![false; total],
@@ -620,8 +640,28 @@ impl<'a> Audit<'a> {
         p < self.below || self.elapsed[p]
     }
 
+    /// Point p has its timestamp: delivered, or under `--tp-eq-ts` its
+    /// number when the trace gives it none.
+    fn has_timestamp(&self, p: usize) -> bool {
+        self.ts_given[p] || (self.timestamps == TimestampSource::Identity && self.trace.points()[p].ts.is_none())
+    }
+
     fn complete(&self, p: usize) -> bool {
-        self.left[p] == 0 && (self.trace.points()[p].ts.is_none() || self.ts_given[p])
+        self.left[p] == 0 && self.has_timestamp(p)
+    }
+
+    /// The first time point below `w` that the trace does not have, looking
+    /// from point `from` on (the points below it are time points 0 to
+    /// `from - 1`). The trace runs from time point 0, so point i must be
+    /// time point i; a time point it does not have never gets a timestamp.
+    /// Under `--tp-eq-ts` every time point of the trace has one, so none.
+    fn first_missing(&self, from: usize, w: usize) -> Option<usize> {
+        if self.timestamps == TimestampSource::Identity {
+            return None;
+        }
+        let points = self.trace.points();
+        let upto = points.partition_point(|p| p.tp < w);
+        (from..upto).find(|&i| points[i].tp != i).or((upto < w).then_some(upto))
     }
 
     fn point(&self, p: u32) -> Result<usize, String> {
@@ -679,6 +719,9 @@ impl<'a> Audit<'a> {
                 if w < self.watermark {
                     return Err(format!("watermark {w} regresses from {}", self.watermark));
                 }
+                if let Some(tp) = self.first_missing(self.below, w) {
+                    return Err(format!("watermark {w} settles tp {tp}, which the trace skips"));
+                }
                 let upto = points.partition_point(|p| p.tp < w);
                 for p in self.below..upto {
                     if !self.complete(p) {
@@ -710,21 +753,28 @@ impl<'a> Audit<'a> {
         Ok(())
     }
 
+    /// The end of the input settles every time point of the trace.
     fn end(&self) -> Result<(), String> {
         for (p, point) in self.trace.points().iter().enumerate() {
             if self.left[p] > 0 {
                 return Err(format!("{} fact(s) of tp {} never delivered", self.left[p], point.tp));
             }
-            if point.ts.is_some() && !self.ts_given[p] {
-                return Err(format!("the timestamp of tp {} never delivered", point.tp));
+            if !self.has_timestamp(p) {
+                return Err(match point.ts {
+                    Some(_) => format!("the timestamp of tp {} never delivered", point.tp),
+                    None => format!("tp {} never gets a timestamp: the trace gives it none", point.tp),
+                });
             }
         }
-        Ok(())
+        match self.first_missing(0, self.trace.max_tp().map_or(0, |tp| tp + 1)) {
+            Some(tp) => Err(format!("tp {tp} never gets a timestamp: the trace skips it")),
+            None => Ok(()),
+        }
     }
 
     /// The statistics of `items`, or the first untruthful position.
-    fn run(trace: &Trace, items: &[Delivery]) -> Result<ScheduleStats, String> {
-        let mut audit = Audit::new(trace);
+    fn run(trace: &Trace, timestamps: TimestampSource, items: &[Delivery]) -> Result<ScheduleStats, String> {
+        let mut audit = Audit::new(trace, timestamps);
         for (pos, item) in items.iter().enumerate() {
             audit.step(item).map_err(|e| format!("position {pos}: {e}"))?;
         }
@@ -737,13 +787,15 @@ impl Schedule {
     /// The schedule of `cell` under `seed`, and the drawn fact permutation
     /// (a `.order` file) for `ooo-epoch`, `ooo-tuple` and `delay`.
     /// `replay_order` replaces that draw; its length must be
-    /// [`replay_order_len`].
+    /// [`replay_order_len`]. `timestamps` says where the run takes its
+    /// timestamps from, which the truthfulness check needs.
     pub fn build(
         trace: &Trace,
         cell: &Cell,
         knobs: &ScheduleKnobs,
         seed: u64,
         replay_order: Option<&[usize]>,
+        timestamps: TimestampSource,
     ) -> (Schedule, Option<Vec<usize>>) {
         let order = FactOrder::draw(trace, cell.order, &knobs.delay, seed, replay_order);
         let placed = Placed::place(trace, order.spans.clone(), cell.placement, knobs, seed);
@@ -775,7 +827,7 @@ impl Schedule {
         };
         let items = merge(claims.0, claims.1);
         let mut schedule = Schedule { items, cell: *cell, seed, stats: ScheduleStats::default() };
-        schedule.stats = schedule.assert_truthful(trace);
+        schedule.stats = schedule.assert_truthful(trace, timestamps);
         (schedule, order.drawn)
     }
 
@@ -797,8 +849,8 @@ impl Schedule {
 
     /// Panics, naming the cell, the seed and the position, unless the schedule
     /// is truthful; returns its statistics.
-    fn assert_truthful(&self, trace: &Trace) -> ScheduleStats {
-        Audit::run(trace, &self.items).unwrap_or_else(|e| {
+    fn assert_truthful(&self, trace: &Trace, timestamps: TimestampSource) -> ScheduleStats {
+        Audit::run(trace, timestamps, &self.items).unwrap_or_else(|e| {
             panic!("untruthful schedule for cell {} seed {} on {}: {e}", self.cell.key(), self.seed, trace.source().describe())
         })
     }
@@ -832,8 +884,8 @@ impl Schedule {
     }
 
     /// Reads a `.schedule` file recorded on this trace and checks that it is
-    /// truthful.
-    pub fn read(trace: &Trace, path: &Path) -> Result<Schedule, String> {
+    /// truthful for a run that takes its timestamps from `timestamps`.
+    pub fn read(trace: &Trace, path: &Path, timestamps: TimestampSource) -> Result<Schedule, String> {
         let file = std::fs::File::open(path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
         let at = |no: usize| format!("{}:{}", path.display(), no + 1);
         let mut lines = BufReader::new(file).lines().enumerate();
@@ -885,7 +937,7 @@ impl Schedule {
             };
             items.push(item);
         }
-        let stats = Audit::run(trace, &items).map_err(|e| format!("{} is not truthful: {e}", path.display()))?;
+        let stats = Audit::run(trace, timestamps, &items).map_err(|e| format!("{} is not truthful: {e}", path.display()))?;
         Ok(Schedule { items, cell, seed, stats })
     }
 }
@@ -916,7 +968,7 @@ mod tests {
             for cell in Cell::all() {
                 let seeds = if cell.is_randomized() { 0..10 } else { 0..1 };
                 for seed in seeds {
-                    let (s, _) = Schedule::build(&trace, &cell, &knobs, seed, None);
+                    let (s, _) = Schedule::build(&trace, &cell, &knobs, seed, None, TimestampSource::Deliveries);
                     if cell.claims == ClaimMode::Islands && with_ts >= 3 {
                         assert!(
                             s.stats().island_claims > 0,
@@ -943,7 +995,7 @@ mod tests {
         .unwrap();
         let trace = Trace::read(&TraceSource::new(path), &[]).unwrap();
         let cell = Cell::parse("as-is/with-facts/elapsed").unwrap();
-        let (s, _) = Schedule::build(&trace, &cell, &ScheduleKnobs::default(), 0, None);
+        let (s, _) = Schedule::build(&trace, &cell, &ScheduleKnobs::default(), 0, None, TimestampSource::Deliveries);
         let shape: Vec<String> = s
             .items()
             .iter()
@@ -960,45 +1012,47 @@ mod tests {
         assert_eq!(s.stats().island_claims, 2);
     }
 
-    /// Every point gets its ELAPSED claim, those without a timestamp too: a
-    /// point whose fact line carries no `ts=` once its fact is delivered, and
-    /// tp 37 of soak_flake_168 without its timestamp line, which then has
-    /// neither facts nor a timestamp, from the start.
+    /// The audit requires a timestamp for every time point before anything
+    /// settles it. Without `--tp-eq-ts` the trace runs from time point 0: a
+    /// claim on a point the trace gives no timestamp, a WATERMARK over a time
+    /// point it skips and an end that leaves either are untruthful, and such
+    /// a schedule is not built. Under the flag those time points have their
+    /// numbers, so `elapsed` claims every point once its facts are in.
     #[test]
-    fn points_without_a_timestamp_are_claimed() {
-        let path = std::env::temp_dir().join(format!("verify_sched_{}_no_ts.csv", std::process::id()));
-        std::fs::write(&path, "A, tp=0, ts=0, x0=1\nA, tp=1, x0=2\nA, tp=2, ts=5, x0=3\n").unwrap();
-        let trace = Trace::read(&TraceSource::new(path), &[]).unwrap();
-        assert_eq!(trace.points()[1].ts, None);
-        let (s, _) = Schedule::build(&trace, &Cell::parse("as-is/with-facts/elapsed").unwrap(), &ScheduleKnobs::default(), 0, None);
-        let shape: Vec<String> = s
-            .items()
-            .iter()
-            .map(|d| match d {
-                Delivery::Facts { span, .. } => format!("F{}", trace.point(span.point).tp),
-                Delivery::Timestamp { point } => format!("T{}", trace.point(*point).tp),
-                Delivery::Claim(c) => c.to_string(),
-            })
-            .collect();
-        assert_eq!(shape, ["F0", ">ELAPSED 0<", "F1", ">ELAPSED 1<", "F2", ">ELAPSED 2<"]);
-
-        let soak_path = std::env::temp_dir().join(format!("verify_sched_{}_soak_no_ts.csv", std::process::id()));
-        let soak = crate::tools::verify::trace::soak_without_tp_37_timestamp(&soak_path);
-        let knobs = ScheduleKnobs { claim_lag_max: 3, ..ScheduleKnobs::default() };
-        for key in ["in-order/first/elapsed", "ooo-tuple/late/both", "reverse/shuffled/islands"] {
-            let (s, _) = Schedule::build(&soak, &Cell::parse(key).unwrap(), &knobs, 5, None);
-            let claimed: Vec<usize> = s
-                .items()
+    fn every_time_point_has_its_timestamp_before_it_is_settled() {
+        let read = |name: &str, text: &str| {
+            let path = std::env::temp_dir().join(format!("verify_sched_{}_{name}.csv", std::process::id()));
+            std::fs::write(&path, text).unwrap();
+            Trace::read(&TraceSource::new(path), &[]).unwrap()
+        };
+        let no_ts = read("no_ts", "A, tp=0, ts=0, x0=1\nA, tp=1, x0=2\nA, tp=2, ts=5, x0=3\n");
+        let skipped = read("skipped", "A, tp=0, ts=0, x0=1\nA, tp=2, ts=5, x0=3\n");
+        let build = |trace: &Trace, key: &str, timestamps: TimestampSource| {
+            Schedule::build(trace, &Cell::parse(key).unwrap(), &ScheduleKnobs::default(), 0, None, timestamps).0
+        };
+        let shape = |trace: &Trace, s: &Schedule| -> Vec<String> {
+            s.items()
                 .iter()
-                .filter_map(|d| match d {
-                    Delivery::Claim(ClaimLine::Elapsed(tp)) => Some(*tp),
-                    _ => None,
+                .map(|d| match d {
+                    Delivery::Facts { span, .. } => format!("F{}", trace.point(span.point).tp),
+                    Delivery::Timestamp { point } => format!("T{}", trace.point(*point).tp),
+                    Delivery::Claim(c) => c.to_string(),
                 })
-                .collect();
-            assert_eq!(claimed.len(), soak.points().len(), "{key}: one claim per point");
-            assert!(claimed.contains(&37), "{key}");
-            assert_eq!(s.stats().elapsed, soak.points().len(), "{key}");
-        }
+                .collect()
+        };
+        let plain = |trace: &Trace, s: &Schedule| Audit::run(trace, TimestampSource::Deliveries, s.items()).unwrap_err();
+        let claimed = build(&no_ts, "as-is/with-facts/elapsed", TimestampSource::Identity);
+        assert_eq!(shape(&no_ts, &claimed), ["F0", ">ELAPSED 0<", "F1", ">ELAPSED 1<", "F2", ">ELAPSED 2<"]);
+        assert_eq!(plain(&no_ts, &claimed), "position 3: ELAPSED settles tp 1, which is not complete");
+        let ended = build(&no_ts, "as-is/with-facts/none", TimestampSource::Identity);
+        assert_eq!(plain(&no_ts, &ended), "at the end: tp 1 never gets a timestamp: the trace gives it none");
+        let watermarked = build(&skipped, "as-is/with-facts/watermark", TimestampSource::Identity);
+        assert_eq!(shape(&skipped, &watermarked), ["F0", ">WATERMARK 2<", "F2", ">WATERMARK 3<"]);
+        assert_eq!(plain(&skipped, &watermarked), "position 1: watermark 2 settles tp 1, which the trace skips");
+        let ended = build(&skipped, "as-is/with-facts/none", TimestampSource::Identity);
+        assert_eq!(plain(&skipped, &ended), "at the end: tp 1 never gets a timestamp: the trace skips it");
+        let refused = std::panic::catch_unwind(|| build(&no_ts, "as-is/with-facts/elapsed", TimestampSource::Deliveries));
+        assert!(refused.is_err(), "an untruthful schedule is not built");
     }
 
     /// On the Nokia stream, whose ELAPSED claims disorder.py placed right
@@ -1013,8 +1067,8 @@ mod tests {
         }
         let trace = Trace::read(&TraceSource::new(path), &[]).unwrap();
         let knobs = ScheduleKnobs::default();
-        let file = Schedule::build(&trace, &Cell::parse("as-is/with-facts/epoch").unwrap(), &knobs, 0, None).0;
-        let generated = Schedule::build(&trace, &Cell::parse("as-is/with-facts/elapsed").unwrap(), &knobs, 0, None).0;
+        let file = Schedule::build(&trace, &Cell::parse("as-is/with-facts/epoch").unwrap(), &knobs, 0, None, TimestampSource::Deliveries).0;
+        let generated = Schedule::build(&trace, &Cell::parse("as-is/with-facts/elapsed").unwrap(), &knobs, 0, None, TimestampSource::Deliveries).0;
         assert_eq!(file.stats().elapsed, 997);
         assert_eq!(generated.items(), file.items());
     }
@@ -1024,7 +1078,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("verify_sched_{}_wm.csv", std::process::id()));
         std::fs::write(&path, "A, tp=0, ts=0, x0=1\nA, tp=2, ts=2, x0=1\nA, tp=1, ts=1, x0=1\nA, tp=3, ts=3, x0=1\n").unwrap();
         let trace = Trace::read(&TraceSource::new(path), &[]).unwrap();
-        let (s, _) = Schedule::build(&trace, &Cell::parse("as-is/with-facts/watermark").unwrap(), &ScheduleKnobs::default(), 0, None);
+        let (s, _) = Schedule::build(&trace, &Cell::parse("as-is/with-facts/watermark").unwrap(), &ScheduleKnobs::default(), 0, None, TimestampSource::Deliveries);
         let claims: Vec<String> = s.items().iter().map(|d| match d {
             Delivery::Claim(c) => c.to_string(),
             Delivery::Facts { span, .. } => format!("F{}", trace.point(span.point).tp),
@@ -1039,10 +1093,10 @@ mod tests {
         let trace = fixtures().into_iter().find(|t| t.source().path.ends_with("soak_flake_168.csv")).unwrap();
         for key in ["ooo-tuple/late/both", "reverse/shuffled/islands", "as-is/first/epoch", "delay/with-facts/elapsed"] {
             let cell = Cell::parse(key).unwrap();
-            let (s, _) = Schedule::build(&trace, &cell, &knobs, 7, None);
+            let (s, _) = Schedule::build(&trace, &cell, &knobs, 7, None, TimestampSource::Deliveries);
             let path = std::env::temp_dir().join(format!("verify_sched_{}_{}.schedule", std::process::id(), key.replace('/', "_")));
             s.write(&trace, &path).unwrap();
-            let back = Schedule::read(&trace, &path).unwrap();
+            let back = Schedule::read(&trace, &path, TimestampSource::Deliveries).unwrap();
             assert_eq!(back.items(), s.items(), "{key}");
             assert_eq!((back.cell(), back.seed(), back.stats()), (s.cell(), s.seed(), s.stats()), "{key}");
         }
@@ -1051,7 +1105,7 @@ mod tests {
     #[test]
     fn an_untruthful_schedule_file_is_rejected() {
         let trace = fixtures().into_iter().find(|t| t.source().path.ends_with("t3_ties.csv")).unwrap();
-        let (s, _) = Schedule::build(&trace, &Cell::parse("in-order/with-facts/watermark").unwrap(), &ScheduleKnobs::default(), 0, None);
+        let (s, _) = Schedule::build(&trace, &Cell::parse("in-order/with-facts/watermark").unwrap(), &ScheduleKnobs::default(), 0, None, TimestampSource::Deliveries);
         let path = std::env::temp_dir().join(format!("verify_sched_{}_bad.schedule", std::process::id()));
         s.write(&trace, &path).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
@@ -1061,7 +1115,7 @@ mod tests {
         let wl = lines.remove(w);
         lines.insert(3, wl);
         std::fs::write(&path, lines.join("\n") + "\n").unwrap();
-        let err = Schedule::read(&trace, &path).unwrap_err();
+        let err = Schedule::read(&trace, &path, TimestampSource::Deliveries).unwrap_err();
         assert!(err.contains("not complete"), "{err}");
     }
 
@@ -1076,9 +1130,9 @@ mod tests {
             }).collect()
         };
         let knobs = ScheduleKnobs::default();
-        let base = facts(&Schedule::build(&trace, &Cell::parse("ooo-tuple/first/none").unwrap(), &knobs, 11, None).0);
+        let base = facts(&Schedule::build(&trace, &Cell::parse("ooo-tuple/first/none").unwrap(), &knobs, 11, None, TimestampSource::Deliveries).0);
         for key in ["ooo-tuple/late/watermark", "ooo-tuple/shuffled/both", "ooo-tuple/with-facts/elapsed"] {
-            assert_eq!(facts(&Schedule::build(&trace, &Cell::parse(key).unwrap(), &knobs, 11, None).0), base, "{key}");
+            assert_eq!(facts(&Schedule::build(&trace, &Cell::parse(key).unwrap(), &knobs, 11, None, TimestampSource::Deliveries).0), base, "{key}");
         }
     }
 }

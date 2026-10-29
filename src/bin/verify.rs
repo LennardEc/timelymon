@@ -2,22 +2,23 @@
 //!
 //! Runs formulas over traces through TimelyMon under many input schedules,
 //! each run in a child process, and checks every run: its verdict multiset
-//! against VeriMon (by set; on a trace that leaves time points without a
-//! timestamp, the verdicts VeriMon gives on every completion; under
-//! --tp-eq-ts, on the trace the flag monitors, every time point from the
-//! first to the last fact with its number as timestamp) and against the
-//! reference run of its flag set (permutation invariance, by multiset), no
-//! verdict after its time point was SETTLED, a clean source guard, and how
-//! the process ended (a panic, an abort or a hang is a recorded result). A
+//! against VeriMon (by set; under --tp-eq-ts on the trace the flag monitors,
+//! every time point from the first to the last fact with its number as
+//! timestamp) and against the reference run of its flag set (permutation
+//! invariance, by multiset), no verdict after its time point was SETTLED, a
+//! clean source guard, and how the process ended (a panic, an abort or a
+//! hang is a recorded result). A
 //! schedule is a cell (`order/timestamps/claims`) plus a seed: the fact
 //! order (in-order,
 //! reverse, shuffled at segment or tuple granularity, delayed, or the file's
 //! own), where each time point's timestamp reaches the monitor (first, with
 //! the facts, late or shuffled) and which truthful completeness claims it
 //! gets (none, the file's, watermarks, ELAPSED claims for every time point,
-//! those without a timestamp too, both, or ELAPSED claims that hold some
-//! time points back and so leave live stretches below settled ones,
-//! `islands`). Every schedule runs at 1, 2, 4 and 6 workers by default.
+//! both, or ELAPSED claims that hold some time points back and so leave live
+//! stretches below settled ones, `islands`). verify runs only traces that
+//! keep the timestamp contract: without --tp-eq-ts every time point from 0
+//! to the highest one the input names has a timestamp. Every schedule runs
+//! at 1, 2, 4 and 6 workers by default.
 //! Against the ledger (data/Regression/verify_ledger.tsv), a one-worker cell
 //! is judged by equality (the digest of its verdict multisets and its failure
 //! counts); the multi-worker cells, whose scheduling cannot be seeded, by
@@ -50,7 +51,7 @@ use ooomonitor::tools::verify::check::ExitClass;
 use ooomonitor::tools::verify::child::{ChildJob, ChildPool, ChildResult, ChildRunner, PoolJob};
 use ooomonitor::tools::verify::ledger::{CellVerdict, Expectation, Ledger, LedgerKey};
 use ooomonitor::tools::verify::oracle::{
-    apply_unbounded_translation, warn_if_vacuous, CertainVerdicts, Completions, IntervalHorizon, VeriMonOracle, VeriMonStatus,
+    apply_unbounded_translation, warn_if_vacuous, VeriMonOracle, VeriMonStatus,
 };
 use ooomonitor::tools::verify::plan::{sample_cells, PlanCell, PlanDims, PlannedRun, Repeats, RunPlan, Subject};
 use ooomonitor::tools::verify::process::RunWatchdog;
@@ -59,7 +60,7 @@ use ooomonitor::tools::verify::report::{
 };
 use ooomonitor::tools::verify::schedule::{read_order_file, replay_order_len};
 use ooomonitor::tools::verify::{
-    Cell, ClaimMode, DelayModel, Dimension, InputMode, MonitorFlags, OracleChoice, OracleMode, OracleSpec,
+    Cell, ClaimMode, DelayModel, Dimension, InputMode, LogTimestamps, MonitorFlags, OracleChoice, OracleMode, OracleSpec,
     OracleTpBase, OracleUse, Schedule, ScheduleKnobs, StepCadence, Trace, TraceFormat, TraceSource, TsPlacement,
 };
 use ooomonitor::tools::verify_matrix::{entry, select, Builder};
@@ -138,28 +139,9 @@ pub struct ProgArgs {
     #[structopt(long, default_value = "50000")]
     oracle_max_facts: usize,
 
-    /// VeriMon runs once per completion of a trace that leaves time points
-    /// without a timestamp (each such time point given every timestamp its
-    /// neighbours allow, in all combinations; before the first and after the
-    /// last timestamp only as far as differences up to the formula's largest
-    /// interval bound reach, when every interval has one); the expected
-    /// verdicts are those every completion has. To a trace with more
-    /// completions VeriMon does not apply: its runs are reported "VeriMon not
-    /// applicable" and checked by invariance only (--oracle verimon and both
-    /// refuse it).
-    #[structopt(long, default_value = "64")]
-    oracle_max_completions: usize,
-
-    /// A pre-computed VeriMon output file instead of running VeriMon. One
-    /// output is one completion: on a trace that leaves time points without a
-    /// timestamp the file is refused unless --oracle-file-is-certain.
+    /// A pre-computed VeriMon output file instead of running VeriMon.
     #[structopt(long)]
     oracle_file: Option<PathBuf>,
-
-    /// The --oracle-file holds exactly the verdicts every completion of the
-    /// trace agrees on.
-    #[structopt(long)]
-    oracle_file_is_certain: bool,
 
     /// Force oracle regeneration even if a cached one exists.
     #[structopt(long)]
@@ -556,8 +538,8 @@ struct Prepared {
 /// What one flag set's runs are judged against: VeriMon on the trace that
 /// flag set monitors, and the reference run under it. `--tp-eq-ts` monitors
 /// its own trace: every time point from the first to the last fact has its
-/// number as timestamp (`Completions::identity`), where without the flag a
-/// time point without a timestamp takes every one it can (`Completions::of`).
+/// number as timestamp (`LogTimestamps::identity`), where without the flag
+/// every time point has the trace's own (`LogTimestamps::of`).
 struct FlagSetOracles {
     verimon: Option<VeriMonOracle>,
     reference: ReferenceRun,
@@ -702,7 +684,6 @@ fn matrix_subjects(args: &ProgArgs, knobs: &ScheduleKnobs) -> Selection {
         (args.unbounded_as.is_some(), "--unbounded-as"),
         (args.prefix_lines.is_some(), "--prefix-lines"),
         (args.oracle_file.is_some(), "--oracle-file"),
-        (args.oracle_file_is_certain, "--oracle-file-is-certain"),
     ] {
         if set {
             die(&format!("{name} cannot be combined with --operator/--entry: the matrix entry defines it"));
@@ -758,12 +739,25 @@ fn prepare(subject: Subject, args: &ProgArgs, mode: OracleMode, verimon: &Path) 
     let sig_preds = parse_signature(subject.sig.to_string_lossy().to_string())
         .unwrap_or_else(|| die(&format!("cannot read signature {}", subject.sig.display())));
     let trace = Arc::new(Trace::read(&subject.source, &sig_preds).unwrap_or_else(|e| die(&e)));
-    if subject.flag_sets.iter().any(|f| f.tp_eq_ts) {
-        if let Err(why) = trace.tp_eq_ts_domain() {
+    // The timestamp contract: every time point of the trace a flag set
+    // monitors gets a timestamp before anything settles it. verify runs no
+    // trace outside it.
+    for flags in &subject.flag_sets {
+        if flags.tp_eq_ts {
+            if let Err(why) = trace.tp_eq_ts_domain() {
+                die(&format!(
+                    "{}: under --tp-eq-ts the trace runs from the lowest to the highest time point the input names, \
+                     and verify checks the flag on a log where that is the same in every cell: from the first to the \
+                     last fact's time point, every given timestamp equal to its time point. In {}, {why}",
+                    subject.id,
+                    subject.source.describe()
+                ));
+            }
+        } else if let Some(tp) = trace.first_without_timestamp() {
             die(&format!(
-                "{}: under --tp-eq-ts the trace runs from the lowest to the highest time point the input names, \
-                 and verify checks the flag on a log where that is the same in every cell: from the first to the \
-                 last fact's time point, every given timestamp equal to its time point. In {}, {why}",
+                "{}: tp {tp} never gets a timestamp in {}. Without --tp-eq-ts the trace runs from time point 0 to \
+                 the highest one the input names, and the timestamp contract gives each of them a timestamp (a \
+                 fact line's ts= or a timestamp line tp=<n>, ts=<t>); verify runs no trace outside it",
                 subject.id,
                 subject.source.describe()
             ));
@@ -775,17 +769,12 @@ fn prepare(subject: Subject, args: &ProgArgs, mode: OracleMode, verimon: &Path) 
     if let Err(reason) = check_monitorable(&formula) {
         die(&format!("{}: formula is not monitorable: {reason}", subject.id));
     }
-    // The open runs at the ends of the trace reach as far as the intervals
-    // of the formula VeriMon evaluates need; verify reads them off the
-    // monitor's formula when VeriMon evaluates the same one.
-    let horizon =
-        if subject.monpoly_formula == subject.formula { IntervalHorizon::of(&formula) } else { IntervalHorizon::Unbounded };
     let available = verimon.is_file() || args.oracle_file.is_some();
     let oracles = mode
         .resolve(subject.oracle, trace.fact_count(), args.oracle_max_facts, available)
         .unwrap_or_else(|e| die(&format!("{}: {e} (VeriMon: {})", subject.id, verimon.display())));
     // One VeriMon oracle per trace the flag sets monitor: the trace's own
-    // completions, and under --tp-eq-ts its identity completion.
+    // timestamps, and under --tp-eq-ts every time point's number.
     let mut plain: Option<Option<VeriMonOracle>> = None;
     let mut identity: Option<Option<VeriMonOracle>> = None;
     let mut flag_sets = Vec::with_capacity(subject.flag_sets.len());
@@ -798,12 +787,8 @@ fn prepare(subject: Subject, args: &ProgArgs, mode: OracleMode, verimon: &Path) 
         let verimon_oracle = slot
             .get_or_insert_with(|| {
                 oracles.verimon.then(|| {
-                    let completions = if flags.tp_eq_ts {
-                        Completions::identity(&trace).unwrap_or_else(|e| die(&e))
-                    } else {
-                        Completions::of(&trace, subject.tp_base, horizon)
-                    };
-                    verimon_oracle(&subject, &trace, completions, base, kind, args, mode, verimon)
+                    let timestamps = if flags.tp_eq_ts { LogTimestamps::identity(&trace) } else { LogTimestamps::of(&trace, base) };
+                    verimon_oracle(&subject, &trace, &timestamps.unwrap_or_else(|e| die(&e)), base, kind, args, verimon)
                 })
             })
             .clone();
@@ -816,18 +801,16 @@ fn prepare(subject: Subject, args: &ProgArgs, mode: OracleMode, verimon: &Path) 
     Prepared { subject, trace, oracles, flag_sets, formula_file }
 }
 
-/// VeriMon's oracle for `subject` on `completions` of its trace (`kind`, in
-/// the messages after the subject, names which), the MonPoly log numbered
-/// from `base`'s origin.
-#[allow(clippy::too_many_arguments)]
+/// VeriMon's oracle for `subject` on its trace with `timestamps` (`kind`, in
+/// the messages after the subject, names which trace), the MonPoly log
+/// numbered from `base`'s origin.
 fn verimon_oracle(
     subject: &Subject,
     trace: &Trace,
-    completions: Completions,
+    timestamps: &LogTimestamps,
     base: OracleTpBase,
     kind: &str,
     args: &ProgArgs,
-    mode: OracleMode,
     verimon: &Path,
 ) -> VeriMonOracle {
     if subject.unbounded_as.is_none() && subject.monpoly_formula == subject.formula && has_unbounded_future(&subject.formula) {
@@ -838,20 +821,10 @@ fn verimon_oracle(
             subject.id
         ));
     }
-    if let Some(open) = completions.describe() {
-        println!("oracle: {open}");
-    }
-    let cap = args.oracle_max_completions;
     let oracle = match args.oracle_file.as_deref() {
-        Some(given) => VeriMonOracle::Certain(
-            CertainVerdicts::given(given, base, trace, &completions, args.oracle_file_is_certain).unwrap_or_else(|e| die(&e)),
-        ),
-        None if !completions.number().within(cap) => VeriMonOracle::NotApplicable(completions.number()),
+        Some(given) => VeriMonOracle::given(given, base, trace),
         None => {
-            // The translation bound comes from the completions: a
-            // completion can start lower than the trace's first timestamp.
-            let bounds = completions.timestamp_bounds();
-            let monpoly = apply_unbounded_translation(&subject.monpoly_formula, subject.unbounded_as.as_deref(), bounds)
+            let monpoly = apply_unbounded_translation(&subject.monpoly_formula, subject.unbounded_as.as_deref(), timestamps.bounds())
                 .unwrap_or_else(|e| die(&e));
             let spec = OracleSpec {
                 monpoly_formula: &monpoly,
@@ -864,41 +837,13 @@ fn verimon_oracle(
                 timeout: (args.oracle_timeout > 0).then(|| Duration::from_secs(args.oracle_timeout)),
                 base,
             };
-            VeriMonOracle::Certain(CertainVerdicts::generate(&spec, completions).unwrap_or_else(|e| die(&e)))
-        }
-    };
-    match &oracle {
-        VeriMonOracle::Certain(certain) => {
-            let e = certain.expected();
-            println!(
-                "oracle:   {} timepoints, {} tuples ({}{kind}; {} completion(s), {} verdict(s) not in every one)",
-                e.time_points(),
-                e.total(),
-                subject.id,
-                certain.completions().render(),
-                certain.uncertain()
-            );
-            warn_if_vacuous(e);
-        }
-        VeriMonOracle::NotApplicable(n) => {
-            if matches!(mode, OracleMode::VeriMon | OracleMode::Both) {
-                die(&format!(
-                    "{}{kind}: VeriMon is not applicable: the trace has {} completions, more than \
-                     --oracle-max-completions {cap}, and --oracle {} needs it (use --oracle auto or \
-                     invariance, or raise the cap)",
-                    subject.id,
-                    n.render(),
-                    mode.name()
-                ));
-            }
-            println!(
-                "oracle:   VeriMon not applicable ({}{kind}; {} completions, more than --oracle-max-completions {cap}): \
-                 checked by invariance only",
-                subject.id,
-                n.render()
-            );
+            VeriMonOracle::generate(&spec, timestamps)
         }
     }
+    .unwrap_or_else(|e| die(&e));
+    let e = oracle.expected();
+    println!("oracle:   {} timepoints, {} tuples ({}{kind})", e.time_points(), e.total(), subject.id);
+    warn_if_vacuous(e);
     oracle
 }
 
@@ -1074,9 +1019,6 @@ fn main() {
     if args.record_ledger && (!matrix || args.ledger_commit.is_none()) {
         die("--record-ledger needs --ledger-commit and --operator or --entry");
     }
-    if args.oracle_file_is_certain && args.oracle_file.is_none() {
-        die("--oracle-file-is-certain needs --oracle-file");
-    }
     if args.replay_order.is_some() && args.replay_schedule.is_some() {
         die("--replay-order and --replay-schedule are mutually exclusive");
     }
@@ -1120,7 +1062,11 @@ fn main() {
     // whose only randomness is the fact order.
     let mut replayed_seed = None;
     if let Some(path) = &args.replay_schedule {
-        let s = Schedule::read(&prepared[0].trace, path).unwrap_or_else(|e| die(&e));
+        // Truthful under every flag set it runs with.
+        let p = &prepared[0];
+        let read: Vec<Schedule> =
+            p.subject.flag_sets.iter().map(|f| Schedule::read(&p.trace, path, f.timestamp_source()).unwrap_or_else(|e| die(&e))).collect();
+        let s = &read[0];
         replayed_seed = Some(s.seed());
         let cell = *s.cell();
         request = CellRequest { cells: vec![PlanCell { cell, legacy_label: None }], legacy: false };
@@ -1275,8 +1221,7 @@ fn main() {
         let expected_tps = judged_by
             .verimon
             .as_ref()
-            .and_then(VeriMonOracle::certain)
-            .map(CertainVerdicts::expected)
+            .map(VeriMonOracle::expected)
             .or(judged_by.reference.verdicts())
             .map(|e| e.time_points());
         print_run(&row, args.max_diff_tps.max(1), args.max_diff_vals.max(1), expected_tps);
@@ -1346,8 +1291,6 @@ fn main() {
                     // The first flag set's oracle; `oracles_by_flag_set` has every one.
                     ("oracle".into(), JsonValue::Str(first.map_or(VeriMonStatus::NotUsed, VeriMonOracle::status).label().into())),
                     ("invariance".into(), JsonValue::Bool(p.oracles.invariance)),
-                    ("completions".into(), JsonValue::opt_str(first.and_then(|v| v.status().completions()).map(|n| n.render()))),
-                    ("uncertain".into(), first.and_then(VeriMonOracle::certain).map_or(JsonValue::Null, |v| JsonValue::num(v.uncertain()))),
                     (
                         "oracles_by_flag_set".into(),
                         JsonValue::Str(
@@ -1357,8 +1300,7 @@ fn main() {
                                 .zip(&p.flag_sets)
                                 .map(|(flags, f)| {
                                     let status = f.verimon.as_ref().map_or(VeriMonStatus::NotUsed, VeriMonOracle::status);
-                                    let completions = status.completions().map_or("-".to_string(), |n| n.render());
-                                    format!("{}: {} ({completions} completion(s))", flags.label(), status.label())
+                                    format!("{}: {}", flags.label(), status.label())
                                 })
                                 .collect::<Vec<_>>()
                                 .join("; "),
@@ -1370,9 +1312,8 @@ fn main() {
                             "[{}]",
                             p.flag_sets
                                 .iter()
-                                .filter_map(|f| f.verimon.as_ref().and_then(VeriMonOracle::certain))
-                                .flat_map(|v| v.files())
-                                .map(|f| json_str(&f.display().to_string()))
+                                .filter_map(|f| f.verimon.as_ref())
+                                .map(|v| json_str(&v.file().display().to_string()))
                                 .collect::<Vec<_>>()
                                 .join(", ")
                         )),

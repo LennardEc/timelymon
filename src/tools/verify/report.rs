@@ -9,7 +9,7 @@ use std::path::Path;
 
 use super::check::{ExitClass, RunRecord, SettledViolation};
 use super::ledger::{CellObservation, CellVerdict, FailureCounts, Ledger, LedgerKey, LedgerRow, Signature};
-use super::oracle::{CompletionCount, VeriMonOracle, VeriMonStatus};
+use super::oracle::{VeriMonOracle, VeriMonStatus};
 use crate::progress::SourceCounters;
 use crate::tools::claims::json_str;
 use crate::tools::verdicts::{MultisetDiff, VerdictDigest, VerdictMultiset};
@@ -112,10 +112,8 @@ pub enum Reference<'a> {
 /// What a run's verdicts are compared with.
 #[derive(Clone, Copy)]
 pub struct Oracles<'a> {
-    /// The verdicts every completion's VeriMon run agrees on, compared as
-    /// sets (MonPoly deduplicates its input). When the trace has more
-    /// completions than the cap VeriMon does not apply: the run is reported
-    /// so, and only the other checks judge it.
+    /// VeriMon's verdicts, compared as sets (MonPoly deduplicates its
+    /// input).
     pub verimon: Option<&'a VeriMonOracle>,
     pub reference: Reference<'a>,
     /// `--strict-multiset`: a duplicate verdict fails the run.
@@ -138,7 +136,7 @@ pub struct RunRow {
     pub exit: ExitClass,
     /// `None` when the run did not finish.
     pub summary: Option<RunSummary>,
-    /// Whether VeriMon judged the run, and on how many completions.
+    /// Whether VeriMon judged the run.
     pub verimon_status: VeriMonStatus,
     /// `expected.diff(run)`: only_left = missing, only_right = spurious.
     pub verimon: Option<MultisetDiff>,
@@ -154,7 +152,7 @@ pub struct RunRow {
 
 impl RunRow {
     /// Judges a run: its exit class, the guard, the settled check, and each
-    /// oracle (VeriMon by set where it applies; the reference by multiset,
+    /// oracle (VeriMon by set; the reference by multiset,
     /// `count` when only the counts differ; `no-oracle` when the reference is
     /// missing).
     pub fn judge(key: LedgerKey, run: usize, repeat: usize, seed: Option<u64>, reference: bool, exit: ExitClass, record: Option<&RunRecord>, oracles: &Oracles) -> RunRow {
@@ -179,8 +177,8 @@ impl RunRow {
                 found.kinds.add("count");
                 found.counts.count += s.duplicates();
             }
-            if let Some(certain) = oracles.verimon.and_then(VeriMonOracle::certain) {
-                let d = certain.expected().diff(&record.verdicts, oracles.sample_cap);
+            if let Some(oracle) = oracles.verimon {
+                let d = oracle.expected().diff(&record.verdicts, oracles.sample_cap);
                 found.add_diff(&d, OracleCompares::Sets);
                 verimon = Some(d);
             }
@@ -261,7 +259,7 @@ impl Findings {
 #[derive(Clone, Debug)]
 pub struct CellRow {
     pub key: LedgerKey,
-    /// Whether VeriMon judged its runs, and on how many completions.
+    /// Whether VeriMon judged its runs.
     pub verimon_status: VeriMonStatus,
     pub observed: CellObservation,
     pub ledger: Option<LedgerRow>,
@@ -318,7 +316,7 @@ fn opt<T: ToString>(v: &Option<T>) -> String {
 pub fn write_runs_tsv(path: &Path, rows: &[RunRow]) -> Result<(), String> {
     let mut out = String::from(
         "entry\tflags\tcell\tworkers\trun\trepeat\tseed\treference\texit\telapsed_s\ttotal\tdistinct\tduplicates\t\
-         oracle\tcompletions\toracle_missing\toracle_spurious\tinv_only_ref\tinv_only_run\tinv_count_differs\tsettled",
+         oracle\toracle_missing\toracle_spurious\tinv_only_ref\tinv_only_run\tinv_count_differs\tsettled",
     );
     for name in SourceCounters::NAMES {
         out.push('\t');
@@ -331,7 +329,7 @@ pub fn write_runs_tsv(path: &Path, rows: &[RunRow]) -> Result<(), String> {
         let s = r.summary.as_ref();
         let _ = write!(
             out,
-            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
             r.key.entry,
             r.key.flags,
             r.key.cell,
@@ -346,7 +344,6 @@ pub fn write_runs_tsv(path: &Path, rows: &[RunRow]) -> Result<(), String> {
             opt(&s.map(|s| s.distinct)),
             opt(&s.map(|s| s.duplicates())),
             r.verimon_status.label(),
-            opt(&r.verimon_status.completions().map(CompletionCount::render)),
             opt(&r.verimon.as_ref().map(|d| d.only_left)),
             opt(&r.verimon.as_ref().map(|d| d.only_right)),
             opt(&r.invariance.as_ref().map(|d| d.only_left)),
@@ -387,12 +384,11 @@ fn facts_header(prefix: &str) -> String {
 }
 
 /// `cells_<stamp>.tsv`: one row per (entry, flags, cell, workers), with
-/// whether VeriMon judged it and on how many completions (the `oracle` and
-/// `completions` columns, as in the run file), its facts and its ledger
-/// row's.
+/// whether VeriMon judged it (the `oracle` column, as in the run file), its
+/// facts and its ledger row's.
 pub fn write_cells_tsv(path: &Path, rows: &[CellRow]) -> Result<(), String> {
     let mut out = format!(
-        "entry\tflags\tcell\tworkers\toracle\tcompletions\tn\tfails\trate\twilson_lo\twilson_hi\tsignature\t{}\tledger_n\tledger_fails\tledger_signature\t{}\tverdict\n",
+        "entry\tflags\tcell\tworkers\toracle\tn\tfails\trate\twilson_lo\twilson_hi\tsignature\t{}\tledger_n\tledger_fails\tledger_signature\t{}\tverdict\n",
         facts_header(""),
         facts_header("ledger_")
     );
@@ -401,13 +397,12 @@ pub fn write_cells_tsv(path: &Path, rows: &[CellRow]) -> Result<(), String> {
         let (lo, hi) = c.observed.wilson();
         let _ = writeln!(
             out,
-            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{:.4}\t{:.4}\t{:.4}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{:.4}\t{:.4}\t{:.4}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
             c.key.entry,
             c.key.flags,
             c.key.cell,
             c.key.workers,
             c.verimon_status.label(),
-            opt(&c.verimon_status.completions().map(CompletionCount::render)),
             c.observed.n,
             c.observed.fails,
             c.observed.rate(),
@@ -554,7 +549,6 @@ pub fn write_report_json(path: &Path, meta: &ReportMeta, rows: &[RunRow]) -> Res
 mod tests {
     use super::*;
     use crate::tools::verify::cell::Cell;
-    use crate::tools::verify::oracle::CertainVerdicts;
 
     fn record(text: &str) -> RunRecord {
         let (verdicts, _) = VerdictMultiset::from_m1_text(text.as_bytes()).unwrap();
@@ -579,12 +573,12 @@ mod tests {
     #[test]
     fn runs_are_judged_by_every_check() {
         let (reference, _) = VerdictMultiset::from_m1_text("(1): Time point(s) 1-2\n".as_bytes()).unwrap();
-        let certain = VeriMonOracle::Certain(CertainVerdicts::agreed_by(vec![reference.clone()], Vec::new()));
-        let oracles = Oracles { verimon: Some(&certain), reference: Reference::Ready(&reference), strict_multiset: false, settled_fails: true, sample_cap: 5 };
+        let verimon = VeriMonOracle::of_verdicts(reference.clone());
+        let oracles = Oracles { verimon: Some(&verimon), reference: Reference::Ready(&reference), strict_multiset: false, settled_fails: true, sample_cap: 5 };
         let same = record("(1): Time point(s) 1-2\n");
         let row = RunRow::judge(key(2), 0, 0, None, false, ExitClass::Ok, Some(&same), &oracles);
         assert!(row.pass(), "{:?}", row.kinds);
-        assert_eq!(row.verimon_status, VeriMonStatus::Checked(CompletionCount::Finite(1)));
+        assert_eq!(row.verimon_status, VeriMonStatus::Checked);
         let doubled = record("(1): Time point(s) 1-2\n(1): Time point(s) 2\n");
         let row = RunRow::judge(key(2), 0, 0, None, false, ExitClass::Ok, Some(&doubled), &oracles);
         assert_eq!(row.kinds.render(), "count", "set-equal for VeriMon, count for the reference");
@@ -613,9 +607,9 @@ mod tests {
         assert_eq!(row.counts.count, 1, "one duplicate copy");
     }
 
-    /// A missing reference fails a run with `no-oracle`; VeriMon not applying
-    /// (too many completions) does not: the run is reported so and judged by
-    /// its other checks.
+    /// A missing reference fails a run with `no-oracle`; a subject without
+    /// a reference does not, and a run that did not finish keeps only its
+    /// own kind.
     #[test]
     fn a_missing_reference_is_a_failure_and_no_reference_is_none() {
         let ok = record("(1): Time point(s) 1\n");
@@ -623,42 +617,19 @@ mod tests {
             let oracles = Oracles { verimon, reference, strict_multiset: false, settled_fails: true, sample_cap: 5 };
             RunRow::judge(key(1), 0, 0, None, false, ExitClass::Ok, Some(&ok), &oracles).kinds.render()
         };
-        let agreed = VeriMonOracle::Certain(CertainVerdicts::agreed_by(vec![ok.verdicts.clone()], Vec::new()));
+        let agreed = VeriMonOracle::of_verdicts(ok.verdicts.clone());
         assert_eq!(judge(Reference::Missing, None), "no-oracle");
         assert_eq!(judge(Reference::Missing, Some(&agreed)), "no-oracle", "invariance was required");
         assert_eq!(judge(Reference::NotUsed, None), "", "VeriMon-only or --oracle none");
+        assert_eq!(judge(Reference::NotUsed, Some(&agreed)), "");
         assert_eq!(judge(Reference::IsReference, None), "");
-        let over = VeriMonOracle::NotApplicable(CompletionCount::Unbounded);
-        assert_eq!(judge(Reference::IsReference, Some(&over)), "", "VeriMon not applicable is no failure");
-        let (other, _) = VerdictMultiset::from_m1_text("(9): Time point(s) 1\n".as_bytes()).unwrap();
-        let oracles = Oracles { verimon: Some(&over), reference: Reference::Ready(&other), strict_multiset: false, settled_fails: true, sample_cap: 5 };
-        let row = RunRow::judge(key(1), 0, 0, None, false, ExitClass::Ok, Some(&ok), &oracles);
-        assert_eq!((row.kinds.render(), row.verimon.is_none()), ("missing+spurious".to_string(), true), "invariance still judges");
-        assert_eq!(row.verimon_status.label(), "VeriMon not applicable");
         let oracles = Oracles { verimon: None, reference: Reference::Missing, strict_multiset: false, settled_fails: true, sample_cap: 5 };
         let crashed = RunRow::judge(key(1), 0, 0, None, false, ExitClass::Timeout, None, &oracles);
-        assert_eq!(crashed.kinds.render(), "no-oracle+timeout");
-        let oracles = Oracles { verimon: Some(&over), reference: Reference::NotUsed, ..oracles };
+        assert_eq!((crashed.kinds.render(), crashed.verimon_status.label()), ("no-oracle+timeout".to_string(), "-"));
+        let oracles = Oracles { verimon: Some(&agreed), reference: Reference::NotUsed, ..oracles };
         let crashed = RunRow::judge(key(1), 0, 0, None, false, ExitClass::Timeout, None, &oracles);
-        assert_eq!((crashed.kinds.render(), crashed.verimon_status), ("timeout".to_string(), VeriMonStatus::NotApplicable(CompletionCount::Unbounded)));
-    }
-
-    /// Against the verdicts every completion agrees on, a verdict only some
-    /// completions have is spurious and an agreed one the run lacks is
-    /// missing.
-    #[test]
-    fn runs_are_judged_against_the_verdicts_every_completion_agrees_on() {
-        let (at_47, _) = VerdictMultiset::from_m1_text("(1): Time point(s) 1-2\n(7): Time point(s) 2\n".as_bytes()).unwrap();
-        let (at_50, _) = VerdictMultiset::from_m1_text("(1): Time point(s) 1-2\n".as_bytes()).unwrap();
-        let certain = VeriMonOracle::Certain(CertainVerdicts::agreed_by(vec![at_47, at_50], Vec::new()));
-        let oracles = Oracles { verimon: Some(&certain), reference: Reference::NotUsed, strict_multiset: false, settled_fails: true, sample_cap: 5 };
-        let judge = |text: &str| {
-            let row = RunRow::judge(key(1), 0, 0, None, false, ExitClass::Ok, Some(&record(text)), &oracles);
-            (row.kinds.render(), row.counts.missing, row.counts.spurious)
-        };
-        assert_eq!(judge("(1): Time point(s) 1-2\n"), (String::new(), 0, 0));
-        assert_eq!(judge("(1): Time point(s) 1-2\n(7): Time point(s) 2\n"), ("spurious".to_string(), 0, 1), "not certain");
-        assert_eq!(judge("(1): Time point(s) 1\n"), ("missing".to_string(), 1, 0), "certain and lost");
+        assert_eq!((crashed.kinds.render(), crashed.verimon_status), ("timeout".to_string(), VeriMonStatus::Checked));
+        assert!(crashed.verimon.is_none(), "no verdicts to compare");
     }
 
     #[test]
@@ -693,8 +664,8 @@ mod tests {
     #[test]
     fn cells_group_runs_and_reports_are_written() {
         let (reference, _) = VerdictMultiset::from_m1_text("(1): Time point(s) 1\n".as_bytes()).unwrap();
-        let certain = VeriMonOracle::Certain(CertainVerdicts::agreed_by(vec![reference.clone(), reference.clone()], Vec::new()));
-        let oracles = Oracles { verimon: Some(&certain), reference: Reference::Ready(&reference), strict_multiset: false, settled_fails: true, sample_cap: 5 };
+        let verimon = VeriMonOracle::of_verdicts(reference.clone());
+        let oracles = Oracles { verimon: Some(&verimon), reference: Reference::Ready(&reference), strict_multiset: false, settled_fails: true, sample_cap: 5 };
         let ok = record("(1): Time point(s) 1\n");
         let rows = vec![
             RunRow::judge(key(1), 0, 0, Some(3), true, ExitClass::Ok, Some(&ok), &oracles),
@@ -725,14 +696,13 @@ mod tests {
         assert!(runs.lines().all(|l| l.split('\t').count() == header_cols), "{runs}");
         assert!(runs.lines().nth(3).unwrap().contains("\ttimeout\t"));
         assert!(runs.lines().nth(1).unwrap().contains(&ok.verdicts.digest().render()));
-        let completions = runs.lines().next().unwrap().split('\t').position(|c| c == "completions").unwrap();
-        assert!(runs.lines().skip(1).all(|l| l.split('\t').nth(completions) == Some("2")), "two completions: {runs}");
-        assert!(runs.lines().nth(1).unwrap().contains("\tverimon\t2\t"), "{runs}");
+        let oracle = runs.lines().next().unwrap().split('\t').position(|c| c == "oracle").unwrap();
+        assert!(runs.lines().skip(1).all(|l| l.split('\t').nth(oracle) == Some("verimon")), "{runs}");
+        assert!(runs.lines().next().unwrap().contains("\toracle\toracle_missing\t"), "{runs}");
         let cells_text = std::fs::read_to_string(dir.join("cells.tsv")).unwrap();
         assert!(cells_text.contains("FAIL(NEW)"));
-        assert!(cells_text.starts_with("entry\tflags\tcell\tworkers\toracle\tcompletions\t"));
+        assert!(cells_text.starts_with("entry\tflags\tcell\tworkers\toracle\tn\t"));
         assert!(cells_text.lines().skip(1).all(|l| l.split('\t').nth(4) == Some("verimon")), "{cells_text}");
-        assert!(cells_text.lines().skip(1).all(|l| l.split('\t').nth(5) == Some("2")), "{cells_text}");
         let cell_cols = cells_text.lines().next().unwrap().split('\t').count();
         assert!(cells_text.lines().all(|l| l.split('\t').count() == cell_cols), "{cells_text}");
         let json = std::fs::read_to_string(dir.join("report.json")).unwrap();

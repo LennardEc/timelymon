@@ -1,6 +1,6 @@
-//! What verify refuses before it runs anything, what it checks only by
-//! invariance, and which trace it judges --tp-eq-ts on. The tests read no
-//! ledger (a path that does not exist).
+//! What verify refuses before it runs anything, what it judges a run by,
+//! and which trace it judges --tp-eq-ts on. The tests read no ledger (a path
+//! that does not exist).
 
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -58,8 +58,9 @@ fn tp_eq_ts_refuses_a_trace_the_cells_disagree_on() {
 /// only a claim names and one whose fact lines carry no `ts=` are time points
 /// with their numbers as timestamps: VeriMon runs once, on that trace, and
 /// every run under the flag matches it and the flag's own reference run.
-/// `ONCE [1,1] A` holds at tp 1 only when tp 1's timestamp is 1, which
-/// without the flag is one completion of several. Skipped without VeriMon.
+/// `ONCE [1,1] A` holds at tp 1 because tp 1's timestamp is 1; without the
+/// flag tp 1 has no timestamp and verify refuses the trace. Skipped without
+/// VeriMon.
 #[test]
 fn tp_eq_ts_is_judged_on_the_trace_the_flag_monitors() {
     if !std::path::Path::new(ooomonitor::tools::paths::PATH_TO_VERIMON).is_file() {
@@ -84,19 +85,18 @@ fn tp_eq_ts_is_judged_on_the_trace_the_flag_monitors() {
             let (out, reports) = verify(&tag, log, formula, "in-order,reverse,ooo-tuple", &["--tp-eq-ts", "--oracle", "both"]);
             let stdout = String::from_utf8_lossy(&out.stdout);
             assert_eq!(out.status.code(), Some(0), "{tag} `{formula}`: {}", text(&out));
-            assert!(stdout.contains("(cli, --tp-eq-ts trace; 1 completion(s), 0 verdict(s) not in every one)"), "{tag}: {stdout}");
+            assert!(stdout.contains("(cli, --tp-eq-ts trace)"), "{tag}: {stdout}");
             let runs = rows(&reports, "runs_");
             assert!(column(&runs, "oracle").iter().all(|o| o == "verimon"), "{tag}: {runs:?}");
-            assert!(column(&runs, "completions").iter().all(|c| c == "1"), "{tag}: {runs:?}");
             assert_eq!(column(&runs, "kinds"), vec!["-".to_string(); runs.len() - 1], "{tag}");
             let _ = std::fs::remove_dir_all(&reports);
         }
     }
-    // tp 1 has no fact line: without the flag ONCE [1,1] A at tp 1 is not
-    // certain (tp 1 can take timestamp 0 to 2), under it it holds.
+    // tp 1 has no fact line: without the flag it never gets a timestamp, under
+    // it ONCE [1,1] A holds there.
     let (out, reports) = verify("once_plain", logs[0].1, formulas[0], "in-order", &["--oracle", "both"]);
-    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
-    assert!(String::from_utf8_lossy(&out.stdout).contains("oracle:   0 timepoints"), "{}", text(&out));
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("tp 1 never gets a timestamp"), "{}", text(&out));
     let _ = std::fs::remove_dir_all(&reports);
     let (out, reports) = verify("once_flag", logs[0].1, formulas[0], "in-order", &["--tp-eq-ts", "--oracle", "both"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out));
@@ -120,72 +120,57 @@ fn column(rows: &[Vec<String>], column: &str) -> Vec<String> {
     rows[1..].iter().map(|r| r[i].clone()).collect()
 }
 
-/// A stand-in VeriMon that fails if it runs: over the cap none may.
-fn failing_verimon(reports: &std::path::Path) -> PathBuf {
-    let path = reports.with_extension("verimon.sh");
-    std::fs::write(&path, "#!/bin/sh\necho 'VeriMon ran' >&2\nexit 1\n").unwrap();
-    let mut perm = std::fs::metadata(&path).unwrap().permissions();
-    std::os::unix::fs::PermissionsExt::set_mode(&mut perm, 0o755);
-    std::fs::set_permissions(&path, perm).unwrap();
-    path
-}
-
-/// tp 1 has no timestamp and can take 0 to 3: four completions.
-const GAPPED: &str = "A, tp=0, ts=0, x0=1, x1=1\nA, tp=2, ts=3, x0=1, x1=1\n";
-
-/// Over the completion cap VeriMon does not apply: the runs are checked by
-/// invariance only and reported "VeriMon not applicable", not failed; an
-/// explicit --oracle verimon refuses the subject.
+/// Without --tp-eq-ts the trace runs from time point 0 to the highest one
+/// the input names, and verify refuses (exit 2, before any oracle or run) a
+/// trace in which one of them never gets a timestamp, naming the first: a
+/// skipped tp, one only a claim names, one whose fact lines carry no `ts=`,
+/// one below the first fact, one only a WATERMARK beyond the facts names. A
+/// timestamp line gives a time point without facts its timestamp.
 #[test]
-fn over_the_completion_cap_verimon_is_not_applicable() {
-    let scratch = std::env::temp_dir().join(format!("verify_refusals_stand_in_{}", std::process::id()));
-    let verimon = failing_verimon(&scratch);
-    let verimon = verimon.to_str().unwrap();
+fn a_time_point_that_never_gets_a_timestamp_is_refused() {
     let formula = "ONCE [0,2] A(x0,x1)";
-    let cap = ["--oracle-max-completions", "3", "--verimon", verimon];
-    let (out, reports) = verify("over_cap", GAPPED, formula, "in-order,reverse", &cap);
-    let stdout = String::from_utf8_lossy(&out.stdout);
+    for (name, log, tp) in [
+        ("skipped", "A, tp=0, ts=0, x0=1, x1=1\nA, tp=2, ts=3, x0=1, x1=1\n", 1),
+        ("claimed", "A, tp=0, ts=0, x0=1, x1=1\n>ELAPSED 1<\nA, tp=2, ts=3, x0=1, x1=1\n", 1),
+        ("no_ts", "A, tp=0, ts=0, x0=1, x1=1\nA, tp=1, x0=1, x1=1\nA, tp=2, ts=3, x0=1, x1=1\n", 1),
+        ("below", "A, tp=2, ts=2, x0=1, x1=1\nA, tp=3, ts=3, x0=1, x1=1\n", 0),
+        ("watermark", "A, tp=0, ts=0, x0=1, x1=1\n>WATERMARK 3<\n", 1),
+    ] {
+        let (out, reports) = verify(name, log, formula, "in-order", &["--oracle", "none"]);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{name}: {}", text(&out));
+        assert!(stderr.contains(&format!("cli: tp {tp} never gets a timestamp")) && stderr.contains("timestamp contract"), "{name}: {stderr}");
+        assert!(!reports.read_dir().unwrap().any(|e| e.unwrap().file_name().to_string_lossy().starts_with("runs_")), "{name}: nothing ran");
+        let _ = std::fs::remove_dir_all(&reports);
+    }
+    let (out, reports) = verify("stamped", STAMPED, formula, "in-order,reverse", &["--oracle", "invariance"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out));
-    assert!(stdout.contains("VeriMon not applicable (cli; 4 completions, more than --oracle-max-completions 3)"), "{stdout}");
-    let runs = rows(&reports, "runs_");
-    assert_eq!(column(&runs, "oracle"), ["VeriMon not applicable"; 2]);
-    assert_eq!(column(&runs, "completions"), ["4"; 2]);
-    assert_eq!(column(&runs, "kinds"), ["-"; 2]);
-    let cells = rows(&reports, "cells_");
-    assert_eq!(column(&cells, "oracle"), ["VeriMon not applicable"; 2]);
-    assert_eq!(column(&cells, "verdict"), ["PASS"; 2]);
     let _ = std::fs::remove_dir_all(&reports);
-    let (out, reports) = verify("over_cap_verimon", GAPPED, formula, "in-order", &[&cap[..], &["--oracle", "verimon"]].concat());
-    assert_eq!(out.status.code(), Some(2), "{}", text(&out));
-    assert!(String::from_utf8_lossy(&out.stderr).contains("VeriMon is not applicable"), "{}", text(&out));
-    let _ = std::fs::remove_dir_all(&reports);
-    let _ = std::fs::remove_file(scratch.with_extension("verimon.sh"));
 }
 
-/// An --oracle-file is one VeriMon output, one completion: on a trace with
-/// a time point without a timestamp verify refuses it unless
-/// --oracle-file-is-certain says it holds the verdicts every completion
-/// agrees on, and then judges the runs by it.
+/// tp 1 has no facts and its timestamp from a timestamp line. `ONCE [0,2]
+/// A` holds at tps 0 to 2.
+const STAMPED: &str = "A, tp=0, ts=0, x0=1, x1=1\ntp=1, ts=2\nA, tp=2, ts=3, x0=1, x1=1\n";
+
+/// An --oracle-file is VeriMon's output as given: runs that emit its
+/// verdicts pass, and a file that lacks one makes every run's extra verdict
+/// spurious.
 #[test]
-fn an_oracle_file_needs_to_be_declared_certain_where_completions_differ() {
+fn an_oracle_file_judges_the_runs() {
     let formula = "ONCE [0,2] A(x0,x1)";
     let scratch = std::env::temp_dir().join(format!("verify_refusals_oracle_file_{}.txt", std::process::id()));
-    // ONCE [0,2] A holds at tps 0 and 2 whatever timestamp tp 1 gets, at tp 1
-    // only for some
-    std::fs::write(&scratch, "@0 (time point 0): (1,1)\n@3 (time point 2): (1,1)\n").unwrap();
     let file = scratch.to_str().unwrap();
-    let (out, reports) = verify("oracle_file", GAPPED, formula, "in-order", &["--oracle-file", file]);
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(2), "{}", text(&out));
-    assert!(stderr.contains("1 time point(s) without a timestamp (tp 1)") && stderr.contains("--oracle-file-is-certain"), "{stderr}");
-    let _ = std::fs::remove_dir_all(&reports);
-    let (out, reports) = verify("oracle_file_certain", GAPPED, formula, "in-order", &["--oracle-file", file, "--oracle-file-is-certain"]);
+    std::fs::write(&scratch, "@0 (time point 0): (1,1)\n@2 (time point 1): (1,1)\n@3 (time point 2): (1,1)\n").unwrap();
+    let (out, reports) = verify("oracle_file", STAMPED, formula, "in-order,reverse", &["--oracle-file", file]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out));
     let runs = rows(&reports, "runs_");
-    assert_eq!((column(&runs, "oracle"), column(&runs, "completions")), (vec!["verimon".to_string()], vec!["4".to_string()]));
+    assert_eq!((column(&runs, "oracle"), column(&runs, "kinds")), (vec!["verimon".to_string(); 2], vec!["-".to_string(); 2]));
     let _ = std::fs::remove_dir_all(&reports);
-    let (out, reports) = verify("certain_alone", GAPPED, formula, "in-order", &["--oracle-file-is-certain"]);
-    assert_eq!(out.status.code(), Some(2), "{}", text(&out));
+    std::fs::write(&scratch, "@0 (time point 0): (1,1)\n@3 (time point 2): (1,1)\n").unwrap();
+    let (out, reports) = verify("oracle_file_short", STAMPED, formula, "in-order", &["--oracle-file", file, "--oracle", "verimon"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    let runs = rows(&reports, "runs_");
+    assert_eq!((column(&runs, "kinds"), column(&runs, "oracle_spurious")), (vec!["spurious".to_string()], vec!["1".to_string()]));
     let _ = std::fs::remove_dir_all(&reports);
     let _ = std::fs::remove_file(&scratch);
 }

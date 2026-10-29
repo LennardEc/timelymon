@@ -277,21 +277,6 @@ impl VerdictMultiset {
         diff
     }
 
-    /// The verdicts on both sides, each with the smaller of its two counts.
-    pub fn intersection(&self, other: &Self) -> Self {
-        let counts = merge_counts(&self.counts, &other.counts)
-            .filter(|k| k.left > 0 && k.right > 0)
-            .map(|k| (k.key.clone(), k.left.min(k.right)))
-            .collect();
-        VerdictMultiset { counts }
-    }
-
-    /// The verdicts on either side, each with the larger of its two counts.
-    pub fn union(&self, other: &Self) -> Self {
-        let counts = merge_counts(&self.counts, &other.counts).map(|k| (k.key.clone(), k.left.max(k.right))).collect();
-        VerdictMultiset { counts }
-    }
-
     /// `tp\tvaluation\n` per distinct key, sorted as bytes (canon.sh's
     /// `LC_ALL=C` order), so the output is byte-comparable with
     /// `TR/harness/base_canon/R*_a`.
@@ -457,21 +442,6 @@ mod tests {
         assert!(d.set_equal() && !d.multiset_equal());
         assert_eq!((d.count_differs, d.samples.len()), (1, 0));
         assert!(once.diff(&once, 0).multiset_equal());
-    }
-
-    #[test]
-    fn intersection_keeps_shared_verdicts_and_union_every_verdict() {
-        let (left, _) = parse("('A'): Time point(s) 1\n('A'): Time point(s) 1\n('B'): Time point(s) 2\n('C'): Time point(s) 4\n");
-        let (right, _) = parse("('A'): Time point(s) 1\n('B'): Time point(s) 3\n('C'): Time point(s) 4\n");
-        let (both, _) = parse("('A'): Time point(s) 1\n('C'): Time point(s) 4\n");
-        assert!(left.intersection(&right).diff(&both, 0).multiset_equal(), "shared keys, smaller count");
-        assert_eq!(left.intersection(&right), right.intersection(&left));
-        let (either, _) = parse(
-            "('A'): Time point(s) 1\n('A'): Time point(s) 1\n('B'): Time point(s) 2-3\n('C'): Time point(s) 4\n",
-        );
-        assert!(left.union(&right).diff(&either, 0).multiset_equal(), "every key, larger count");
-        assert!(left.intersection(&VerdictMultiset::default()).is_empty());
-        assert_eq!(left.union(&VerdictMultiset::default()), left);
     }
 
     #[test]

@@ -377,6 +377,35 @@ impl Trace {
         Ok((first, last))
     }
 
+    /// The first time point without `--tp-eq-ts` that the trace gives no
+    /// timestamp: a tp it skips, one below its first fact, one only a claim
+    /// names (an ELAPSED, or a WATERMARK w beyond the facts, which names
+    /// w - 1) or one whose fact lines carry no `ts=`. Without the flag the
+    /// trace runs from time point 0 to the highest one the input names, and
+    /// the timestamp contract gives each of them a timestamp: `None` when the
+    /// trace keeps it.
+    pub fn first_without_timestamp(&self) -> Option<usize> {
+        let mut next = 0;
+        for p in &self.points {
+            if p.tp > next {
+                return Some(next);
+            }
+            if p.ts.is_none() {
+                return Some(p.tp);
+            }
+            next = p.tp + 1;
+        }
+        let highest = self
+            .claims
+            .iter()
+            .filter_map(|c| match c.claim {
+                ClaimLine::Watermark(w) if w > 0 => Some(w as usize - 1),
+                _ => None,
+            })
+            .max();
+        highest.filter(|&h| h >= next).map(|_| next)
+    }
+
     pub fn source(&self) -> &TraceSource {
         &self.source
     }
@@ -452,22 +481,6 @@ pub(crate) fn tracked_fixtures() -> Vec<PathBuf> {
         out.extend(files);
     }
     out
-}
-
-/// `data/OpenBugs/soak_flake_168.csv` without the timestamp line of its tp 37,
-/// written to `path` and read back: tp 37 then has neither facts nor a
-/// timestamp and exists only through its claim, between tp 36 (timestamp 47)
-/// and tp 38 (timestamp 50).
-#[cfg(test)]
-pub(crate) fn soak_without_tp_37_timestamp(path: &Path) -> Trace {
-    let file = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("data/OpenBugs/soak_flake_168.csv");
-    let text = std::fs::read_to_string(file).unwrap();
-    let line = "tp=37, ts=49\n";
-    assert_eq!(text.matches(line).count(), 1, "soak_flake_168.csv gives tp 37 its timestamp on one line");
-    std::fs::write(path, text.replace(line, "")).unwrap();
-    let trace = Trace::read(&TraceSource::new(path.to_path_buf()), &[]).unwrap();
-    assert_eq!(trace.point_of_tp(37).map(|p| trace.points()[p].ts), Some(None));
-    trace
 }
 
 #[cfg(test)]
@@ -553,6 +566,67 @@ mod tests {
         assert_eq!(units, vec![(Some(0), 0..1), (Some(1), 0..1), (Some(1), 1..2), (Some(1), 2..3), (Some(1), 3..3)]);
         let err = Trace::read(&TraceSource::new(write_tmp("stamped_twice.csv", "A, tp=1, ts=1, x0=1\ntp=1, ts=2\n")), &[]);
         assert!(err.err().unwrap().contains("two timestamps"));
+    }
+
+    /// Without `--tp-eq-ts` the trace runs from time point 0 to the highest
+    /// one the input names, and the first of them without a timestamp is
+    /// found wherever it lies; a timestamp line gives a time point without
+    /// facts its timestamp.
+    #[test]
+    fn the_first_time_point_without_a_timestamp() {
+        let first = |name: &str, text: &str| Trace::read(&TraceSource::new(write_tmp(name, text)), &[]).unwrap().first_without_timestamp();
+        assert_eq!(first("kept.csv", "A, tp=0, ts=0, x0=1
+tp=1, ts=2
+A, tp=2, x0=1
+A, tp=2, ts=3, x0=2
+>WATERMARK 3<
+"), None);
+        assert_eq!(first("kept_elapsed.csv", "A, tp=0, ts=0, x0=1
+>ELAPSED 0<
+A, tp=1, ts=1, x0=1
+"), None);
+        assert_eq!(first("skipped.csv", "A, tp=0, ts=0, x0=1
+A, tp=2, ts=3, x0=1
+"), Some(1));
+        assert_eq!(first("below.csv", "A, tp=3, ts=3, x0=1
+A, tp=4, ts=4, x0=1
+"), Some(0));
+        assert_eq!(first("claimed.csv", "A, tp=0, ts=0, x0=1
+>ELAPSED 1<
+A, tp=2, ts=3, x0=1
+"), Some(1));
+        assert_eq!(first("claimed_above.csv", "A, tp=0, ts=0, x0=1
+>ELAPSED 1<
+"), Some(1));
+        assert_eq!(first("no_ts.csv", "A, tp=0, ts=0, x0=1
+A, tp=1, x0=1
+A, tp=2, ts=3, x0=1
+"), Some(1));
+        assert_eq!(first("watermark_above.csv", "A, tp=0, ts=0, x0=1
+A, tp=1, ts=1, x0=1
+>WATERMARK 4<
+"), Some(2));
+        assert_eq!(first("watermark_next.csv", "A, tp=0, ts=0, x0=1
+A, tp=1, ts=1, x0=1
+>WATERMARK 2<
+"), None);
+    }
+
+    /// Every tracked fixture keeps the timestamp contract. soak_flake_168
+    /// keeps it through the timestamp line of its tp 37: without that line
+    /// only its claim names tp 37.
+    #[test]
+    fn every_tracked_fixture_gives_every_time_point_a_timestamp() {
+        for path in tracked_fixtures() {
+            let trace = Trace::read(&TraceSource::new(path.clone()), &[]).unwrap();
+            assert_eq!(trace.first_without_timestamp(), None, "{}", path.display());
+        }
+        let soak = std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("data/OpenBugs/soak_flake_168.csv")).unwrap();
+        let line = "tp=37, ts=49\n";
+        assert_eq!(soak.matches(line).count(), 1, "soak_flake_168.csv gives tp 37 its timestamp on one line");
+        let without = Trace::read(&TraceSource::new(write_tmp("soak_without_37.csv", &soak.replace(line, ""))), &[]).unwrap();
+        assert_eq!(without.point_of_tp(37).map(|p| without.points()[p].ts), Some(None));
+        assert_eq!(without.first_without_timestamp(), Some(37));
     }
 
     #[test]

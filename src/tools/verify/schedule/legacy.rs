@@ -220,7 +220,7 @@ fn schedule_fed(trace: &super::Trace, s: &super::Schedule) -> Fed {
 fn historical_cells_equal_the_frozen_harness() {
     use super::super::cell::{Cell, ClaimMode, TsPlacement};
     use super::super::trace::{tracked_fixtures, TraceSource};
-    use super::{Schedule, ScheduleKnobs};
+    use super::{Schedule, ScheduleKnobs, TimestampSource};
     let knobs = ScheduleKnobs::default();
     for path in tracked_fixtures() {
         let segments = parse_file_to_segments(path.clone()).unwrap();
@@ -251,7 +251,7 @@ fn historical_cells_equal_the_frozen_harness() {
                 let mut rng = StdRng::seed_from_u64(seed);
                 let (inputs, legacy_order) =
                     input_preprocessing(&path, name, legacy_mode, &mut rng, None, (2.0, 5.0), &[]);
-                let (s, order_drawn) = Schedule::build(&trace, &cell, &knobs, seed, None);
+                let (s, order_drawn) = Schedule::build(&trace, &cell, &knobs, seed, None, TimestampSource::Deliveries);
                 assert_eq!(order_drawn, legacy_order, "{} {name} seed {seed}: drawn order", path.display());
                 assert_eq!(
                     schedule_fed(&trace, &s),
