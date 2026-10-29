@@ -83,7 +83,8 @@ pub struct ProgArgs {
 
     /// Batched output: with -m 2, every output line goes to worker 0, which
     /// prints once this many lines have gathered, and the lines left when the
-    /// input ends.
+    /// input ends. A refused input line ends the run (exit code 2) without
+    /// printing the lines held
     #[structopt(short = "b", long, default_value = "1")]
     batch_output: usize,
 
