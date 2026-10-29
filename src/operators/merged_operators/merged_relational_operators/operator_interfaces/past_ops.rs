@@ -302,10 +302,10 @@ impl TemporalSatisfactionSequence for BetaSatisfaction0Inf {
     }
 
     fn join_wrapper(self: &mut Self, ranges: &Vec<TransmissionRange>) -> Vec<TransmissionRange> {
-        // Guard the uninitialized state: without it a key that has not seen
-        // any beta yet reads as a phantom satisfaction at tp 0 (Literal(0)) —
-        // a false-positive join verdict — and max_tp.unwrap() panics on a
-        // fresh entry (uniform with BetaSatisfactionAInf in future_ops).
+        // Only a stored beta answers a probe: `initialized` says one is stored.
+        // A key without one keeps the placeholder (0, 0), which would read as
+        // a satisfaction at time point 0. A [0,*) window starts at the beta
+        // itself and needs no timestamp, so a stored beta is enough.
         let mut casted_data = if self.initialized {
             vec![if self.lowest != self.highest {
                 Intervals::Interval(self.lowest, self.highest)
