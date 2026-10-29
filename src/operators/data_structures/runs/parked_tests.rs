@@ -401,7 +401,7 @@ mod bounded {
     use crate::operators::data_structures::runs::legacy_parked::{eventually_a_b, generic, once_a_b};
     use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleaner::TemporalStateCleanerSpecial;
     use crate::core::run::Run;
-    use crate::operators::data_structures::runs::parked::{one_by_one, Parked, Probe};
+    use crate::operators::data_structures::runs::parked::{one_by_one, Parked, Probe, SettledRuns};
     use crate::operators::data_structures::runs::record::Band;
     use crate::operators::data_structures::types::CleanUp;
     use crate::operators::future_temporal::future_shared_functionalities::{
@@ -413,8 +413,10 @@ mod bounded {
     use crate::operators::temporal_shared_functions::with_undated_neighbours;
     use crate::progress::time_message::TimeMessage;
     use crate::timeunits::{TimeInterval, TS};
+    use crate::types::TransmissionRange;
     use std::collections::BTreeSet;
     use std::ops::Range;
+    use std::panic::{catch_unwind, AssertUnwindSafe};
 
     // Probes that never answer dead, keyed by tp % 3 and rotated by k, as the
     // frozen release's function pointers.
@@ -584,6 +586,22 @@ mod bounded {
             match self {
                 Live::Once(k) => k.probe(tp, obs),
                 Live::Eventually(k) => k.probe(tp, obs),
+            }
+        }
+        /// The clean-up rule at `frontier`, as `caller` runs it.
+        fn clean(&mut self, caller: Caller, frontier: usize, obs: &mut ObservationSequence) -> CleanUp {
+            let mut statistics = TemporalStateCleanerSpecial::init(0.0, 0.025);
+            match (self, caller) {
+                (Live::Once(k), Caller::Operator) => k.clean_below(frontier, obs),
+                (Live::Once(k), Caller::Merged) => k.clean_up(frontier, obs, &mut statistics),
+                (Live::Eventually(k), Caller::Operator) => k.clean_below(frontier, obs),
+                (Live::Eventually(k), Caller::Merged) => k.clean_up(frontier, obs, &mut statistics),
+            }
+        }
+        fn settled(&self) -> &SettledRuns {
+            match self {
+                Live::Once(k) => &k.settled,
+                Live::Eventually(k) => &k.settled,
             }
         }
     }
@@ -862,6 +880,45 @@ mod bounded {
         assert!(placed.is_empty());
         emitted.sort_unstable();
         assert_eq!(emitted, [2, 3]);
+    }
+
+    /// The clean-up rule keeps the positions of the runs it takes off, under
+    /// both callers, and the check of the released betas catches a parked
+    /// beta placed onto one of them. ONCE [1,3] on timestamps 0 to 4: the
+    /// beta at 0 holds positions 1 to 3, and the clean-up at 4 takes its run
+    /// off. EVENTUALLY [1,2] on timestamps 0 to 3: the beta at 2 holds
+    /// positions 0 and 1, and the clean-up at 3 takes its run off. A release
+    /// onto one of those positions is caught, one onto the position next to
+    /// them is not.
+    #[test]
+    fn the_clean_up_keeps_the_runs_it_takes_off() {
+        let cases = [
+            (Family::Once, TimeInterval::new(1, TS::new(3)), 4, 0, 1..=3, 4),
+            (Family::Eventually, TimeInterval::new(1, TS::new(2)), 3, 2, 0..=1, 2),
+        ];
+        for (family, interval, frontier, beta, held, next) in cases {
+            for caller in [Caller::Operator, Caller::Merged] {
+                let mut obs = ObservationSequence::init();
+                for tp in 0..=frontier {
+                    obs.insert(tp, tp);
+                }
+                let mut live = match family {
+                    Family::Once => Live::Once(OnceKey::new(interval)),
+                    Family::Eventually => Live::Eventually(EvKey::new(interval)),
+                };
+                assert_eq!(positions(live.insert(beta, &mut obs)), held.clone().collect::<Vec<_>>());
+                assert_eq!(live.clean(caller, frontier, &mut obs), CleanUp::CleanUp, "{caller:?} {family:?}");
+                let mut caught = |position: usize| {
+                    let placed = [TransmissionRange::Single(beta)];
+                    let check = || live.settled().check_released(&placed, &mut obs, |_, _| Probe::Placed(position..position));
+                    catch_unwind(AssertUnwindSafe(check)).is_err()
+                };
+                for position in held.clone() {
+                    assert!(caught(position), "{caller:?} {family:?}: placed at {position}, not caught");
+                }
+                assert!(!caught(next), "{caller:?} {family:?}: placed at {next}, caught");
+            }
+        }
     }
 
     /// Whether no time point has a timestamp in the window the timestamp

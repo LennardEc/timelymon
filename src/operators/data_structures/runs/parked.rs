@@ -1074,6 +1074,36 @@ mod tests {
         assert_eq!(parked.span, None);
     }
 
+    /// The check that stands in for keeping the runs whose windows have
+    /// settled fires: once the run holding 5..=7 has settled, a release that
+    /// places the parked beta at 2 onto one of its positions panics, and one
+    /// that places it beside the run does not. The probe answers the beta's
+    /// record as the operators' probes do, its first and its last position as
+    /// `first..last`, both included.
+    #[test]
+    fn a_release_onto_a_settled_run_panics() {
+        use crate::operators::data_structures::observation_sequence::TimeSeq;
+        use std::panic::{catch_unwind, AssertUnwindSafe};
+
+        let mut obs = ObservationSequence::init();
+        for tp in 0..10 {
+            obs.insert(tp, tp);
+        }
+        let mut settled = SettledRuns::default();
+        settled.settle(5, 7);
+        let mut release = |positions: Range<usize>| {
+            let check = || settled.check_released(&[TransmissionRange::Single(2)], &mut obs, |_, _| Probe::Placed(positions.clone()));
+            catch_unwind(AssertUnwindSafe(check)).err().map(|e| *e.downcast::<String>().unwrap())
+        };
+        for positions in [4..4, 8..8, 3..4, 8..9] {
+            assert_eq!(release(positions.clone()), None, "placed at {positions:?}");
+        }
+        for positions in [4..5, 6..6, 7..8, 5..7, 0..9] {
+            let message = release(positions.clone()).unwrap_or_else(|| panic!("placed at {positions:?}: no panic"));
+            assert!(message.contains("after the run holding 5..=7 had settled"), "{message}");
+        }
+    }
+
     mod copies {
         //! [`Parked<StretchBound>`] against the per-point lists of `(tp, seq)`
         //! entries it replaced: a new entry goes in before every entry of its
