@@ -653,7 +653,9 @@ mod tests {
     }
 
     // NOT SINCE with the recursion in its right operand, the operator itself
-    // being the guard.
+    // being the guard, and in its left operand behind a PREVIOUS. Over [0,*)
+    // the left operand stays in the owed tail, which climbs one time point
+    // per trip round the loop until the time domain's ceiling stops it.
     #[test]
     fn let_past_negated_since_on_the_cycle() {
         assert_letpast(
@@ -668,6 +670,11 @@ mod tests {
                 (4, &[1, 3]),
                 (5, &[1, 3]),
             ],
+        );
+        assert_letpast(
+            "LETPAST r(u,a) = dep(u,a) OR ((NOT PREVIOUS [0,*) r(u,a)) SINCE [0,*) dep(u,a)) IN r(u,a)",
+            letpast_t1(),
+            &[(0, &[1, 5]), (2, &[1, 3])],
         );
     }
 

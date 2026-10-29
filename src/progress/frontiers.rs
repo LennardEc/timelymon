@@ -133,14 +133,17 @@ impl<'a> Frontiers<'a> {
 /// broadcast, so the answer is the same on every worker.
 ///
 /// `highest` comes from the caller, as each family has its own, and is called
-/// only once the domain is closed: the past operators' highest time point
-/// with a timestamp in their observation sequence (under `--tp-eq-ts` the
-/// highest time point its trace domain was named), the LETPAST relational
-/// operators' highest time point named on the time input. Both are the
-/// highest time point the time input gave a timestamp; under `--tp-eq-ts` the
-/// time messages name every time point up to the highest one the input
-/// names, the end of the trace, so a time point only a claim settles closes
-/// the domain as one a fact names does.
+/// only once the domain is closed: the past operators' owed hulls and the
+/// LETPAST relational operators read the highest time point named on the time
+/// input; the bounded ONCE's cut and the LETPAST aggregations read the highest
+/// time point with a timestamp in their observation sequence (under
+/// `--tp-eq-ts` the highest time point its trace domain was named), which
+/// their families name. A family that reads no timestamps (NOT SINCE over
+/// [0,*)) leaves its sequence empty, so the hulls cannot read it there. All
+/// are the highest time point the time input gave a timestamp; under
+/// `--tp-eq-ts` the time messages name every time point up to the highest
+/// one the input names, the end of the trace, so a time point only a claim
+/// settles closes the domain as one a fact names does.
 /// The bound has to come from the time input: a data-derived one terminates
 /// too, but caps far too early, because a frontier legitimately runs ahead of
 /// every message delivered (measured with the anti-join's `rel_max_tp`

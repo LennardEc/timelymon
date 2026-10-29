@@ -198,12 +198,15 @@ impl PastHulls {
     /// The owed set, written into `out`: the claims of the live stretches of
     /// the time input, of `tail_frontiers` (guaranteed) and of
     /// `feedback_frontiers` (best effort, the feedback ports), and the open
-    /// floor of the time input and `tail_frontiers`.
+    /// floor of the time input and `tail_frontiers`. `named` holds the time
+    /// points the time messages named.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn owed<'a, 'f: 'a>(
         &mut self,
         time_frontier: AntichainRef<'f, TDataTime>,
         tail_frontiers: impl Iterator<Item = &'a AntichainRef<'f, TDataTime>>,
         feedback_frontiers: impl Iterator<Item = &'a AntichainRef<'f, TDataTime>>,
+        named: &HighWater<TimeInput>,
         obs_seq: &mut ObservationSequence,
         interval: &TimeInterval,
         out: &mut OwedSet,
@@ -229,8 +232,13 @@ impl PastHulls {
         // lines on a 24-tp trace). A claim lying wholly above the ceiling is
         // vacuous, because the time input is the sole authority on which tps
         // exist and a past operator only emits at existing tps, so dropping it
-        // loses nothing and breaks the recurrence.
-        let ceiling: Option<usize> = time_domain_ceiling(time_frontier, || obs_seq.highest_resolved_tp());
+        // loses nothing and breaks the recurrence. The ceiling reads the time
+        // points the time messages named, which every operator names: a NOT
+        // SINCE over [0,*) reads no timestamps and leaves its observation
+        // sequence empty, so a ceiling read there never closed, and with the
+        // left operand on the cycle the tail chased itself after the input
+        // ended.
+        let ceiling: Option<usize> = time_domain_ceiling(time_frontier, || named.highest());
 
         // One claim per live stretch, one stretch per bounded frontier
         // element, tagged by source class. GUARANTEED stretches come from the

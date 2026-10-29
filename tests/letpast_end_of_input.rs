@@ -8,18 +8,16 @@
 //! without a final watermark (with one, the source retires its exact
 //! capabilities first and nothing is pinned).
 //!
-//! Each case runs the binary on the whole input and expects it to exit within
-//! `DEADLINE`.
+//! Each case runs the binary on the whole input through memcap and expects
+//! it to exit within `DEADLINE` seconds.
 
-use std::io::{BufRead, BufReader, Write};
+mod common;
+
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc;
-use std::time::{Duration, Instant};
 
 /// The runs take milliseconds; a run still alive by then is pinned.
-const DEADLINE: Duration = Duration::from_secs(20);
+const DEADLINE: &str = "20";
 
 const SIG: &str = "a(x:int)\nb(x:int)\nc(x:int)\n";
 const ONCE_LOOP: &str = "LETPAST rec(x) = (a(x) OR ONCE [1,10) rec(x)) IN rec(x) AND b(x)";
@@ -40,56 +38,27 @@ fn scratch_dir() -> PathBuf {
 }
 
 /// The verdict lines of a run on `log`, given as the log file argument or on
-/// stdin; panics if the binary is still running `DEADLINE` after the input
-/// ended, or exits with an error.
+/// stdin, through memcap at 256 MB; panics if the binary is still running
+/// `DEADLINE` seconds after it started, or exits with an error.
 fn run(formula: &str, sig: &Path, log: &Path, workers: usize, stdin: bool) -> Vec<String> {
     let workers = workers.to_string();
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_timelymon"));
-    cmd.arg(formula);
-    if !stdin {
-        cmd.arg(log);
-    }
-    let mut child = cmd
-        .args(["--sig-file", sig.to_str().unwrap(), "-w", &workers, "-m", "1"])
-        .stdin(if stdin { Stdio::piped() } else { Stdio::null() })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("timelymon binary");
-    if stdin {
-        // Dropping the handle closes stdin: the end of the input.
-        let input = std::fs::read(log).unwrap();
-        child.stdin.take().unwrap().write_all(&input).unwrap();
-    }
-    let (tx, rx) = mpsc::channel();
-    let stdout = child.stdout.take().unwrap();
-    std::thread::spawn(move || {
-        for line in BufReader::new(stdout).lines() {
-            let Ok(line) = line else { break };
-            if tx.send(line).is_err() {
-                break;
-            }
-        }
-    });
-    let deadline = Instant::now() + DEADLINE;
-    let mut lines = Vec::new();
-    loop {
-        match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-            Ok(line) => lines.push(line),
-            Err(mpsc::RecvTimeoutError::Disconnected) => break,
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                child.kill().ok();
-                panic!(
-                    "{formula} at {workers} worker(s), {}: still running {DEADLINE:?} \
-                     after the end of the input; output {lines:?}",
-                    if stdin { "stdin" } else { "file" }
-                );
-            }
-        }
-    }
-    let status = child.wait().unwrap();
-    assert!(status.success(), "{formula}: {status}");
-    lines.into_iter().filter(|l| l.contains("): Time point(s)")).collect()
+    let mut args = vec!["-w", workers.as_str(), "-m", "1"];
+    let input = if stdin {
+        std::fs::read_to_string(log).unwrap()
+    } else {
+        args.insert(0, log.to_str().unwrap());
+        String::new()
+    };
+    let run = common::capped_run(formula, sig.to_str().unwrap(), &args, &input, DEADLINE);
+    let verdicts: Vec<String> = run.stdout.lines().filter(|l| l.contains("): Time point(s)")).map(str::to_string).collect();
+    assert_ne!(
+        run.code,
+        Some(124),
+        "{formula} at {workers} worker(s), {}: still running {DEADLINE} s after it started; verdicts {verdicts:?}",
+        if stdin { "stdin" } else { "file" }
+    );
+    assert_eq!(run.code, Some(0), "{formula}: exit {:?}, stderr {}", run.code, run.stderr);
+    verdicts
 }
 
 /// rec(4) holds at tp 0 (a) and through `ONCE[1,10)` at tps 1 and 2; b(4) at
@@ -125,6 +94,42 @@ fn neg_since_loops_exit_when_the_input_ends() {
     ] {
         run(formula, &sig, &log, 1, false);
     }
+}
+
+/// A NOT SINCE over [0,*) whose left operand reads the loop behind a
+/// PREVIOUS: that operand stays in its owed tail, which the operator's own
+/// capability, raised by the PREVIOUS, lifts one time point per trip round
+/// the loop. Only the time domain's ceiling stops it, read off the time
+/// points the time input named: the operator reads no timestamps, and a
+/// ceiling read off its empty observation sequence never closed, so the
+/// tail climbed past the trace for ever. The verdicts are VeriMon's. Pinned
+/// at one, two and four workers, on both inputs.
+#[test]
+fn neg_since_from_zero_with_the_loop_in_its_left_operand_exits() {
+    const FORMULA: &str = "LETPAST r(u,a) = dep(u,a) OR ((NOT PREVIOUS [0,*) r(u,a)) SINCE [0,*) dep(u,a)) IN r(u,a)";
+    const LOG: &str = "dep, tp=0, ts=0, x=1, y=5\n\
+                       tick, tp=1, ts=1\n\
+                       dep, tp=2, ts=2, x=1, y=3\n\
+                       tick, tp=3, ts=3\n\
+                       tick, tp=4, ts=4\n\
+                       tick, tp=5, ts=5\n\
+                       tick, tp=6, ts=6\n";
+    let dir = scratch_dir();
+    let (sig, log) = (dir.join("sig.sig"), dir.join("log.csv"));
+    std::fs::write(&sig, "dep(int,int)\ntick()\n").unwrap();
+    std::fs::write(&log, LOG).unwrap();
+    for workers in [1, 2, 4] {
+        for stdin in [false, true] {
+            let mut got = run(FORMULA, &sig, &log, workers, stdin);
+            got.sort();
+            assert_eq!(
+                got,
+                vec!["(1,3): Time point(s) 2", "(1,5): Time point(s) 0"],
+                "{workers} worker(s), stdin: {stdin}"
+            );
+        }
+    }
+    std::fs::remove_dir_all(&dir).ok();
 }
 
 /// The fused ONCE aggregation on the loop releases a parked position only
