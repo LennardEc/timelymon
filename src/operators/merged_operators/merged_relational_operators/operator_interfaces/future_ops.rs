@@ -120,10 +120,9 @@ impl TemporalSatisfactionSequence for BetaSatisfaction0Inf {
     }
 
     fn join_wrapper(self: &mut Self, ranges: &Vec<TransmissionRange>) -> Vec<TransmissionRange> {
-        // Guard the uninitialized state: without it a key with no beta yet
-        // reads as a phantom satisfaction at tp 0 (Literal(0)) — a
-        // false-positive join verdict (uniform with BetaSatisfactionAInf
-        // below, which guards on `initialized`).
+        // Only a stored beta answers a probe: `init` says one is stored. A key
+        // without one keeps the placeholder (0, 0), which would read as a
+        // satisfaction at time point 0.
         let mut casted_data = if self.init {
             vec![if self.lowest != self.highest {
                 Intervals::Interval(self.lowest, self.highest)
@@ -224,7 +223,11 @@ impl TemporalSatisfactionSequence for BetaSatisfactionAInf {
     }
 
     fn join_wrapper(self: &mut Self, ranges: &Vec<TransmissionRange>) -> Vec<TransmissionRange> {
-        let mut casted_data = if self.initialized {
+        // Only a placed window answers a probe: `initialized` says a beta is
+        // stored, `satisfactions.init` that its window is placed. A beta whose
+        // window still waits for a timestamp keeps the placeholder end 0,
+        // which would read as a satisfaction at time point 0.
+        let mut casted_data = if self.initialized && self.satisfactions.init {
             if self.satisfactions.highest != 0usize {
                 vec![Intervals::Interval(0usize, self.satisfactions.highest)]
             } else {
@@ -404,5 +407,33 @@ mod merged_future_join_wrapper_tests {
         let mut seq = init_eventually_merged_connectives(TimeInterval::new(0, TS::INFINITY));
         let res = seq.join_wrapper(&vec![TransmissionRange::Multiple(0, 5)]);
         assert!(res.is_empty());
+    }
+
+    // A stored EVENTUALLY[a,*) beta whose window is not placed yet satisfies
+    // no time point: beta at 5 with no timestamp at 5 must not match a probe
+    // at 0. Once the timestamps arrive, the window reaches the last time
+    // point whose timestamp is at most 2 below the beta's, here 3.
+    #[test]
+    fn eventually_a_inf_beta_without_placed_window_probes_empty() {
+        use crate::operators::data_structures::observation_sequence::TimeSeq;
+
+        let mut obs = ObservationSequence::init();
+        for i in 0..=4 {
+            obs.insert(i, i);
+        }
+        let mut seq = init_eventually_merged_connectives(TimeInterval::new(2, TS::INFINITY));
+        seq.setting_max_tp(5);
+        let placed = seq.insert_into(vec![TransmissionRange::Multiple(5, 5)], &mut obs);
+        assert!(placed.is_empty(), "the window of beta 5 has no timestamp yet, got {:?}", placed);
+        let res = seq.join_wrapper(&vec![TransmissionRange::Multiple(0, 0)]);
+        assert!(res.is_empty(), "beta 5 cannot satisfy time point 0 yet, got {:?}", res);
+
+        for i in 5..=8 {
+            obs.insert(i, i);
+        }
+        let placed = seq.update_time(&mut obs, 0..9);
+        assert!(!placed.is_empty(), "the window of beta 5 is placed now");
+        assert!(!seq.join_wrapper(&vec![TransmissionRange::Multiple(0, 3)]).is_empty());
+        assert!(seq.join_wrapper(&vec![TransmissionRange::Multiple(4, 6)]).is_empty());
     }
 }
