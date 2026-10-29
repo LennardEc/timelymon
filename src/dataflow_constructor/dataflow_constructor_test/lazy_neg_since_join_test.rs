@@ -202,10 +202,8 @@ mod tests {
     /// the trace with its number as timestamp, which the monitor's source
     /// gives it. B, C and the windows inside (ONCE, which keeps the time
     /// stream's sequence) hold only at time points of the trace, so the
-    /// window is arithmetic. Windows inside have a lower bound a > 0: a
-    /// `[0,b]` or `[0,*)` ONCE at two workers is a known multi-worker defect
-    /// of this line.
-    const GAP_FORMULAS: [&str; 10] = [
+    /// window is arithmetic. The windows inside start at 0 and above it.
+    const GAP_FORMULAS: [&str; 13] = [
         "B(x0,x1) AND ((NOT A(x0)) SINCE [0,3] C(x0))",
         "B(x0,x1) AND ((NOT A(x0)) SINCE [2,5] C(x0))",
         "B(x0,x1) AND ((NOT A(x0)) SINCE [1,*) C(x0))",
@@ -216,6 +214,9 @@ mod tests {
         "B(x0,x1) AND ((NOT (ONCE [1,2] A(x0))) SINCE [1,4] (ONCE [1,*) C(x0)))",
         "B(x0,x1) AND ((NOT A(x0)) SINCE [2,2] (ONCE [1,*) C(x0)))",
         "B(x0,x1) AND ((NOT A(x0)) SINCE [1,1] (ONCE [1,3] C(x0)))",
+        "B(x0,x1) AND ((NOT (ONCE [0,2] A(x0))) SINCE [2,5] C(x0))",
+        "B(x0,x1) AND ((NOT A(x0)) SINCE [2,5] (ONCE [0,2] C(x0)))",
+        "B(x0,x1) AND ((NOT A(x0)) SINCE [0,3] (ONCE [0,*) C(x0)))",
     ];
 
     /// Under `--tp-eq-ts` the verdicts are those without it on the same time
