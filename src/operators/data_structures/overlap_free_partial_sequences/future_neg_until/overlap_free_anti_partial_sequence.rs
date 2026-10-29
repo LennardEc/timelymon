@@ -507,8 +507,9 @@ impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequenceAInf {
                 first_window_a(s, false, |_, first, last| neg_until_item_window(true, evidence, first, last, obs_seq)),
             );
         }
-        // Never removed (see the [0,*) variant); parked betas stay until the
-        // end of the stream.
+        // Never removed (see the [0,*) variant); a parked beta leaves only
+        // through the walk, placed or once it can witness nothing
+        // (`variant_a_inf::compute_beta`).
         Some(window.unwrap_or_else(waiting))
     }
 

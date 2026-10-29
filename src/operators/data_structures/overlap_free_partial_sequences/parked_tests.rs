@@ -10,9 +10,10 @@
 //! the same: the parked entries in their order, the runs, `min_tp`, the
 //! subscriber itself, and where the walk changes them the alphas. NOT
 //! UNTIL's activation also raises a run to where the window of its last
-//! beta ends under the timestamps known now, a rule its frozen walks lack:
-//! its test checks the frozen walk where that rule moves nothing and states
-//! the rule beside the frozen walk everywhere
+//! beta ends under the timestamps known now, and with a window [a,*) drops
+//! the parked betas and runs that can no longer emit, rules its frozen walks
+//! lack: its test checks the frozen walk where the raise moves nothing and
+//! states the rules beside the frozen walk everywhere
 //! (`not_until_activations_equal_the_frozen_walks_reaching_up_to_their_windows`).
 //!
 //! The walks of SINCE and UNTIL answer an alike run of members at a time,
@@ -32,6 +33,7 @@ use crate::operators::data_structures::overlap_free_partial_sequences::future_ne
     NegativeBetaAlphaSequenceAB as NegUntilAB, NegativeBetaAlphaSequenceAInf as NegUntilAInf,
     OverlapFreePartialSequencesFuture as NegUntilSeq,
 };
+use crate::operators::data_structures::overlap_free_partial_sequences::future_neg_until::variant_a_inf::{parked_is_dead, sat_is_final};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_functions::{
     clean_up_neg_future_a, generic_insert_unparked, generic_unpark_sats, unparked_record,
 };
@@ -868,14 +870,15 @@ fn until_due_visits_equal_the_frozen_visits() {
 /// (`raise_to_window_tops`), since a window read while a timestamp it reads
 /// was unknown widens as that timestamp arrives. VeriMon gives the verdicts
 /// the rule adds in tests/neg_until_unbounded_window.rs and
-/// tests/neg_until_bounded_window.rs.
+/// tests/neg_until_bounded_window.rs. [a,*) also drops what can no longer
+/// emit (`drop_dead_and_final`), after the raise.
 /// - A key whose runs all lie at their windows' tops when the walk starts
 ///   meets no raise: the walk is the frozen walk, its emissions in order and
-///   what it holds.
+///   what it holds, less what [a,*) drops.
 /// - Every key: the walk emits what the frozen walk and the raise of the
 ///   runs it leaves emit, each position as often; it keeps the frozen walk's
-///   parked betas and bounds; its runs hold the positions the raised frozen
-///   runs hold, and lie at their windows' tops. Inside the walk a run
+///   parked betas and bounds, less what [a,*) drops; its runs hold the
+///   positions the raised frozen runs hold, and lie at their windows' tops. Inside the walk a run
 ///   reaches up before the runs above it reach down, so one of them can take
 ///   in the raised run and emit the same positions in other pieces, where
 ///   the frozen runs, raised after the walk, keep it beside them.
@@ -883,7 +886,7 @@ fn until_due_visits_equal_the_frozen_visits() {
 fn not_until_activations_equal_the_frozen_walks_reaching_up_to_their_windows() {
     for bounded in [true, false] {
         let mut tally = Tally::default();
-        let (mut at_tops, mut raised) = (0, 0);
+        let (mut at_tops, mut raised, mut dead) = (0, 0, 0);
         for seed in 0..SEEDS {
             let mut rng = Lcg::new(seed);
             let case = Case::random(&mut rng, Side::Future);
@@ -911,7 +914,6 @@ fn not_until_activations_equal_the_frozen_walks_reaching_up_to_their_windows() {
             if starts_at_tops {
                 at_tops += 1;
                 assert_eq!(got, want, "{ctx}");
-                assert_eq!(held(&live, future_held), held(&old.subscribers, frozen_future_held), "{ctx}");
             }
             let mut expected = want;
             for (tuple, s) in old.subscribers.iter_mut() {
@@ -920,6 +922,14 @@ fn not_until_activations_equal_the_frozen_walks_reaching_up_to_their_windows() {
                     raised += 1;
                     expected.push((tuple.clone(), gained));
                 }
+            }
+            // the frozen walk's placements, before [a,*) drops what is dead
+            let placed = before.len() - old_held_parked(&old.subscribers);
+            if !bounded {
+                dead += drop_dead_and_final(&mut old, &mut case.obs());
+            }
+            if starts_at_tops {
+                assert_eq!(held(&live, future_held), held(&old.subscribers, frozen_future_held), "{ctx}");
             }
             assert_eq!(emitted_by_position(&got), emitted_by_position(&expected), "{ctx}");
             let (live_held, old_held) = (held(&live, future_held), held(&old.subscribers, frozen_future_held));
@@ -934,12 +944,41 @@ fn not_until_activations_equal_the_frozen_walks_reaching_up_to_their_windows() {
                 assert!(raise(&mut s.satisfactions.clone()).is_empty(), "{ctx}: a run below its window's top: {:?}", s.satisfactions);
             }
             let after = old_held.map_or(vec![], |h| h.0);
-            tally.count(&case, &before, &after, before.len() - after.len());
+            tally.count(&case, &before, &after, placed);
         }
-        eprintln!("bounded {bounded}: {at_tops} keys start at their windows' tops; the raise moves runs of {raised}");
+        eprintln!("bounded {bounded}: {at_tops} keys start at their windows' tops; the raise moves runs of {raised}; {dead} dead");
         tally.assert_moved(false);
         assert!(at_tops > SEEDS as usize / 2 && raised > 100, "bounded {bounded}: {at_tops} at the tops, {raised} raised");
+        assert!(bounded || dead > 100, "{dead} parked betas and runs dropped");
     }
+}
+
+/// The parked entries the frozen subscriber holds.
+fn old_held_parked(subscribers: &HashMap<Valuation, frozen::FutureSatsA>) -> usize {
+    held(subscribers, |s| s.parked.len()).unwrap_or(0)
+}
+
+/// The other rule the frozen NOT UNTIL [a,*) walk lacks: a parked beta that
+/// can witness nothing leaves (no run reaches it, or `parked_is_dead`), and
+/// so does a final run (`sat_is_final`); a subscriber that lost something
+/// then reads its earliest time point exactly, and goes when left with
+/// nothing. What left.
+fn drop_dead_and_final(key: &mut Key<AntiPartialSequence, frozen::FutureSatsA>, obs: &mut ObservationSequence) -> usize {
+    let Key { satisfactions: alphas, subscribers, interval } = key;
+    let mut left = 0;
+    subscribers.retain(|_, s| {
+        let before = s.parked.len() + s.satisfactions.len();
+        s.parked.retain(|p| alphas.future_from_to(p.tp).is_some_and(|run| !parked_is_dead(obs, *interval, p.tp, run.low())));
+        s.satisfactions.retain(|r| !sat_is_final(obs, alphas, *interval, r));
+        let after = s.parked.len() + s.satisfactions.len();
+        if after == before {
+            return true;
+        }
+        left += before - after;
+        s.min_tp = s.exact_min_tp();
+        after > 0
+    });
+    left
 }
 
 /// The frozen placement of a NOT UNTIL beta (`compute_sats` of
