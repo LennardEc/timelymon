@@ -559,6 +559,70 @@ mod tests {
         );
     }
 
+    // AND NOT on the cycle: the recursion on the positive side or on the
+    // negated side.
+    #[test]
+    fn let_past_anti_join_on_the_cycle() {
+        assert_letpast(
+            "LETPAST r(u,a) = dep(u,a) OR ((PREVIOUS [0,*) r(u,a)) AND NOT stop(u,a)) IN r(u,a)",
+            letpast_t2(),
+            &[
+                (0, &[1, 5]),
+                (1, &[1, 5]),
+                (2, &[1, 3]),
+                (2, &[1, 5]),
+                (3, &[1, 3]),
+                (4, &[1, 3]),
+                (5, &[1, 3]),
+            ],
+        );
+        assert_letpast(
+            "LETPAST r(u,a) = dep(u,a) AND NOT (PREVIOUS [0,*) r(u,a)) IN r(u,a)",
+            letpast_t2(),
+            &[(0, &[1, 5]), (2, &[1, 3])],
+        );
+    }
+
+    // More anti-joins on the cycle: a negated side that binds fewer
+    // variables, a ONCE guard, and the anti-join inside the guard.
+    #[test]
+    fn let_past_anti_join_variants_on_the_cycle() {
+        assert_letpast(
+            "LETPAST r(u,a) = dep(u,a) OR ((PREVIOUS [0,*) r(u,a)) AND NOT keep(u)) IN r(u,a)",
+            letpast_t3(),
+            &[(0, &[1, 5]), (2, &[1, 3]), (3, &[1, 3])],
+        );
+        assert_letpast(
+            "LETPAST r(u,a) = dep(u,a) OR ((ONCE [1,2] r(u,a)) AND NOT stop(u,a)) IN r(u,a)",
+            letpast_t2(),
+            &[
+                (0, &[1, 5]),
+                (1, &[1, 5]),
+                (2, &[1, 3]),
+                (2, &[1, 5]),
+                (3, &[1, 3]),
+                (4, &[1, 3]),
+                (4, &[1, 5]),
+                (5, &[1, 3]),
+                (5, &[1, 5]),
+            ],
+        );
+        assert_letpast(
+            "LETPAST r(u,a) = dep(u,a) OR (PREVIOUS [0,*) (r(u,a) AND NOT stop(u,a))) IN r(u,a)",
+            letpast_t2(),
+            &[
+                (0, &[1, 5]),
+                (1, &[1, 5]),
+                (2, &[1, 3]),
+                (2, &[1, 5]),
+                (3, &[1, 3]),
+                (3, &[1, 5]),
+                (4, &[1, 3]),
+                (5, &[1, 3]),
+            ],
+        );
+    }
+
     // SINCE whose left operand reads the recursion behind a PREVIOUS.
     #[test]
     fn let_past_since_recursion_in_lhs() {
