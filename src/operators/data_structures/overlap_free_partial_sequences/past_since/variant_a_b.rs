@@ -372,11 +372,16 @@ pub fn clean_up(
                     // interval_at_capped(tp, frontier_tp) replicates the old bounded lookup
                     // observations[find_index_tp_with_upper(&observations, frontier_ind, tp)]
                     // (the bound was a search optimization; sub.current_tp < frontier_tp here,
-                    // so this is exactly the segment containing sub.current_tp)
+                    // so this is exactly the segment containing sub.current_tp). A beta below
+                    // the clean-up frontier has its timestamp: only a time point settled
+                    // without one could lack it, and the timestamp contract rules that out.
                     let beta_ts = _extract_ts(
                         obs_seq.interval_at_capped(sub.current_tp, frontier_tp),
                     )
-                    .unwrap();
+                    .expect(
+                        "SINCE [a,b] clean-up: a beta below the clean-up frontier has no timestamp; \
+                         the input breaks the timestamp contract (a time point settles only with its timestamp)",
+                    );
                     beta_ts + beta_alpha.interval.get_raw_end() < frontier_ts
                 } else {
                     false
