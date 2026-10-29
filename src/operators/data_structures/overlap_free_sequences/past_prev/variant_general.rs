@@ -188,7 +188,8 @@ pub fn prev_general_update(
 /// above it stays, as a repeat of that beta can still arrive and must find it.
 /// The key is finished once neither a run nor a parked point is left: a
 /// waiting point keeps it, or the verdict that point emits once its
-/// timestamps arrive would be lost.
+/// timestamps arrive would be lost. A clean-up that drops a run or a dead
+/// parked point reports the key modified.
 pub fn clean_up(
     betas: &mut PrevSatisfactionsGeneral,
     frontier_tp: usize,
@@ -214,7 +215,7 @@ pub fn clean_up(
         }
     }
 
-    betas.drop_dead(obs_seq);
+    let dropped_dead = betas.drop_dead(obs_seq);
     let runs_left = match up_opt {
         Some(up) => up + 1 < betas.satisfactions.len(),
         None => !betas.satisfactions.is_empty(),
@@ -226,8 +227,58 @@ pub fn clean_up(
         let _ = betas.satisfactions.drain(..=up);
         state.register_modified();
         Keep
+    } else if dropped_dead {
+        state.register_modified();
+        Keep
     } else {
         state.register_nothing();
         Keep
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::timeunits::TS;
+
+    #[derive(Default)]
+    struct Reports(Vec<&'static str>);
+
+    impl CleanUpReport for Reports {
+        fn register_remove(&mut self) {
+            self.0.push("remove");
+        }
+        fn register_modified(&mut self) {
+            self.0.push("modified");
+        }
+        fn register_nothing(&mut self) {
+            self.0.push("nothing");
+        }
+        fn insert_range(&mut self, _: usize, _: usize, _: usize) {}
+    }
+
+    /// PREVIOUS [0,1], every time point timestamped by its number up to 5:
+    /// the beta at 2 holds at 3; the beta at 5 waits for the timestamp of 6,
+    /// and with 20 there it is dead. A clean-up below the run that only drops
+    /// that dead point reports the key modified, and one with nothing to drop
+    /// reports nothing.
+    #[test]
+    fn a_clean_up_that_drops_only_a_dead_point_reports_a_change() {
+        let interval = TimeInterval::new(0, TS::new(1));
+        let mut obs = ObservationSequence::init();
+        for tp in 0..=5 {
+            obs.insert(tp, tp);
+        }
+        let mut betas = PrevSatisfactionsGeneral::new(interval);
+        assert_eq!(prev_general_insert(&mut betas, 2, interval, &mut obs), vec![3..4]);
+        assert!(prev_general_insert(&mut betas, 5, interval, &mut obs).is_empty());
+        assert_eq!(betas.parked.len(), 1);
+        let mut reports = Reports::default();
+        assert_eq!(clean_up(&mut betas, 1, &mut obs, &mut reports), Keep);
+        obs.insert(6, 20);
+        assert_eq!(clean_up(&mut betas, 1, &mut obs, &mut reports), Keep);
+        assert!(betas.parked.is_empty());
+        assert_eq!(clean_up(&mut betas, 1, &mut obs, &mut reports), Keep);
+        assert_eq!(reports.0, vec!["nothing", "modified", "nothing"]);
     }
 }

@@ -92,10 +92,12 @@ pub(crate) trait NeighbourPosition: Sized {
     }
 
     /// The dead parked betas drop, probed an alike run at a time
-    /// ([`alike_probes`]).
-    fn drop_dead(&mut self, obs: &mut ObservationSequence) {
+    /// ([`alike_probes`]); whether any did.
+    fn drop_dead(&mut self, obs: &mut ObservationSequence) -> bool {
         let interval = self.interval();
+        let before = self.parked_mut().len();
         self.parked_mut().drop_dead(alike_run_by_run(alike_probes::<Self>, interval, obs));
+        self.parked_mut().len() != before
     }
 }
 
