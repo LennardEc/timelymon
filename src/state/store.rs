@@ -1,6 +1,7 @@
 //! The keyed store of a temporal operator: each key's state in a map and,
 //! when the operator keeps one, the agenda of its time path beside it
-//! ([`super::agenda`]).
+//! ([`super::agenda`]). A SINCE [0,b] key keeps one of its own, of its
+//! subscribers, each filed at its reach (`variant_0_b::Reach`).
 //!
 //! The store keeps the agenda in step with the map: every method that hands
 //! out a state to change refiles the key when its slot moved (`upsert`, the
@@ -12,12 +13,12 @@
 //! one reads none.
 //!
 //! The map is the operators' `FastMap`, built with the capacity 8 they built
-//! theirs with, and it changes only by an insert when `upsert` or
-//! `upsert_keeping_slot` meets a new key and by `retain` and `retain_key`,
-//! which drop keys as the map's own `retain` and `remove` do. Its order,
-//! which the walk over every key, `for_each_mut` and `retain` follow, is
-//! therefore the order the operator's own map had under the same inserts and
-//! removes.
+//! theirs with (a store of subscribers with none, `with_capacity`), and it
+//! changes only by an insert when `upsert` or `upsert_keeping_slot` meets a
+//! new key and by `retain` and `retain_key`, which drop keys as the map's own
+//! `retain` and `remove` do. Its order, which the walk over every key,
+//! `for_each_mut` and `retain` follow, is therefore the order the operator's
+//! own map had under the same inserts and removes.
 //!
 //! The map holds each key once, shared (`Rc`) with the agenda, which holds no
 //! copy. A shared key hashes and compares as the key does, so the map's order
@@ -25,7 +26,8 @@
 //!
 //! Test builds also have `indexed`, whether the store keeps an agenda, and
 //! `remove`, which takes a key out of the map and out of the agenda at its
-//! slot; no operator calls either.
+//! slot; no operator calls either. Test, debug and checks builds have `get`,
+//! which the checks of a structure read a state by.
 
 use std::rc::Rc;
 
@@ -62,7 +64,17 @@ fn refile<K: AgendaKey, S>(agenda: &mut KeyAgenda<K>, map: &FastMap<Rc<K>, S>, k
 impl<K: AgendaKey, S: AgendaSlot> KeyedStore<K, S> {
     /// An empty store, with an agenda when `indexed`.
     pub fn new(indexed: bool) -> Self {
-        KeyedStore { map: FastMap::with_capacity_and_hasher(8, Default::default()), agenda: indexed.then(KeyAgenda::new) }
+        Self::with_capacity(8, indexed)
+    }
+
+    /// An empty store whose map has room for `capacity` keys, with an agenda
+    /// when `indexed`. With room for none it allocates nothing until its
+    /// first key.
+    pub fn with_capacity(capacity: usize, indexed: bool) -> Self {
+        KeyedStore {
+            map: FastMap::with_capacity_and_hasher(capacity, Default::default()),
+            agenda: indexed.then(KeyAgenda::new),
+        }
     }
 
     /// Whether the store keeps an agenda.
@@ -157,6 +169,12 @@ impl<K: AgendaKey, S: AgendaSlot> KeyedStore<K, S> {
     /// The state of `key`, for a reader that leaves its slot as it is.
     pub fn get_mut(&mut self, key: &K) -> Option<&mut S> {
         self.map.get_mut(key)
+    }
+
+    /// The state of `key`, for the checks.
+    #[cfg(any(test, debug_assertions, feature = "checks"))]
+    pub fn get(&self, key: &K) -> Option<&S> {
+        self.map.get(key)
     }
 
     /// The lowest slot a key is filed at; `None` without an agenda.

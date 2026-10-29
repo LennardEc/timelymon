@@ -57,7 +57,7 @@ impl SubscriberKey for BetaAlphaSequenceA {
 
     /// The agenda ceiling takes in every beta's time point, also of a beta
     /// that drops: a ceiling that stays too high costs time, never a verdict.
-    fn fold((_, _, tp_ceiling): &mut Self::Shared<'_>, tp: usize, _p: &Placement<FutureSatA, StretchBound>) {
+    fn fold((_, _, tp_ceiling): &mut Self::Shared<'_>, _tuple: &Valuation, tp: usize, _p: &Placement<FutureSatA, StretchBound>) {
         **tp_ceiling = (**tp_ceiling).max(tp);
     }
 

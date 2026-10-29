@@ -48,7 +48,7 @@ impl SubscriberKey for BetaAlphaSequenceA {
 
     /// The agenda ceiling takes in the end of the beta's alpha stretch, of a
     /// record and of a parked beta alike.
-    fn fold((_, _, seq_ceiling): &mut Self::Shared<'_>, tp: usize, p: &Placement<PastSatA, StretchBound>) {
+    fn fold((_, _, seq_ceiling): &mut Self::Shared<'_>, _tuple: &Valuation, tp: usize, p: &Placement<PastSatA, StretchBound>) {
         let seq = match p {
             Placement::Places(sat) => sat.seq,
             Placement::Parks(bound) => bound.at(tp),

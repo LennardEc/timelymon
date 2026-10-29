@@ -514,9 +514,9 @@ pub(crate) trait SubscriberKey: Sized {
     /// What the per-point insert does with the beta at `tp` of a subscriber.
     fn place(shared: &Self::Shared<'_>, tp: usize, obs: &mut ObservationSequence) -> EntryPlacement<Self::Entry>;
 
-    /// What the beta at `tp`, placed as `p`, changes in the shared fields; by
-    /// default nothing.
-    fn fold(_shared: &mut Self::Shared<'_>, _tp: usize, _p: &EntryPlacement<Self::Entry>) {}
+    /// What the beta at `tp` of the subscriber `tuple`, placed as `p`,
+    /// changes in the shared fields; by default nothing.
+    fn fold(_shared: &mut Self::Shared<'_>, _tuple: &Valuation, _tp: usize, _p: &EntryPlacement<Self::Entry>) {}
 
     /// [`RecordInsert::alike_until`] for the betas of a subscriber, whose
     /// records read the shared fields and the timestamps; by default `from`.
@@ -533,13 +533,13 @@ pub(crate) trait SubscriberKey: Sized {
         {
             let (key, subscribers) = self.split();
             if let Some(entry) = subscribers.get_mut(tuple) {
-                return Subscriber::<Self> { key, entry }.insert_one(tp, obs);
+                return Subscriber::<Self> { key, tuple, entry }.insert_one(tp, obs);
             }
         }
         let p = Self::place(&self.split().0, tp, obs);
         let keeps = !matches!(p, Placement::Drops);
         let mut entry = Self::Entry::with_room(usize::from(matches!(p, Placement::Places(_))));
-        let out = Subscriber::<Self> { key: self.split().0, entry: &mut entry }.insert_placed(tp, p);
+        let out = Subscriber::<Self> { key: self.split().0, tuple, entry: &mut entry }.insert_placed(tp, p);
         if keeps {
             self.split().1.insert(tuple.clone(), entry);
         }
@@ -548,9 +548,10 @@ pub(crate) trait SubscriberKey: Sized {
 }
 
 /// One subscriber of a key, as its betas go in: the fields of the key that
-/// all its subscribers share, and the subscriber's own entry.
+/// all its subscribers share, the subscriber's tuple and its own entry.
 pub(crate) struct Subscriber<'a, K: SubscriberKey + 'a> {
     key: K::Shared<'a>,
+    tuple: &'a Valuation,
     entry: &'a mut K::Entry,
 }
 
@@ -566,7 +567,7 @@ impl<'a, K: SubscriberKey + 'a> RecordInsert for Subscriber<'a, K> {
     /// The shared fields fold the beta as the key says; the subscriber's
     /// lowest and highest time point take in every beta that does not drop.
     fn fold(&mut self, tp: usize, p: &EntryPlacement<K::Entry>) {
-        K::fold(&mut self.key, tp, p);
+        K::fold(&mut self.key, self.tuple, tp, p);
         if !matches!(p, Placement::Drops) {
             let (lowest, highest) = self.entry.tps_mut();
             *lowest = min_tp(*lowest, tp);
@@ -606,13 +607,13 @@ impl<K: SubscriberKey> RangeInsert for SubscriberBetas<'_, K> {
     fn run_from(&mut self, from: usize, to: usize, obs: &mut ObservationSequence) -> Option<Alike> {
         let (key, subscribers) = self.key.split();
         let entry = subscribers.get_mut(self.tuple)?;
-        Subscriber::<K> { key, entry }.run_from(from, to, obs)
+        Subscriber::<K> { key, tuple: self.tuple, entry }.run_from(from, to, obs)
     }
 
     fn insert_alike(&mut self, a: Alike, obs: &mut ObservationSequence) -> Vec<Range<usize>> {
         let (key, subscribers) = self.key.split();
         let entry = subscribers.get_mut(self.tuple).expect("an alike run of a subscriber with an entry");
-        Subscriber::<K> { key, entry }.insert_alike(a, obs)
+        Subscriber::<K> { key, tuple: self.tuple, entry }.insert_alike(a, obs)
     }
 }
 
