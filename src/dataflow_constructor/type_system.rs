@@ -189,11 +189,17 @@ impl TypeSystem {
                 lhs
             }
 
-            // The verdicts are the right operand's valuations.
-            Expr::Since(_, rhs, _)
-            | Expr::Until(_, rhs, _)
-            | Expr::NegSince(_, rhs, _)
-            | Expr::NegUntil(_, rhs, _) => self.infer(scope, rhs),
+            // The verdicts are the right operand's valuations; the left
+            // operand is typed too, and a variable both bind has one type.
+            Expr::Since(lhs, rhs, _)
+            | Expr::Until(lhs, rhs, _)
+            | Expr::NegSince(lhs, rhs, _)
+            | Expr::NegUntil(lhs, rhs, _) => {
+                let lhs = self.infer(scope, lhs);
+                let rhs = self.infer(scope, rhs);
+                self.agree(&lhs, &rhs);
+                rhs
+            }
             Expr::Not(sub)
             | Expr::Once(sub, _)
             | Expr::Eventually(sub, _)
@@ -229,10 +235,12 @@ impl TypeSystem {
                 let typed = self.infer(scope, sub);
                 aggregate_typed(typed, result, agg_f, term, group_by)
             }
-            Expr::SinceAgg(result, agg_f, term, group_by, _, rhs, _)
-            | Expr::UntilAgg(result, agg_f, term, group_by, _, rhs, _) => {
-                let typed = self.infer(scope, rhs);
-                aggregate_typed(typed, result, agg_f, term, group_by)
+            Expr::SinceAgg(result, agg_f, term, group_by, lhs, rhs, _)
+            | Expr::UntilAgg(result, agg_f, term, group_by, lhs, rhs, _) => {
+                let lhs = self.infer(scope, lhs);
+                let rhs = self.infer(scope, rhs);
+                self.agree(&lhs, &rhs);
+                aggregate_typed(rhs, result, agg_f, term, group_by)
             }
 
             // A LETPAST binding is visible in its definition (the recursion)
@@ -260,8 +268,9 @@ impl TypeSystem {
         }
     }
 
-    /// A variable both sides of a join, union or anti-join bind has one type,
-    /// as VeriMon's type check requires; otherwise the plan is refused (the
+    /// A variable both operands bind has one type, as VeriMon's type check
+    /// requires: the two sides of a join, union or anti-join, and the two
+    /// operands of SINCE and UNTIL. Otherwise the plan is refused (the
     /// pre-flight turns the panic into an exit-2 diagnostic). A column whose
     /// type is not known yet agrees with any.
     fn agree(&self, lhs: &Typed, rhs: &Typed) {
@@ -723,6 +732,43 @@ mod tests {
     fn aggregation_joined_on_its_group_by() {
         let mut t = type_system(&[("D", vec![STRING, INT])]);
         type_whole_plan(&mut t, "(s <- SUM y; x D(x,y)) AND D(x,y)");
+    }
+
+    // The left operand of SINCE and UNTIL is typed: an aggregation in it is
+    // checked, and a variable both operands bind has one type.
+    #[test]
+    #[should_panic(expected = "undefined on the string column")]
+    fn string_sum_in_a_left_operand_is_rejected() {
+        let mut t = type_system(&[("A", vec![STRING]), ("B", vec![INT])]);
+        type_whole_plan(&mut t, "(s <- SUM x A(x)) SINCE [0,3] B(s)");
+    }
+
+    #[test]
+    #[should_panic(expected = "'x' has the type")]
+    fn mixed_types_in_a_left_operand_are_refused() {
+        let mut t = type_system(&[("I", vec![INT]), ("F", vec![FLOAT]), ("B", vec![INT])]);
+        type_whole_plan(&mut t, "(s <- MED x (I(x) OR F(x))) UNTIL [0,3] B(s)");
+    }
+
+    #[test]
+    fn operands_of_since_and_until_agree() {
+        let sigs = [("A", vec![STRING]), ("B", vec![INT]), ("C", vec![INT])];
+        for (policy, refused) in [
+            ("A(x) SINCE [0,3] B(x)", true),
+            ("(NOT A(x)) SINCE [0,3] B(x)", true),
+            ("B(x) UNTIL [0,3] A(x)", true),
+            ("(NOT B(x)) UNTIL [0,3] A(x)", true),
+            ("s <- SUM x (A(x) SINCE [0,3] B(x))", true),
+            ("C(x) SINCE [0,3] B(x)", false),
+            ("(NOT C(x)) UNTIL [0,3] B(x)", false),
+            ("s <- SUM x (C(x) SINCE [0,3] B(x))", false),
+        ] {
+            let mut t = type_system(&sigs);
+            let typed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                type_whole_plan(&mut t, policy)
+            }));
+            assert_eq!(typed.is_err(), refused, "{}", policy);
+        }
     }
 
     #[test]
