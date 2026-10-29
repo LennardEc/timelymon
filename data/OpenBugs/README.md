@@ -43,14 +43,24 @@ Fix: all five sites now derive the tp-domain bound via the repaired
 - The Bug 1 fail1 replay above (post-Bug-1-fix, pre-Bug-2-fix: panic
   "delay Capability TimePoint(14) to TimePoint(6)").
 
-## Follow-ups noted by review (open, low priority)
+## Follow-ups noted by review (all resolved, checked 2026-10-29)
 - until_infinite / neg_until infinite branches still gate their (sound,
   forward-guarded) downgrades on the confused query — watermark lag only,
   no panic possible; re-gate via associated_interval_tp.
+  RESOLVED: the gates are gone. UNTIL with an unbounded window reads the
+  keys' gaps with no timestamp looked up (8ea3a1e1, 2026-10-22); NOT UNTIL
+  with one holds its capability while a beta can still come and reads no
+  time point as a timestamp (382cb708, 2026-10-23).
 - eventually_finite's downgrade is unguarded (routes through safe_cut_off,
   believed monotone) — add the forward-only guard for consistency.
+  RESOLVED: fd80a7aa added the guard; since 440019ba (2026-07-31) bounded
+  EVENTUALLY publishes what it owes through its owed set (now `OwedSet`) and
+  has no downgrade of its own.
 - temporal_state_cleaner.rs notified_until memoizes safe_tp vs new_high
   (domain mix) — GC-frequency inefficiency only.
+  RESOLVED: notified_until stores the frontier (new_high), the value its
+  guard compares against (ec86e20a, 2026-07-24; comment in
+  temporal_state_cleaner.rs).
 
 # Open bugs (2026-07-15 evening) — discovered during the T11/T12 batch
 
@@ -86,12 +96,15 @@ All diffs MISSING (never spurious). Minimal 9-tp repro:
 - larger: t11_rand.csv reverse -> missing {4,5,6,64,171}
 Suspect: compute_beta_neg_0 / neg clean_up interplay on multi-tp frontier jumps.
 
-## Also open (same batch, low priority)
+## Also open (same batch, low priority) -- RESOLVED
 - once_relevant_range_a_b_special (past_shared_functionalities.rs) is a THIRD
   copy of the T11 pair with the old tp..tp fallback, feeding once_agg/
   once_agg_let_past/merged_operators — same bug class; consolidate after the
   harness gains an aggregation-formula case (agg paths have no differential
   coverage today).
+  RESOLVED (see "Verdict-correctness reconciliation (2026-07-21)" below):
+  it only derives the bounds and delegates to once_relevant_range_a_b
+  (src/operators/past_temporal/past_shared_functionalities.rs).
 
 ## New follow-up from the Bug 3 review (open, design pass needed)
 - A parked beta whose window opens purely via time-resolution at a tp OUTSIDE
@@ -445,10 +458,16 @@ suite 513, baseline 30, replays incl new letpast-agg-multiworker-deadrock hammer
 `timelymon 'LETPAST rec(z,y) = (z <- SUM x; y (C(y,x) SINCE [2,6] A(x,y))) IN rec(z,y)'
 <A/C trace> -s data/Linear/sig.sig -m 3 -w 4 -S 1` (hangs ~50%).
 
-## Also observed, not fixed (own tickets)
+## Also observed (own tickets) -- FIXED
 - LETPAST capability downgrade abort: `LETPAST rec(z,y) = z <- SUM x; y (...)
   IN rec(z,y)` aborts AFTER emitting with "Attempted to delay Capability
   TimePoint(5) to TimePoint(4)". Reproduces on the pre-agenda snapshot.
+  FIXED: this is the abort of "LETPAST agg capability abort (FIXED
+  2026-07-18)" above (the reversed-attribute shape, replay
+  letpast-agg-cap-abort), and the "post-emit abort" of the section above is
+  a false positive. The code both named is gone: since e5c32d93
+  (2026-07-30) the two LETPAST aggregations hold what they owe in a
+  capability set, and the retained emission capability was deleted.
 
 ## Bug 12 (OPEN, mitigated): neg_until multi-worker wedge
 CORRECTION 2026-07-21: a STANDALONE full-sweep hunt (3x 518,400 inst @2 workers, 0
@@ -668,6 +687,11 @@ suite 515/0 (+2 tests), past-operator differential (SINCE/ONCE/neg_since x finit
 unbounded x 4 orderings) verdict-identical, baseline 30/30, replays 30/30.
 
 ## R6 (INVESTIGATED, NOT REPRODUCED 2026-07-22): base anti_join pre-drain release
+Note (2026-10-29): closed; the code named here is gone. The anti-join is now
+`AntiJoin` (src/operators/relational/anti_join.rs): it parks an alpha until
+the negated side has settled its time point (`ParkedAlphas`) and only then
+anti-joins it against the stored betas, so no alpha is released against a
+beta stash the negated side can still add to. The original record follows.
 The reconciliation flagged relational anti_join (relational_operators.rs ~467) as
 releasing at/below-frontier alphas against a pre-drain beta stash, by analogy to the
 merged-twin bug (Bug 7/8). But the BASE relational anti_join is INSTANTANEOUS (A AND
@@ -886,7 +910,11 @@ always satisfies `w_lo <= x`, which is why it never fired before.
 Result: 240/240 and 399/400 identical at two seeds, from 32/240 before this
 session's fixes.
 
-### OPEN 19a -- pf temporal/agg ops are all-or-nothing per position
+### 19a (MOOT on settled) -- pf temporal/agg ops are all-or-nothing per position
+Note (2026-10-29): the prefix-free operators (`src/operators/prefix_free`,
+`--prefix-free`) exist only on branch `prefix_free` (bedf7487); settled has
+neither the module nor the flag, so 19a, Finding 20 and Finding 21 do not
+apply to it.
 When the band spans a window boundary the determined set can be a nonempty
 PROPER SUBSET, and the classical agg emits it while pf skips the position.
 3-line repro, `z <- SUM x0; x1 (ONCE[0,4] (B(x0,x1) AND (NOT C(x0,x1))))`:
@@ -917,7 +945,9 @@ defect in the SHIPPED DEFAULT path, not in pf. It is the mirror of 19a: pf's neg
 walk implements the determined-set rule per candidate and so is MORE complete
 than classical here, while pf's agg ops are LESS complete.
 
-## Finding 20 (OPEN 2026-07-25): neg_since_pf emits an intermittent SPURIOUS verdict at w>1
+## Finding 20 (OPEN 2026-07-25, MOOT on settled): neg_since_pf emits an intermittent SPURIOUS verdict at w>1
+Note (2026-10-29): `neg_since_pf` is a prefix-free operator, which exists only on
+branch `prefix_free` (see the note at 19a).
 Found by settling a soak flake rather than dismissing it. A `pf_identity_soak.py` run had
 reported one divergence that did not recur on the next two runs, and 30 hammer runs of that
 trace were deterministic, so it looked environmental. It is not.
@@ -968,7 +998,9 @@ plus the alpha edge's `prefix`/`explicit`/`received`/`pending` at the moment of 
 emission, run the w4 loop until it fires, and compare against a clean run. The 5% rate makes
 this practical. Do NOT gate a replay on this until the rate is understood; use the hammer above.
 
-## Finding 21 (OPEN 2026-07-29): ONE EMPTY time-point permanently disables GC in the contig_ts operators
+## Finding 21 (OPEN 2026-07-29, MOOT on settled): ONE EMPTY time-point permanently disables GC in the contig_ts operators
+Note (2026-10-29): `contig_ts` lives in the prefix-free operators, which exist
+only on branch `prefix_free` (see the note at 19a).
 Found while detailing the "step 0" undated-time-point decision. This is not a future concern for
 the interval-order port; it is a live defect in the shipped prefix-free path, reachable on an
 ORDINARY watermark trace with no ELAPSED marker anywhere.

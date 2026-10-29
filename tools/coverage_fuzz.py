@@ -160,13 +160,16 @@ def t_merged(rng):
                 unbounded=lunb or runb)
 
 def t_letpast(rng):
-    # Non-aborting accepted LETPAST forms (matching attrs; reversed-attr shapes
-    # hit the known open post-emit capability abort and are excluded here).
-    # VeriMon oracles LETPAST verbatim, so this is a true differential.
+    # Accepted LETPAST aggregation forms, the SINCE left operand's attributes
+    # in either order (the reversed order once aborted the worker; fixed
+    # 2026-07-18, replay letpast-agg-cap-abort). The bodies do not use rec,
+    # so the planner lowers them to LET. VeriMon oracles LETPAST verbatim, so
+    # this is a true differential.
     agg = rng.choice(["SUM", "CNT", "MIN", "MAX", "AVG", "MED"])
     iv, _ = _iv(rng, allow_unbounded=False)
     ctx = rng.choice(["once", "since"])
-    body = f"ONCE {iv} A(x,y)" if ctx == "once" else f"B(x,y) SINCE {iv} A(x,y)"
+    lhs = rng.choice(["B(x,y)", "B(y,x)"])
+    body = f"ONCE {iv} A(x,y)" if ctx == "once" else f"{lhs} SINCE {iv} A(x,y)"
     f = f"LETPAST rec(z,y) = (z <- {agg} x; y ({body})) IN rec(z,y)"
     preds = ["A"] if ctx == "once" else ["A", "B"]
     return dict(formula=f, sig=SIG2, arity=2, preds=preds, merged=False, unbounded=False)
