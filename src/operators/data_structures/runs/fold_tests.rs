@@ -11,8 +11,9 @@
 //! - **duplicate**: a position is emitted that the runs already held, or
 //!   twice (the formal `novel_output`, OOOMon/Temporal.thy:313-314, is the
 //!   whole output);
-//! - **lost**: an extension, or a new run's outputs, end outside every run
-//!   afterwards;
+//! - **lost**: a position an extension adds to its run (from the run's end
+//!   to the extension's bound), or one of a new run's outputs, lies outside
+//!   every run afterwards;
 //! - **ill-formed**: a well-formed list (`record::violation`) is not
 //!   well-formed afterwards.
 //!
@@ -315,17 +316,17 @@ fn pending_lists<R: Rec>(
     out
 }
 
-/// The positions a pending list promises: each bound that lies beyond its
-/// run's outputs.
+/// The positions a pending list promises: for each bound that lies beyond
+/// its run's outputs, every position from the run's end to the bound.
 fn promised<R: RunRecord>(runs: &[R], pending: &[Pending]) -> u128 {
     let mut m = 0;
     for p in pending {
         let r = &runs[p.index];
         if let Some(h) = p.highest.filter(|&h| h > r.highest_out()) {
-            m |= 1u128 << h;
+            m |= span(r.highest_out() + 1, h);
         }
         if let Some(l) = p.lowest.filter(|&l| l < r.lowest_out()) {
-            m |= 1u128 << l;
+            m |= span(l, r.lowest_out() - 1);
         }
     }
     m
