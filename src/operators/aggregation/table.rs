@@ -79,7 +79,9 @@ impl AggregationTable {
 
     /// Debug and checks builds refuse a verdict of the operand at a time point
     /// of `spans` (each `(lo, hi)`, both ends included) that `group` has
-    /// released (`GroupAggregationSeqs::check_unreleased`).
+    /// released (`GroupAggregationSeqs::check_unreleased`). A group the table
+    /// does not hold, never created or dropped once empty, has released
+    /// nothing.
     fn check_unreleased(&self, group: &Valuation, spans: impl IntoIterator<Item = (usize, usize)>) {
         if !EMISSION_CHECKS {
             return;

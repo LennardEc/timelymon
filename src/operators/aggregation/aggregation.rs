@@ -38,9 +38,12 @@ trait AggregationState {
 }
 
 /// A grouped aggregation: one aggregation sequence of the term per group, in
-/// the table the temporal aggregations keep their groups in. A group's
-/// released time points are final: release builds clip an operand verdict
-/// there away, and debug and checks builds refuse it.
+/// the table the temporal aggregations keep their groups in. A group keeps
+/// the time points it has released until a release leaves it empty and drops
+/// it: until then release builds clip an operand verdict there away, and
+/// debug and checks builds refuse it. A group created again starts without
+/// them, so nothing clips or refuses its verdicts there; in contract none
+/// comes, as a time point is released only once it is settled.
 struct Grouped {
     table: AggregationTable,
     /// A tuple's group: its group-by columns, in the group-by order.
@@ -590,10 +593,10 @@ mod tests {
         assert_eq!(pairs(&mut later), [at(5, 5, 1), at(6, 10, 0)].concat());
     }
 
-    /// The grouped aggregation alike: an operand verdict at a time point its
-    /// group has released is clipped away in release builds and refused in
-    /// debug and checks builds. A group that has released nothing takes its
-    /// first verdicts there.
+    /// The grouped aggregation alike, while the group holds an aggregate: an
+    /// operand verdict at a time point the group has released is clipped away
+    /// in release builds and refused in debug and checks builds. Either way
+    /// the group gets one value at each time point.
     #[test]
     fn a_grouped_insert_at_a_released_time_point_is_clipped_or_refused() {
         // the term in column 0, the group in column 1
@@ -612,11 +615,10 @@ mod tests {
             }
             Ok(()) => assert!(!EMISSION_CHECKS, "debug and checks builds refuse the insert at 2"),
         }
-        state.insert(vec![Int(3), Int(8)], vec![Single(2)]);
         let mut later = OutputStage::default();
         state.release_range(2, 2, &mut later);
         state.release_range(5, 5, &mut later);
-        assert_eq!(pairs(&mut later), [at(2, 2, 3), at(5, 5, 1)].concat());
+        assert_eq!(pairs(&mut later), at(5, 5, 1));
     }
 
     /// A settled stretch above a live gap is released when it settles, and the

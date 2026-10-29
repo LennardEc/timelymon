@@ -161,7 +161,10 @@ impl GroupAggregationSeqs {
             // on purpose (`released_time_points_clip_late_inserts`). Every
             // aggregation calls `check_unreleased` before it inserts, the
             // grouped ones through `AggregationTable`, so debug and checks
-            // builds refuse an insert at a released time point.
+            // builds refuse an insert at a time point the group has released.
+            // A group the table dropped once empty and created again has
+            // released nothing (`released`), so nothing clips or refuses the
+            // insert there.
             for (lo, hi) in self.unreleased_parts(range.start(), range.end()) {
                 let range = if lo == hi { Single(lo) } else { Multiple(lo, hi) };
                 self.range_insert_one(cst.clone(), range);
