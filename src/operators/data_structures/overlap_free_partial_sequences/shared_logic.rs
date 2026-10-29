@@ -94,10 +94,10 @@ pub fn drain_expired_sats_prefix<S>(
                 // Exact recompute: anchors ascend across the run list and the
                 // drained prefix held the lowest ones, so the first survivor's
                 // anchor IS the minimum over the surviving satisfactions.
-                // (min-ing with the stale pre-drain value meant min_tp could
-                // never rise after GC — S19.) A-shape callers fold their live
-                // `parked` minimum back in right after this returns, since
-                // min_tp also covers parked entries there.
+                // (Taking the minimum with the value before the drain would
+                // keep min_tp from ever rising after a clean-up.) A-shape
+                // callers fold their live `parked` minimum back in right after
+                // this returns, since min_tp also covers parked entries there.
                 *min_tp_field = Some(new_min_src(first));
             }
         }

@@ -91,7 +91,7 @@ impl FutureSatsA {
 }
 
 /// O(1) key-level fast-reject for the positive-until agenda. Given the
-/// ceiling invariant (PO-U1: tp_ceiling >= every subscriber anchor —
+/// ceiling rule (`tp_ceiling` is at least every subscriber anchor:
 /// FutureSat0.tp / FutureSatA.current_tp / parked FutureSeqA.tp), `true`
 /// implies the bounded until band (`Band::UntilReach`) selects nothing for
 /// Interval(lower, _): admission requires anchor >= lower (STRICT, no +1 —
@@ -273,10 +273,10 @@ mod relevant_search_tests {
         }
     }
 
-    // PO-U2/PO-U3 property grid for the until agenda predicate: a rejecting
-    // ceiling must make all three finite selectors answer None (admission is
-    // anchor >= lower, strict), and a non-rejecting one must satisfy the
-    // superset lemma edge >= lower. Stale-HIGH ceilings must stay sound.
+    // Property grid for the until agenda predicate: a rejecting ceiling must
+    // make all three finite selectors answer None (admission is anchor >=
+    // lower, strict), and a non-rejecting one must satisfy the superset lemma
+    // edge >= lower. A ceiling that is too high must stay sound.
     #[test]
     fn until_band_predicate_properties() {
         let mut lcg = Lcg(0x0b71);

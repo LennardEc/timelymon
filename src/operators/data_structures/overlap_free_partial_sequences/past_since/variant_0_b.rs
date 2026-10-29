@@ -88,7 +88,7 @@ pub fn insert_alpha_variant(
         .filter_map(|range| beta_alpha.satisfactions.range_insert(range))
         .collect();
 
-    // Agenda ceiling fold (PO-S1): each merged interval's upper is the exact
+    // Agenda ceiling fold: each merged interval's upper is the exact
     // bound of the guarded `sat.seq = upper` raise below.
     for iv in &new_intervals {
         beta_alpha.seq_ceiling = beta_alpha.seq_ceiling.max(iv.flatten().1);

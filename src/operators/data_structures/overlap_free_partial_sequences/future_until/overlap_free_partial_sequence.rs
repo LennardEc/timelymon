@@ -249,9 +249,10 @@ pub struct BetaAlphaSequence0 {
     pub(crate) satisfactions: PartialSequence,
     pub(crate) subscribers: HashMap<Vec<Constant>, FutureSats0>,
     pub(crate) interval: TimeInterval,
-    // Agenda ceiling (PO-U1): >= every subscriber anchor tp. Monotone-raise,
-    // stale-high safe. Any NEW writer minting a subscriber anchor MUST
-    // max-fold this ceiling, or the until agenda silently over-skips.
+    // Agenda ceiling: at least every subscriber anchor tp. It only rises,
+    // and a ceiling too high stays safe. Every writer of a subscriber anchor
+    // must fold it into this ceiling, or the until agenda skips keys it must
+    // visit.
     pub(crate) tp_ceiling: usize,
 }
 
@@ -554,9 +555,10 @@ pub struct BetaAlphaSequenceA {
     pub(crate) satisfactions: PartialSequence,
     pub(crate) subscribers: HashMap<Vec<Constant>, FutureSatsA>,
     pub(crate) interval: TimeInterval,
-    // Agenda ceiling (PO-U1): >= every subscriber anchor (current_tp /
-    // parked tp). Monotone-raise, stale-high safe. Any NEW writer minting an
-    // anchor MUST max-fold this ceiling (see the fold of its SubscriberKey).
+    // Agenda ceiling: at least every subscriber anchor (current_tp / parked
+    // tp). It only rises, and a ceiling too high stays safe. Every writer of
+    // an anchor must fold it into this ceiling (see the fold of its
+    // SubscriberKey).
     pub(crate) tp_ceiling: usize,
     /// See `BetaAlphaSequenceAInf::resolved`.
     pub(crate) resolved: Vec<(Valuation, Vec<Range<usize>>)>,

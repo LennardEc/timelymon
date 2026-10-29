@@ -3,11 +3,12 @@ use crate::operators::data_structures::runs::record::{BetaRecord, RunKey};
 /// Recomputes a cached `min_tp` from the first live satisfaction, shared tail
 /// of the `clean_up_*` helpers in the unary trait files (0-based variants).
 /// Exact recompute: satisfactions are sorted by the anchor and clean-up drains
-/// a prefix, so the first survivor's anchor IS the live minimum — min-ing with
-/// the stale pre-drain value meant `min_tp` could never rise after GC (S19).
-/// Unary parked entries are tracked separately via `min_tp_parked`, so no
-/// parked fold is needed here. Consumers of the unary `min_tp` are stats-only
-/// (min_max_len / cleaner range brackets).
+/// a prefix, so the first survivor's anchor IS the live minimum. Taking the
+/// minimum with the value before the drain instead would keep `min_tp` from
+/// ever rising after a clean-up. Parked betas are kept in their own list
+/// (`Parked`, with its own band edge), so no parked fold is needed here.
+/// `min_tp` bounds the band's fast reject (`band_rejects`) and the
+/// statistics (`min_max_len`).
 #[inline]
 pub fn new_min_tp_0<T: RunKey>(fst: Option<&T>, prev_min: Option<usize>) -> Option<usize> {
     if let Some(fs) = fst {

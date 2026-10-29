@@ -95,7 +95,7 @@ pub fn insert_alpha_variant(
         .filter_map(|range| beta_alpha.satisfactions.range_insert(range))
         .collect();
 
-    // Agenda ceiling fold (PO-S1): each merged interval's upper bounds the
+    // Agenda ceiling fold: each merged interval's upper bounds the
     // `max(upper, seq)` raise and the unpark raise downstream.
     for iv in &new_intervals {
         beta_alpha.seq_ceiling = beta_alpha.seq_ceiling.max(iv.flatten().1);
@@ -188,10 +188,10 @@ pub fn update_time_variant(
     }
 
     let new_interval_op = beta_alpha.satisfactions.get_suffix(tp);
-    // Agenda ceiling fold (PO-S1c): provably redundant — every alpha-interval
-    // upper was already folded at insert_alpha (induction over range_insert
-    // returns; clean_up only truncates lower bounds) — but kept as defense
-    // against future writers so the shadow oracle's edge-equality stays sound.
+    // Agenda ceiling fold: redundant, as insert_alpha already folded the end
+    // of every alpha interval (range_insert returns each one, and clean_up
+    // only cuts intervals from below); kept so that the ceiling stays at
+    // least every `seq` whatever writes one next.
     if let Some(iv) = new_interval_op {
         beta_alpha.seq_ceiling = beta_alpha.seq_ceiling.max(iv.flatten().1);
     }
@@ -242,7 +242,7 @@ pub(crate) fn time_update_sats(
         // prev_tp != current_tp branch below (and like this file's
         // insert_alpha_sats_update_sat): an uncapped window bound lets
         // the time update's fold bridge successor runs across alpha gaps,
-        // emitting spurious verdicts (S9 twin).
+        // emitting spurious verdicts.
         let capped_up = new_up.min(sat.seq);
         let r = (capped_up > sat.highest_out).then_some(capped_up);
 

@@ -173,10 +173,11 @@ pub struct BetaAlphaSequence0 {
     pub(crate) satisfactions: PartialSequence,
     pub(crate) subscribers: HashMap<Vec<Constant>, PastSats0>,
     pub(crate) interval: TimeInterval,
-    // Agenda ceiling (PO-S1): >= every `seq` across every subscriber's
-    // satisfactions. Monotone-raise, stale-high safe (clean_up never
-    // lowers it). Any NEW writer of a subscriber `.seq` MUST max-fold this
-    // ceiling, or the since agenda silently over-skips (missed emissions).
+    // Agenda ceiling: at least every `seq` across every subscriber's
+    // satisfactions. It only rises, and a ceiling too high stays safe
+    // (clean_up never lowers it). Every writer of a subscriber `.seq` must
+    // fold it into this ceiling, or the since agenda skips keys it must
+    // visit and misses verdicts.
     pub(crate) seq_ceiling: usize,
 }
 
@@ -384,10 +385,11 @@ pub struct BetaAlphaSequenceA {
     pub(crate) satisfactions: PartialSequence,
     pub(crate) subscribers: HashMap<Vec<Constant>, PastSatsA>,
     pub(crate) interval: TimeInterval,
-    // Agenda ceiling (PO-S1): >= every `seq` across every subscriber's
-    // satisfactions AND parked entries. Monotone-raise, stale-high safe.
-    // Any NEW writer of a subscriber/parked `.seq` MUST max-fold this
-    // ceiling, or the since agenda silently over-skips (missed emissions).
+    // Agenda ceiling: at least every `seq` across every subscriber's
+    // satisfactions and parked entries. It only rises, and a ceiling too
+    // high stays safe. Every writer of a subscriber or parked `.seq` must
+    // fold it into this ceiling, or the since agenda skips keys it must
+    // visit and misses verdicts.
     pub(crate) seq_ceiling: usize,
 }
 

@@ -326,7 +326,7 @@ pub(crate) fn dated_at_or_below(obs_seq: &ObservationSequence, tp: usize) -> Opt
 /// Timestamp-history pruning of the future families after a pass: bounded
 /// EVENTUALLY, UNTIL and NOT UNTIL with a bounded window or [0,*), and their
 /// aggregations (an [a,*) window with a > 0 reads a stored beta's timestamp
-/// back without bound and keeps its history, as on development).
+/// back without bound and keeps its history).
 ///
 /// The observation sequence can only be cut from below, so this is the
 /// fallback of the due windows' interval check: the history goes below the
@@ -431,7 +431,7 @@ impl HistoryCut {
 ///   the run reads its last beta alone.
 /// - [0,*) reads no past timestamp: the history goes up to the settled prefix.
 /// - [a,*) with a > 0 reads its betas' timestamps for good and keeps its
-///   history, as on development.
+///   history.
 /// Pruned whenever the bound moved.
 pub(crate) struct PastHistoryCut {
     reads: PastReads,

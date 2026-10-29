@@ -501,8 +501,8 @@ impl AgendaSlot for BetaSatisfactionA {
 
 impl Banded for BetaSatisfactionA {
     // Mirrors update_variant_a_b's all-bands-rejected early return; the
-    // parked conjunct is also the release gate, so a rejected key has
-    // provably nothing releasable (PO-E9).
+    // parked conjunct is also the release gate, so a key that rejects the
+    // band has nothing to release in it.
     fn band_reject(&self, lower: usize, upper: usize) -> bool {
         band_rejects(&self.satisfactions, self.min_tp, self.max_tp, lower, upper)
             && self.parked.band_rejects(lower, upper)

@@ -216,8 +216,8 @@ pub fn due_state_of<T>(
 }
 
 /// O(1) key-level fast-reject for the positive-since agenda. Given the
-/// ceiling invariant (PO-S1: seq_ceiling >= every `seq` across every
-/// subscriber's satisfactions AND parked entries), `true` implies the bounded
+/// ceiling rule (`seq_ceiling` is at least every `seq` across every
+/// subscriber's satisfactions and parked entries), `true` implies the bounded
 /// since band (`Band::SinceReach`) selects nothing for Interval(lower, _):
 /// every per-entry connect test `seq + 1 >= lower` fails. The emptiness arms
 /// are the structure's own bail lines. The upper axis is deliberately absent
@@ -443,11 +443,11 @@ mod relevant_search_tests {
         assert_eq!(since(&sats, Intervals::Interval(11, 20)), Some((0, 0)));
     }
 
-    // PO-S2/PO-S3 property grid for the since agenda predicate, over the same
+    // Property grid for the since agenda predicate, over the same
     // adversarial layouts (incl. cross-run seq inversions): a rejecting band
     // must make all three selectors answer None, and a non-rejecting band
-    // must satisfy the superset lemma edge >= lower. Deliberately stale-HIGH
-    // ceilings must stay sound (reject only MORE conservatively... i.e. less).
+    // must satisfy the superset lemma edge >= lower. A ceiling that is too
+    // high must stay sound: it rejects less, never more.
     #[test]
     fn since_band_predicate_properties() {
         let mut lcg = Lcg(0x51ce);

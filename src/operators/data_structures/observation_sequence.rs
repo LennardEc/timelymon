@@ -1530,14 +1530,15 @@ impl ObservationSequence {
     }
 }
 
-/// Read-only global-index adapter over the chunks. The ts-directed queries are
-/// kept as verbatim copies of the flat algorithms running on global indices via
-/// this view (O(#chunks) to build, O(log #chunks) per access) instead of being
-/// re-derived as pure two-level searches: `find_index_ts` may land on ANY of
-/// several segments whose ts-ranges tie on the probed ts, and which one it lands
-/// on depends on the exact binary-search probe sequence over global indices.
-/// Downstream scan helpers start from that index, so only an exact replay of the
-/// flat index arithmetic preserves today's results bit-for-bit.
+/// Read-only global-index adapter over the chunks (O(#chunks) to build,
+/// O(log #chunks) per access), over which the ts-directed queries run on
+/// global indices. `find_index_ts_g` may land on any of several segments
+/// whose ts-ranges tie on the probed ts, and which one depends on the exact
+/// binary-search probe sequence. `ts_exact_on` and `lower_bound_on` scan from
+/// that landing, so their searches keep the flat algorithms' index
+/// arithmetic, and their answers stay those of the flat sequence.
+/// `upper_bound_on` does not depend on the landing: it reads the prefix of
+/// segments that can hold the timestamp (`SegmentView::partition_point`).
 struct GlobalView<'a> {
     chunks: &'a [Vec<InfinityIntervals>],
     /// Chunk start offsets. Borrowed from `ObservationSequence::view_starts` on
