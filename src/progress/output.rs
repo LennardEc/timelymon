@@ -30,10 +30,19 @@ pub(crate) const EMISSION_CHECKS: bool = cfg!(any(debug_assertions, feature = "c
 /// ([`relabel_warning`]).
 static RELABELLED: AtomicUsize = AtomicUsize::new(0);
 
+#[cfg(test)]
+thread_local! {
+    /// The relabelled batches counted on this thread: tests relabel in
+    /// parallel, so a test pins the count of its own sends here.
+    static RELABELLED_HERE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// A batch of verdicts goes out relabelled: under a stamp above some of its
 /// time points.
 pub(crate) fn count_relabel() {
     RELABELLED.fetch_add(1, Ordering::Relaxed);
+    #[cfg(test)]
+    RELABELLED_HERE.with(|n| n.set(n.get() + 1));
 }
 
 /// The warning for the batches of verdicts this process sent relabelled, to
@@ -685,7 +694,7 @@ pub(crate) mod legacy {
 
 #[cfg(test)]
 mod tests {
-    use super::{legacy, relabel_warning, OutputStage, Partition, EMISSION_CHECKS, RELABELLED};
+    use super::{legacy, relabel_warning, OutputStage, Partition, EMISSION_CHECKS, RELABELLED_HERE};
     use crate::building_blocks::fast_hash::FastMap;
     use crate::operators::test_infrastructure::test_seeds;
     use crate::parser::formula_syntax_tree::Constant::Int;
@@ -698,7 +707,6 @@ mod tests {
     use rand::rngs::StdRng;
     use rand::RngExt;
     use std::ops::Range;
-    use std::sync::atomic::Ordering;
     use timely::dataflow::operators::{Capability, CapabilitySet};
     use timely::order::PartialOrder;
 
@@ -1297,9 +1305,10 @@ mod tests {
     ///   builds stamp the batch at 5.
     /// - A clear of a staged verdict: release builds drop it.
     ///
-    /// Release builds count each relabelled send for the warning at the end
-    /// of the run. Other tests relabel in parallel, so a relabelled send must
-    /// raise the count, and nothing here can tell how far.
+    /// Release builds count each relabelled send once for the warning at the
+    /// end of the run, and count no drop; a refused send counts nothing. The
+    /// count read here is this thread's, so other tests relabelling in
+    /// parallel do not move it.
     #[test]
     fn a_relabelling_or_dropping_emission_is_refused_in_debug_and_checks_builds() {
         with_root(|root| {
@@ -1363,16 +1372,16 @@ mod tests {
                 ),
             ];
             for (message, emit, released, relabels) in cases {
-                let before = RELABELLED.load(Ordering::Relaxed);
+                let before = RELABELLED_HERE.with(|n| n.get());
                 let (refused, sent) = emit();
+                let counted = RELABELLED_HERE.with(|n| n.get()) - before;
+                assert_eq!(counted, usize::from(relabels && !EMISSION_CHECKS), "relabels counted: {message}");
                 if EMISSION_CHECKS {
                     assert!(refused.as_deref().is_some_and(|m| m.starts_with(message)), "{message}: {refused:?}");
                 } else {
                     assert_eq!(refused, None, "release builds refuse nothing: {message}");
                     assert_sent(&sent, &released, || message.to_string());
                     if relabels {
-                        let after = RELABELLED.load(Ordering::Relaxed);
-                        assert!(after > before, "{message}: counted {before} before and {after} after");
                         let warning = relabel_warning().unwrap();
                         assert!(warning.starts_with("warning: ") && warning.contains("relabelled"), "{warning}");
                     }
