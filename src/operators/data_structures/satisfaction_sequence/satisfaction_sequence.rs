@@ -775,8 +775,10 @@ mod test {
         }
     }
 
+    /// A range that overlaps the start of a stored interval reports only the
+    /// time points below it as new, and the two merge into one interval.
     #[test]
-    fn debugging() {
+    fn an_insert_overlapping_an_interval_from_below_adds_the_part_below() {
         let mut x = SatisfactionSequenceData {
             satisfactions: vec![],
             min: usize::MAX,
@@ -786,8 +788,8 @@ mod test {
 
         let val = x.insert(vec![TransmissionRange::Multiple(53, 66)]);
 
-        println!("Val {:?}", val);
-        println!("Std {:?}", x.satisfactions);
+        assert_eq!(val, vec![TransmissionRange::Multiple(53, 63)]);
+        assert_eq!(x.satisfactions, vec![Interval(53, 99)]);
     }
 
     // Regression (S1 / merge_left): a `new` range that spans the gap between two
@@ -1117,32 +1119,29 @@ mod test {
         test_join_permutations(15, vec![0..15], vec![2..4, 6..8, 12..14]);
     }
 
+    /// One interval joined with several pieces answers the pieces, whichever
+    /// side the sequence stores, the piece at 0 included.
     #[test]
-    fn ttt() {
-        /*
-        JOIN [Multiple(0, 15)]
- WITH [Interval(0, 2), Interval(4, 5), Interval(7, 8), Interval(10, 13), Literal(15)]
-Result [Multiple(4, 5), Multiple(7, 8), Multiple(10, 13), Single(15)]
-         */
-        let mut x = SatisfactionSequenceData {
-            satisfactions: vec![],
-            min: usize::MAX,
-            max: usize::MIN,
-        };
-        x.insert(vec![TransmissionRange::Multiple(0, 15)]);
-
-        let res = x.join(&vec![TransmissionRange::Multiple(0, 2), TransmissionRange::Multiple(4,5), TransmissionRange::Multiple(7,8), TransmissionRange::Multiple(10,13), TransmissionRange::Single(15)]);
-        println!("{:?}", res);
-
-        let mut x = SatisfactionSequenceData {
-            satisfactions: vec![],
-            min: usize::MAX,
-            max: usize::MIN,
-        };
-        x.insert(vec![TransmissionRange::Multiple(0, 2), TransmissionRange::Multiple(4,5), TransmissionRange::Multiple(7,8), TransmissionRange::Multiple(10,13), TransmissionRange::Single(15)]);
-
-        let res = x.join(&vec![TransmissionRange::Multiple(0, 15)]);
-        println!("{:?}", res);
+    fn one_interval_joined_with_pieces_answers_the_pieces_either_way() {
+        let pieces = vec![
+            TransmissionRange::Multiple(0, 2),
+            TransmissionRange::Multiple(4, 5),
+            TransmissionRange::Multiple(7, 8),
+            TransmissionRange::Multiple(10, 13),
+            TransmissionRange::Single(15),
+        ];
+        let whole = vec![TransmissionRange::Multiple(0, 15)];
+        let points = |ranges: Vec<TransmissionRange>| ranges.iter().flat_map(|r| r.points()).collect::<Vec<usize>>();
+        let want = points(pieces.clone());
+        for (stored, probe) in [(&whole, &pieces), (&pieces, &whole)] {
+            let mut x = SatisfactionSequenceData {
+                satisfactions: vec![],
+                min: usize::MAX,
+                max: usize::MIN,
+            };
+            x.insert(stored.clone());
+            assert_eq!(points(x.join(probe)), want, "{stored:?} joined with {probe:?}");
+        }
     }
 
     // S17 regression: find_join_index_inner used `(len - 1) as i64`, which

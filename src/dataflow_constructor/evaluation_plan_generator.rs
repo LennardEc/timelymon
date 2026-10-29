@@ -1219,6 +1219,15 @@ impl fmt::Display for Expr {
         match self.clone() {
             FULL => s.push_str(&"FULL"),
             EMPTY => s.push_str(&"EMPTY"),
+            Expr::Fact(name, args) => {
+                s.push_str(&format!("{name}({})", format_record_args(args)));
+            }
+            Expr::Not(lhs) => {
+                s.push_str(&format!("Not({})", lhs));
+            }
+            Expr::Equals(var, x, bin_op) => {
+                s.push_str(&format!("Equals({var} {bin_op} {})", x));
+            }
             UnionJoin(lhs, rhs) => {
                 s.push_str(&format!(
                     "UnionJoin({}, {})",
@@ -1242,7 +1251,7 @@ impl fmt::Display for Expr {
                 s.push_str(&format!("Once({})", lhs));
             }
             Expr::Eventually(lhs, _) => {
-                s.push_str(&format!("Until({})", lhs));
+                s.push_str(&format!("Eventually({})", lhs));
             }
             Expr::Since(lhs, rhs, _) => {
                 s.push_str(&format!("Since({}, {})", lhs, rhs));
@@ -1256,8 +1265,44 @@ impl fmt::Display for Expr {
             Expr::NegUntil(lhs, rhs, _) => {
                 s.push_str(&format!("NegUntil({}, {})", lhs, rhs));
             }
+            MultiTemporal(ops, lhs) => {
+                s.push_str(&format!("MultiTemporal({:?}, {})", ops, lhs));
+            }
+            TemporalConnectiveJoin(l_op, r_op, lhs, rhs) => {
+                s.push_str(&format!("TemporalConnectiveJoin({:?}, {:?}, {}, {})", l_op, r_op, lhs, rhs));
+            }
+            TemporalConnectiveUnion(l_op, r_op, lhs, rhs) => {
+                s.push_str(&format!("TemporalConnectiveUnion({:?}, {:?}, {}, {})", l_op, r_op, lhs, rhs));
+            }
+            TemporalConnectiveAntiJoin(l_op, r_op, lhs, rhs) => {
+                s.push_str(&format!("TemporalConnectiveAntiJoin({:?}, {:?}, {}, {})", l_op, r_op, lhs, rhs));
+            }
+            Expr::Aggregation(result_var, agg, term, group_by, lhs) => {
+                s.push_str(&format!("Aggregation({result_var} <- {agg:?} {term}; {}, {})", group_by.join(","), lhs));
+            }
+            OnceAgg(result_var, agg, term, group_by, lhs, _) => {
+                s.push_str(&format!("OnceAgg({result_var} <- {agg:?} {term}; {}, {})", group_by.join(","), lhs));
+            }
+            EventuallyAgg(result_var, agg, term, group_by, lhs, _) => {
+                s.push_str(&format!("EventuallyAgg({result_var} <- {agg:?} {term}; {}, {})", group_by.join(","), lhs));
+            }
+            SinceAgg(result_var, agg, term, group_by, lhs, rhs, _) => {
+                s.push_str(&format!("SinceAgg({result_var} <- {agg:?} {term}; {}, {}, {})", group_by.join(","), lhs, rhs));
+            }
+            UntilAgg(result_var, agg, term, group_by, lhs, rhs, _) => {
+                s.push_str(&format!("UntilAgg({result_var} <- {agg:?} {term}; {}, {}, {})", group_by.join(","), lhs, rhs));
+            }
+            Expr::LetSimple(name, args, lhs, rhs) => {
+                s.push_str(&format!("LetSimple({name}({}), {}, {})", format_record_args(args), lhs, rhs));
+            }
+            Expr::LetPast(name, args, lhs, rhs) => {
+                s.push_str(&format!("LetPast({name}({}), {}, {})", format_record_args(args), lhs, rhs));
+            }
             ExtendVar(var1, var2, expr) => {
                 s.push_str(&format!("Extend column {} with {} in {}", var1, var2, expr));
+            }
+            ExtendVal(var, cst, expr) => {
+                s.push_str(&format!("Extend column {} with {} in {}", var, cst, expr));
             }
             Project(var, expr) => {
                 s.push_str(&format!("Cut column {:?} from {}", var, expr));
@@ -1286,7 +1331,6 @@ impl fmt::Display for Expr {
                 ));
             }
             Error(message) => s.push_str(&message),
-            _ => {}
         }
         write!(f, "{}", s)
     }
@@ -2753,5 +2797,26 @@ mod tests {
         let expected = build_once(build_assignment(con), TimeInterval::new(0, TS::new(7)));
 
         test_bool_formula(f, expected);
+    }
+
+    /// A plan prints every node under its own name with its operands: an
+    /// EVENTUALLY as Eventually, not as Until, and the facts, aggregations and
+    /// merged connectives a message names too.
+    #[test]
+    fn a_plan_prints_every_node_by_its_name() {
+        use crate::types::OperatorOptions;
+        let plan = |f: &str| optimize_evaluation_plan(generate_evaluation_plan(&parse_formula(f))).to_string();
+        let eventually = plan("B(x0,x1) AND (EVENTUALLY [1,7] A(x0,x1))");
+        assert!(eventually.contains("Eventually(A(x0,x1))") && !eventually.contains("Until"), "{eventually}");
+        let aggregation = plan("z <- CNT x0; x1 (A(x0,x1))");
+        assert!(aggregation.starts_with("Aggregation(z <- Cnt x0; x1, A(x0,x1)"), "{aggregation}");
+        let mut options = OperatorOptions::new();
+        options.set_merged_connectives(true);
+        let merged = route_merged(
+            optimize_evaluation_plan(generate_evaluation_plan(&parse_formula("B(x0,x1) AND (ONCE [0,7] A(x0,x1))"))),
+            &options,
+        )
+        .to_string();
+        assert!(merged.starts_with("TemporalConnectiveJoin(") && merged.contains("A(x0,x1)"), "{merged}");
     }
 }
