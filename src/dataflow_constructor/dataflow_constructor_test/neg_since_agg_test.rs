@@ -4,8 +4,9 @@
 //! timestamps, gaps), under every feed order, settled time point by time point
 //! or watermarked, and worker count, against the plain plan in order at one
 //! worker; and with time points whose timestamps come late (their facts in
-//! place, their timestamps after the time points above them), against the
-//! same reference, in both plans.
+//! place, their timestamps after the time points above them), in order and
+//! settled time point by time point, where the time points above a late one
+//! settle while it waits, against the same reference, in both plans.
 #[cfg(test)]
 mod tests {
     use super::super::neg_since_harness::{run, trace, Feed, Late};
@@ -98,17 +99,19 @@ mod tests {
                     }
                 }
                 if !ts_is_tp {
-                    let feed = Feed::LateTimestamps(Late::Drawn(seed));
-                    for workers in [1, 2] {
-                        for fused in [false, true] {
-                            let got = run(policy, &rounds, workers, feed, fused, false);
-                            assert_eq!(
-                                reference,
-                                got,
-                                "`{policy}`, seed {seed}, {workers} worker(s), {feed:?}, fused {fused}: misses {:?}, adds {:?}",
-                                reference.difference(&got).collect::<Vec<_>>(),
-                                got.difference(&reference).collect::<Vec<_>>()
-                            );
+                    let late = Late::Drawn(seed);
+                    for feed in [Feed::LateTimestamps(late), Feed::LateTimestampsElapsed(late, seed * 11)] {
+                        for workers in [1, 2] {
+                            for fused in [false, true] {
+                                let got = run(policy, &rounds, workers, feed, fused, false);
+                                assert_eq!(
+                                    reference,
+                                    got,
+                                    "`{policy}`, seed {seed}, {workers} worker(s), {feed:?}, fused {fused}: misses {:?}, adds {:?}",
+                                    reference.difference(&got).collect::<Vec<_>>(),
+                                    got.difference(&reference).collect::<Vec<_>>()
+                                );
+                            }
                         }
                     }
                 }

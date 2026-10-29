@@ -98,15 +98,21 @@ mod tests {
     }
 
     /// Time points whose timestamps come late (their facts in place, their
-    /// timestamps after the time points above them), in order and with the
-    /// time points delayed: the lazy join and the plain plan, at one worker
-    /// and at two, give what the plain plan gives in order at one worker.
-    /// While such a time point waits for its timestamp, a bounded window
-    /// there is answered only once no nearer timestamp after it can still
-    /// come.
+    /// timestamps after the time points above them), in order, with the
+    /// time points delayed, and settled time point by time point in a random
+    /// order, where the time points above a late one settle while it waits:
+    /// the lazy join and the plain plan, at one worker and at two, give what
+    /// the plain plan gives in order at one worker. While such a time point
+    /// waits for its timestamp, a bounded window there is answered only once
+    /// no nearer timestamp after it can still come.
     fn check_late_timestamps(policy: &str, rounds: &[Round], seed: u64, reference: &Verdicts) {
         let late = Late::Drawn(seed);
-        for feed in [Feed::LateTimestamps(late), Feed::LateTimestampsShuffled(late, seed * 7), Feed::LateTimestampsShuffled(late, seed * 13)] {
+        for feed in [
+            Feed::LateTimestamps(late),
+            Feed::LateTimestampsShuffled(late, seed * 7),
+            Feed::LateTimestampsShuffled(late, seed * 13),
+            Feed::LateTimestampsElapsed(late, seed * 11),
+        ] {
             for workers in [1, 2] {
                 for lazy in [false, true] {
                     let got = run(policy, rounds, workers, feed, lazy, false);

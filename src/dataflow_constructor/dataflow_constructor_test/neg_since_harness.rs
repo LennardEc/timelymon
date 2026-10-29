@@ -48,16 +48,22 @@ pub(super) enum Feed {
     /// round, in the order of their time points: each such time point stays
     /// live on the time input, its facts in, while the time points above it
     /// stream through, and in the meantime it only lies between its
-    /// neighbours' timestamps.
+    /// neighbours' timestamps. The time input's frontier stays at the first
+    /// late time point, so none above it settles before the late timestamps
+    /// come; `LateTimestampsElapsed` settles them.
     LateTimestamps(Late),
     /// The rounds of `LateTimestamps(late)`, each delayed by up to three
     /// places (the seed), each input's frontier at its lowest time point not
     /// yet delivered: a time point with a timestamp can arrive after a later
     /// one, so the nearest timestamp delivered after a time point without one
-    /// need not be its neighbour's yet.
+    /// need not be its neighbour's yet. As in `LateTimestamps`, the time
+    /// input holds every time point from the first late one on until the
+    /// late timestamps come.
     LateTimestampsShuffled(Late, u64),
     /// The rounds of `LateTimestamps(late)` in a random order (the seed), each
-    /// input settling exactly the time points it has received, as `Elapsed`.
+    /// input settling exactly the time points it has received, as `Elapsed`:
+    /// a late time point stays live on the time input while the time points
+    /// above it settle.
     LateTimestampsElapsed(Late, u64),
 }
 

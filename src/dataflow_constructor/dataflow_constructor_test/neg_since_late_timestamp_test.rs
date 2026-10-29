@@ -1,6 +1,9 @@
 //! The plain negated SINCE on traces where some time points get their
 //! timestamps late: their facts come in place, their timestamps after the
-//! time points above them have settled. Meanwhile a bounded window's verdict
+//! time points above them have been delivered, and settled where the feed
+//! settles time point by time point (`LateTimestampsElapsed`; the other late
+//! feeds hold the time input at the first late time point until the late
+//! timestamps come). Meanwhile a bounded window's verdict
 //! at such a time point holds only if it holds for every timestamp the time
 //! point can still have, which the next time point with one bounds. Every
 //! verdict goes out under a capability that covers its time point (`run`
