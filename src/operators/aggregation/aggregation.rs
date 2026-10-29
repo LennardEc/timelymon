@@ -3,6 +3,7 @@ use timely::dataflow::{operators::Operator};
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::generic::FrontierNotificator;
 use timely::dataflow::operators::{Capability, Exchange, InputCapability};
+use timely::order::PartialOrder as _;
 use timely::progress::frontier::MutableAntichain;
 use timely::progress::Timestamp;
 use crate::core::projection::{OutOfRange, Projection};
@@ -157,6 +158,16 @@ impl HeldTimeMessages {
         self.pieces.range(from..=range.hi).map(|(&lo, cap)| (lo, cap))
     }
 
+    /// Whether one held piece holds the stamp `time`, that is, covers all of
+    /// its time points. Pieces are disjoint, so only the last one starting at
+    /// or below the stamp's first time point can.
+    fn holds(&self, time: &TDataTime) -> bool {
+        let Some((lo, _)) = time.bounds() else {
+            return false;
+        };
+        self.pieces.range(..=lo).next_back().is_some_and(|(_, cap)| cap.time().less_equal(time))
+    }
+
     /// Sends `aggregates`, which lie inside the released `runs`, under the
     /// pieces that hold their time points, then cuts `runs` out of the pieces.
     /// One batch per piece, in increasing order, stamped with the span of its
@@ -264,6 +275,15 @@ struct TraceRelease {
     /// released keeps the progress tracker reading one element there: the
     /// time messages' time points are incomparable, and read on their own,
     /// every change to one of them costs the tracker a pass over all of them.
+    ///
+    /// A stamp that a held piece holds already is not held again: every
+    /// activation sorts all pending stamps, and the progress tracker keeps
+    /// each one, so one stamp per time point under a time message that names
+    /// a range costs every step a pass over all of them. The piece holds the
+    /// stamp for as long as the operand's hold would: a piece is cut only
+    /// where a run is released, and once a time point of the stamp is
+    /// released, neither input can still deliver at the stamp, so its hold
+    /// would end in that activation too.
     operand: FrontierNotificator<TDataTime>,
     /// The time and the data frontiers, read once per activation.
     view: SettledView,
@@ -289,9 +309,12 @@ impl TraceRelease {
         }
     }
 
-    /// An operand message: held at its stamp (see `operand`).
+    /// An operand message: held at its stamp, unless a held piece holds it
+    /// already (see `operand`).
     fn hold_operand(&mut self, time: &InputCapability<TDataTime>) {
-        self.operand.notify_at(time.retain(0));
+        if !self.held.holds(time.time()) {
+            self.operand.notify_at(time.retain(0));
+        }
     }
 
     /// Releases from `state` the runs both inputs settled in the trace that

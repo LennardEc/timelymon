@@ -397,6 +397,33 @@ fn tp_eq_ts_binary_aggregation_over_a_held_back_operand_scales() {
     assert_eq!(merged_ranges(&stdout).into_iter().collect::<Vec<_>>(), expected, "`{policy}`");
 }
 
+/// A count over facts that fill in a stretch below a fact far ahead: facts at
+/// 0 and at 20,000, then one at each time point in between, one per step. The
+/// fact at 20,000 names the time points in between in one time message, which
+/// the aggregation holds as one piece until the input ends, and each
+/// operand's message lies inside that piece. The piece holds those stamps
+/// already; holding each of them again cost every step a pass over all the
+/// stamps held so far (5,000 time points: 1.9e10 instructions against 1.9e8).
+/// The count is 1 at every time point, grouped and ungrouped.
+#[test]
+fn tp_eq_ts_binary_aggregation_below_a_fact_far_ahead_scales() {
+    const N: usize = 20_000;
+    let fact = |tp: usize| format!("C, tp={tp}, ts={tp}, x0=0, x1=0\n");
+    let mut input = fact(0) + &fact(N);
+    for tp in 1..N {
+        input.push_str(&fact(tp));
+    }
+    // A debug build runs every operator's checks and takes many times longer.
+    let seconds = if cfg!(debug_assertions) { "600" } else { "10" };
+    for (policy, valuation) in [("c <- CNT x0; x1 C(x0,x1)", "(1,0)"), ("c <- CNT x0 C(x0,x0)", "(1)")] {
+        let (code, stdout, total) = capped_with(policy, &input, "1", "1", seconds, &["--tp-eq-ts"]);
+        assert_eq!(code, Some(0), "`{policy}`: exit code (124 is the time limit, {seconds} s; 123 the memory limit)");
+        assert!(total < 256, "`{policy}`: {total} MB");
+        let expected = vec![(valuation.to_string(), vec![(0, N)])];
+        assert_eq!(merged_ranges(&stdout).into_iter().collect::<Vec<_>>(), expected, "`{policy}`");
+    }
+}
+
 /// `-m 0` under the flag prints every verdict of the trace with its time
 /// point, also at an empty time point.
 #[test]
