@@ -431,11 +431,11 @@ impl TemporalSatisfactionSequence for BetaSatisfactionAInf {
     }
 
     fn join_wrapper(self: &mut Self, ranges: &Vec<TransmissionRange>) -> Vec<TransmissionRange> {
-        // Guard the uninitialized state: PastSatAInf::new starts at (0, 0), so
-        // an entry with no completed satisfaction read as a phantom
-        // satisfaction at tp 0 (uniform with BetaSatisfactionAInf in
-        // future_ops, which already guards on `initialized`).
-        let mut casted_data = if self.initialized {
+        // Only a placed window answers a probe: `initialized` says a beta is
+        // stored, `satisfactions.init` that its window is placed. A beta whose
+        // window still waits for a timestamp keeps the placeholder (0, 0),
+        // which would read as a satisfaction at time point 0.
+        let mut casted_data = if self.initialized && self.satisfactions.init {
             vec![if self.satisfactions.lowest != self.satisfactions.highest {
                 Intervals::Interval(self.satisfactions.lowest, self.satisfactions.highest)
             } else {
@@ -638,6 +638,34 @@ mod merged_past_join_wrapper_tests {
         let mut seq = init_once_merged_connectives(TimeInterval::new(2, TS::INFINITY));
         let res = seq.join_wrapper(&vec![TransmissionRange::Multiple(0, 5)]);
         assert!(res.is_empty());
+    }
+
+    // A stored ONCE[a,*) beta whose window is not placed yet satisfies no
+    // time point: beta at 5 with no timestamp at or after 5 must not match a
+    // probe at 0. Once the timestamps arrive, the window opens at the first
+    // time point whose timestamp is at least 2 above the beta's, here 7.
+    #[test]
+    fn once_a_inf_beta_without_placed_window_probes_empty() {
+        use crate::operators::data_structures::observation_sequence::TimeSeq;
+
+        let mut obs = ObservationSequence::init();
+        for i in 0..=4 {
+            obs.insert(i, i);
+        }
+        let mut seq = init_once_merged_connectives(TimeInterval::new(2, TS::INFINITY));
+        seq.setting_max_tp(5);
+        let placed = seq.insert_into(vec![TransmissionRange::Multiple(5, 5)], &mut obs);
+        assert!(placed.is_empty(), "the window of beta 5 has no timestamp yet, got {:?}", placed);
+        let res = seq.join_wrapper(&vec![TransmissionRange::Multiple(0, 0)]);
+        assert!(res.is_empty(), "beta 5 cannot satisfy time point 0, got {:?}", res);
+
+        for i in 5..=8 {
+            obs.insert(i, i);
+        }
+        let placed = seq.update_time(&mut obs, 0..9);
+        assert!(!placed.is_empty(), "the window of beta 5 is placed now");
+        assert!(seq.join_wrapper(&vec![TransmissionRange::Multiple(0, 6)]).is_empty());
+        assert!(!seq.join_wrapper(&vec![TransmissionRange::Multiple(7, 7)]).is_empty());
     }
 
     // Regression for the delay-mode missing-verdict bug (tp 118 / key (7,8)
