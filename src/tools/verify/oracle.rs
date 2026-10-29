@@ -1,7 +1,8 @@
-//! The VeriMon oracle (moved from `src/bin/verify.rs`). A trace may leave
-//! time points without a timestamp, and a monitor must then emit exactly what
-//! holds for every timestamp they can still get. VeriMon needs a timestamp on
-//! every time point, so it runs once per [`Completion`] of the trace (each
+//! The VeriMon oracle (moved from `src/bin/verify.rs`). A trace outside the
+//! timestamp contract may leave time points without a timestamp, and a
+//! monitor must then emit exactly what holds for every timestamp they can
+//! still get; a trace in contract has one completion. VeriMon needs a
+//! timestamp on every time point, so it runs once per [`Completion`] of the trace (each
 //! such time point given one timestamp its neighbours allow, all
 //! combinations, see [`Completions`]), every run cached on disk by
 //! (MonPoly formula, signature, trace, completion); the expected verdicts are

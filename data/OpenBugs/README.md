@@ -773,7 +773,9 @@ Note (2026-10-17), for the repros of Findings 16, 18, 19 and 19b below: they giv
 their timestamps with `>ELAPSED tp @ ts<` claims at tps that no fact line names. A claim carries
 no timestamp any more and the monitor stops at that spelling with an error; written as
 `>ELAPSED tp<` those tps have no timestamp, so the repros are kept as recorded and no longer
-reproduce as stated.
+reproduce as stated. Under the timestamp contract (2026-10-21) every time point, data-empty ones
+included, gets its timestamp before it is settled, so these repros are outside it; the source
+counts such time points and warns at the end of the input.
 
 ## Findings 16-18 (FIXED 2026-07-25): three prefix-free neg-operator defects
 Found by the new randomized identity soak `tools/pf_identity_soak.py`, which
@@ -1015,3 +1017,8 @@ CHEAP MITIGATION WORTH DOING FIRST, independent of that choice: `contig_ts` is u
 position is dated. Replacing the contiguous scalar with a per-position query, or advancing
 `contig_ts` past tps that are known SETTLED-and-empty, restores GC without touching semantics.
 Add a regression check on the bounded-state harness with an empty time-point in the fixture.
+
+Note (2026-10-21): the timestamp contract is the second fix option above. Every time point,
+empty ones included, gets its timestamp before it is settled (a timestamp line `tp=x, ts=y`
+gives an empty one its timestamp); a time point that never gets one is input outside the
+contract, which the source counts and warns about at the end of the input.

@@ -521,8 +521,8 @@ pub enum ParserReturn {
     /// `>ELAPSED tp<`: time point `tp` is COMPLETE, independent of any
     /// prefix. The gap-carrying counterpart of a watermark: a watermark
     /// settles a prefix, an elapse settles one point. It gives no timestamp:
-    /// a time point's timestamp comes only from its fact lines, and a settled
-    /// time point may have none.
+    /// a time point's timestamp comes from its fact lines or a timestamp line,
+    /// which under the timestamp contract come before the claim.
     Elapsed(usize),
     /// A line in a spelling the parser recognises but no longer accepts, with
     /// the reason: `>ELAPSED tp @ ts<` ([`ELAPSED_WITH_TIMESTAMP`]). A run

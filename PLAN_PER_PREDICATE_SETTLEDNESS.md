@@ -341,7 +341,9 @@ THREE RISKS THE DEMOS DO NOT COVER (adversary pass, the first two need design an
    query-cost table (3.1x @64 .. 503x @131k) measured QUERIES only; rebuild cost is additional.
    MITIGATION MUST BE DESIGNED IN: an island-count cap with hull-coalescing degradation to floor
    fidelity (coalescing adjacent live intervals loses precision but never soundness).
-2. SETTLED-BUT-UNDATED BECOMES THE NORMAL STATE. Verified: the source feeds ts only for a
+2. SETTLED-BUT-UNDATED BECOMES THE NORMAL STATE. (Superseded 2026-10-21 by the timestamp
+   contract: every time point gets its timestamp before it is settled, so a settled time point
+   has its timestamp; only a live one can lack it.) Verified: the source feeds ts only for a
    fact's own tp and for an ELAPSED range's two ENDPOINTS (since 2026-10-17 only for a fact's
    own tp: a claim gives no timestamp); interior tps of every elapsed range
    are settled undated by construction. The neg ops pin on an unknown witness ts

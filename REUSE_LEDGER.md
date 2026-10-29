@@ -186,6 +186,9 @@ BAND RULE ANSWERED: a verdict at an undated tp is emitted iff it holds for every
 the band admits; this became self-contained because under the interval order the TIME input
 also holds per-island capabilities, so dating-finality is a gap in the dating frontier.
 Run: `settled_poc --once --islands [--log <fixture>]`.
+(Note 2026-10-21: under the timestamp contract no time point is settled before its timestamp,
+so the time points this measurement settles without a timestamp are input outside it. The band
+rule still gives verdicts early at live time points whose timestamp has not arrived yet.)
 
 **3. Composition through a chain. DONE (a580dd9b).**
 

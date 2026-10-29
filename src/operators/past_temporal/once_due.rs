@@ -9,8 +9,8 @@
 //! verdict once it is gone), one below can still send a beta that reaches its
 //! positions (the same verdict twice). The key's due window holds every such
 //! time point, and both of its ends are closed by a DATED time point beyond the
-//! run's reach. A time point that is settled without a date (by a WATERMARK, or
-//! a line without a timestamp) closes nothing: its timestamp is still open.
+//! run's reach. A time point without a timestamp closes nothing: its timestamp
+//! is still open, and under the timestamp contract it is still live.
 //! - UP, one hop: to the first time point dated past the reach of the beta that
 //!   decides the run (its timestamp plus b). Every position below it can still
 //!   read the beta, and the rule needs that dated time point to see the beta

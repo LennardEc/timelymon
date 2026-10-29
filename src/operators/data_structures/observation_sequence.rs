@@ -2307,11 +2307,13 @@ impl TimeSeq for ObservationSequence {
         }
         // Scan of the leading run of segments at or below the bound, over the
         // global view: known time points with a timestamp at most `frontier_ts`,
-        // and unknown stretches (time points that never got a timestamp) whose
-        // upper bound, their next known neighbour's timestamp, is at most it.
-        // Such a stretch lies below the watermark, so no timestamp can arrive
-        // for it any more; stopping at it would end every later prune. The
-        // highest tp of the last matched segment is captured during the scan.
+        // and unknown stretches (time points that never got a timestamp, which
+        // only input outside the timestamp contract leaves below the bound)
+        // whose upper bound, their next known neighbour's timestamp, is at most
+        // it. Such a stretch lies below the watermark, so no timestamp can
+        // arrive for it any more; stopping at it would end every later prune.
+        // The highest tp of the last matched segment is captured during the
+        // scan.
         let mut index: Option<(usize, usize)> = None;
         self.ensure_view();
         {

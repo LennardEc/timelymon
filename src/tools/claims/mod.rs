@@ -26,8 +26,11 @@
 //! Claims are emitted as `>ELAPSED <tp><` (consumed by the per-time-point
 //! branches) and/or rebuilt into the contiguous settled prefix as
 //! `>WATERMARK <tp><`, where a watermark w settles every tp < w (the capability
-//! downgrade of the development branch). A claim gives no timestamp: a claimed
-//! time point without events stays without one. The decorated spelling is
+//! downgrade of the development branch). A claim gives no timestamp, and the
+//! timestamp contract asks for one before the claim: a time point without
+//! events needs a line of its own (a timestamp line `tp=x, ts=y`) or
+//! `--tp-eq-ts`, or the monitor's source counts it as settled without a
+//! timestamp. The decorated spelling is
 //! MonitoringFace's; tools that still write or need `>ELAPSED <tp> @ <ts><`
 //! (ooomon among them) do not read these claims. Excluded ranges are never
 //! claimed, so the watermark rebuild stops at the first one by design.

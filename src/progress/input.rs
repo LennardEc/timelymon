@@ -157,11 +157,11 @@ impl InputFeeder {
     /// A timestamp a line carries for `tp`: given to `tp` if it is the first
     /// and `tp` has not elapsed, and checked by the guard's ts-monotonicity
     /// check (see `SourceGuard`) whenever `tp` has a timestamp afterwards. A
-    /// time point that elapsed without one keeps none, so the guard does not
-    /// record this timestamp either: later timestamps are not measured
-    /// against one the dataflow never received. The check is idempotent per
-    /// tp, so it also covers timestamps a warm-up pre-fed. Returns whether
-    /// the timestamp was given.
+    /// timestamp for a time point that has elapsed comes late, outside the
+    /// timestamp contract: it is not given, so the guard does not record it
+    /// either, and later timestamps are not measured against one the dataflow
+    /// never received. The check is idempotent per tp, so it also covers
+    /// timestamps a warm-up pre-fed. Returns whether the timestamp was given.
     fn give_and_check_timestamp(&mut self, tp: usize, ts: usize) -> bool {
         let given = self.give_timestamp_if_new(tp, ts);
         if self.timestamps.contains_key(&tp) {

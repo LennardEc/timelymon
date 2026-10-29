@@ -60,10 +60,11 @@
 //!   again as it has gone unchanged, so a key whose state keeps living is
 //!   visited a logarithmic number of times.
 //!
-//! A time point can be settled on the time input without a timestamp: only a
-//! fact line carries one (and a fact line may carry none), while a watermark
-//! or an ELAPSED claim settles time points and gives none. Such a time point
-//! lies inside windows and never certifies one: `start_by_ts`, `finish_by_ts`,
+//! A fact line or a timestamp line gives a time point its timestamp; a
+//! watermark or an ELAPSED claim gives none. Under the timestamp contract
+//! every time point has its timestamp before it is settled, so one without a
+//! timestamp is live: its facts can come first. Such a time point lies inside
+//! windows and never certifies one: `start_by_ts`, `finish_by_ts`,
 //! `start_by_tp` and `finish_by_tp` answer with time points that have a
 //! timestamp only. The tp = ts sequence gives every time point its timestamp
 //! by the promise, the time model the operators evaluate under.
@@ -229,9 +230,10 @@ enum Filing {
 
 /// The end of a window that reaches timestamp `ts`: the last time point that
 /// can carry a timestamp at most `ts`, the one before the first time point
-/// DATED past it (its certificate). Undated time points, settled or not, can
-/// carry `ts` and lie inside. Unknown while none is dated past it; it can
-/// become known once a timestamp above `ts` is dated, which is the wake value.
+/// DATED past it (its certificate). Time points without a timestamp, live
+/// under the timestamp contract, can carry `ts` and lie inside. Unknown while
+/// no time point has a timestamp past it; it can become known once a
+/// timestamp above `ts` arrives, which is the wake value.
 pub(crate) fn finish_by_ts(obs_seq: &mut ObservationSequence, ts: usize) -> Finish {
     match obs_seq.associated_lower_bound_ts(ts + 1) {
         InfinityIntervalsReturn::Literal(tp) => Finish::At(tp.saturating_sub(1)),
@@ -255,11 +257,11 @@ pub(crate) fn start_by_ts(obs_seq: &mut ObservationSequence, ts: usize) -> usize
 
 /// The end of a window whose last time point is `tp` itself, with nothing
 /// above it in reach (a past pending output): `tp` when it is dated, else the
-/// time point before the first one dated above it. An undated time point's
-/// timestamp is bounded only by the dates around it, and a date above it can
-/// still narrow it after it has settled. Unknown while nothing above it is
-/// dated; any date there carries at least the last timestamp dated so far,
-/// which is the wake value.
+/// time point before the first one above it with a timestamp. The timestamp
+/// of a time point without one is bounded only by the timestamps around it,
+/// and one above it can still narrow it while the time point is live.
+/// Unknown while no time point above it has a timestamp; any timestamp there
+/// is at least the last one known so far, which is the wake value.
 pub(crate) fn finish_by_tp(obs_seq: &ObservationSequence, tp: usize) -> Finish {
     match obs_seq.interval_at(tp) {
         InfinityIntervals::Literal(t, _) if t == tp => Finish::At(tp),

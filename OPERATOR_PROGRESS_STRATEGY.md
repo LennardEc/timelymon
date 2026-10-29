@@ -3540,7 +3540,9 @@ A, tp=5 ; >ELAPSED 5<      ->  (9,9): Time point(s) 5   and   SETTLED: Time poin
 ```
 (Recorded with claims that still carried a timestamp, `>ELAPSED tp @ ts<`, which also gave tps 4
 and 5 theirs. Since 2026-10-17 a claim carries none and tps 4 and 5 stay without one; rerun with
-the claims above, the output is the same line for line: `A AND NOT B` reads no timestamp.)
+the claims above, the output is the same line for line: `A AND NOT B` reads no timestamp. Under
+the timestamp contract of 2026-10-21 that input is outside it: every time point, 4 and 5
+included, gets its timestamp before it is settled.)
 
 Scope, stated honestly: this is the ROOT formula's advancement -- the observable one the output
 stream carries -- not the formalisation's per-subformula `S`, which would need a probe per operator

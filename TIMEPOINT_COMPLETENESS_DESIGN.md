@@ -85,16 +85,21 @@ Semantics of `ELAPSED x`:
 1. `D_x` is final: no fact for tp x will ever arrive (SourceGuard drops + warns,
    like today's below-watermark facts, main.rs:939).
 2. The marker carries no timestamp (decided 2026-10-17; the earlier spelling
-   `>ELAPSED x @ ts<` stops the run with an error). `tau_x` comes only from a
-   fact line of x that carries `ts=`, and a settled time point may stay
-   without one: a data-empty tp always does, so does a tp whose fact lines
-   carry no `ts=`, and so does a tp whose facts arrive after its marker (they
-   are dropped). Settledness of i finalizes D_i; an unknown tau_i stays
-   bounded by the timestamps of its neighbours (monotonicity).
+   `>ELAPSED x @ ts<` stops the run with an error). `tau_x` comes from a line
+   of x: a fact line that carries `ts=`, or a timestamp line `tp=x, ts=y`,
+   which names a data-empty tp. The timestamp contract (2026-10-21): every
+   time point gets its timestamp before a marker, a WATERMARK or the end of
+   the input settles it, data-empty ones included; its facts may come first
+   without `ts=`. So a settled time point has its timestamp. Settledness of i
+   finalizes D_i; while i is live and tau_i unknown, tau_i stays bounded by
+   the timestamps of its neighbours (monotonicity). Facts after the marker
+   are late and dropped. The source counts a time point settled without a
+   timestamp, input outside the contract, and warns at the end of the input;
+   it does not refuse it.
 3. A range marker `ELAPSED a..b` would finalize every index in [a,b] (empty
-   relations). It gives no timestamps either, so it settles a gap without
-   giving the gap's time points timestamps (§3.2). The monitor reads only the
-   one-index form `>ELAPSED x<`.
+   relations). It gives no timestamps either: under the contract each time
+   point of the range has its timestamp from a line before the marker
+   (§3.2). The monitor reads only the one-index form `>ELAPSED x<`.
 
 ### 3.2 The gap problem (C3, the one real protocol blocker)
 
@@ -108,10 +113,11 @@ implicitly closes gaps for CAPABILITY purposes but never resolves their ts, so
 sparse logs already under-progress (the fuzzers densify traces for exactly this
 reason). The elapse protocol must therefore cover EVERY index inside any window
 it wants to close, including data-empty ones. Settling an index does not give
-it a timestamp: a gap tp without a fact line carrying `ts=` stays without one,
-bounded by its neighbours' timestamps (rule 2). It lies inside the windows
-that can reach it and never closes one; a window closes on a timestamp beyond
-it.
+it a timestamp; under the timestamp contract a line gives a gap tp its
+timestamp before it settles (a timestamp line, when it has no facts). Until
+then it is live and bounded by its neighbours' timestamps (rule 2): it lies
+inside the windows that can reach it and never closes one; a window closes on
+a timestamp beyond it.
 
 ### 3.3 SourceGuard and capabilities
 
@@ -139,7 +145,7 @@ announces downstream. These are the runtime images of the proven combinators.
 | **AntiJoin** | alpha tuple at x releasable iff **x in E(rhs)** (absence certain at x alone); full verdict set at x needs x in E(lhs) too | E(lhs) intersect E(rhs) |
 | Since[a,b] at x | x in E(time) and window(x) = {y : ts(y) in [ts(x)-b, ts(x)-a]} plus continuity range contained in E(alpha); positive verdicts stream eagerly (already frontier-free), only SETTLEDNESS needs the window | { x : window(x) subset E(alpha), x in E(time), endpoints resolved } |
 | Once | unary Since: same with no alpha continuity | window containment |
-| Until / Eventually [a,b] at x | future window {y : ts(y) in [ts(x)+a, ts(x)+b]} contained in E(rhs)/E(data), PLUS window closure: some resolved ts > ts(x)+b (an elapse gives no timestamp, so the window's last index elapsing does not close it) | window containment |
+| Until / Eventually [a,b] at x | future window {y : ts(y) in [ts(x)+a, ts(x)+b]} contained in E(rhs)/E(data), PLUS window closure: some resolved ts > ts(x)+b (an elapse gives no timestamp, and the window's last index elapsing does not close it: closure needs a timestamp beyond the window) | window containment |
 | NegSince / NegUntil | same windows as the positive twins (the Isabelle settled sets reuse since/until_settled verbatim); absence at x needs alpha-side window containment where today the raw lhs frontier gates compute_sats (past_operators.rs:3108, future_operators.rs:2505) | window containment |
 | Prev / Next | {x-1} / {x+1} elapsed + ts resolved | shift of E_in |
 | Aggregations | window containment per group; release gate becomes per-x membership instead of `min(frontiers)-1` (NotificatorWithMemory::highest_tp) | window containment |
