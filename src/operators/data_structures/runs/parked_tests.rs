@@ -399,13 +399,17 @@ mod bounded {
     };
     use crate::operators::data_structures::overlap_free_sequences::types::PastSatA;
     use crate::operators::data_structures::runs::legacy_parked::{eventually_a_b, generic, once_a_b};
+    use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleaner::TemporalStateCleanerSpecial;
     use crate::core::run::Run;
     use crate::operators::data_structures::runs::parked::{one_by_one, Parked, Probe};
     use crate::operators::data_structures::runs::record::Band;
+    use crate::operators::data_structures::types::CleanUp;
     use crate::operators::future_temporal::future_shared_functionalities::{
-        eventually_message_selector, eventually_relevant_range_a_b,
+        eventually_message_selector, eventually_relevant_range_a_b, eventually_relevant_range_a_b_special,
     };
-    use crate::operators::past_temporal::past_shared_functionalities::{once_message_selector, once_relevant_range_a_b};
+    use crate::operators::past_temporal::past_shared_functionalities::{
+        once_message_selector, once_relevant_range_a_b, once_relevant_range_a_b_special,
+    };
     use crate::operators::temporal_shared_functions::with_undated_neighbours;
     use crate::progress::time_message::TimeMessage;
     use crate::timeunits::{TimeInterval, TS};
@@ -702,13 +706,36 @@ mod bounded {
         }
     }
 
-    /// The operator's band for the time message of `tp`'s timestamp `ts`
-    /// (`once_message_selector`, `eventually_message_selector`).
-    fn message_band(family: Family, tp: usize, ts: usize, interval: TimeInterval, obs: &mut ObservationSequence) -> Option<Range<usize>> {
-        let m = TimeMessage::point(tp, ts);
-        match family {
-            Family::Once => once_message_selector(&m, interval, obs),
-            Family::Eventually => eventually_message_selector(&m, interval, obs),
+    /// The two callers that drive a key of ONCE or EVENTUALLY [a, b]: the
+    /// operator, and the merged connectives. These sweep a time message with
+    /// the window query of the time point alone and widen its range to no
+    /// neighbour (`init_relevant_range_connective` gives them
+    /// `once_relevant_range_a_b_special` and
+    /// `eventually_relevant_range_a_b_special`), and clean through the
+    /// statistics trigger (`clean_up`) where the operator cleans by its due
+    /// windows (`clean_below`); both apply the same clean-up rule.
+    #[derive(Clone, Copy, Debug)]
+    enum Caller {
+        Operator,
+        Merged,
+    }
+
+    /// The band `caller` sweeps for the time message of `tp`'s timestamp `ts`
+    /// (`once_message_selector`, `eventually_message_selector` for the
+    /// operator).
+    fn message_band(
+        family: Family,
+        caller: Caller,
+        tp: usize,
+        ts: usize,
+        interval: TimeInterval,
+        obs: &mut ObservationSequence,
+    ) -> Option<Range<usize>> {
+        match (caller, family) {
+            (Caller::Operator, Family::Once) => once_message_selector(&TimeMessage::point(tp, ts), interval, obs),
+            (Caller::Operator, Family::Eventually) => eventually_message_selector(&TimeMessage::point(tp, ts), interval, obs),
+            (Caller::Merged, Family::Once) => once_relevant_range_a_b_special(ts, interval, obs, tp),
+            (Caller::Merged, Family::Eventually) => eventually_relevant_range_a_b_special(ts, interval, obs, tp),
         }
     }
 
@@ -718,29 +745,35 @@ mod bounded {
     /// window query never leaves the selector without a range: it falls back
     /// to a range when no time point has a timestamp in the window
     /// (`relevant_range_since_a_b` from 0 to the time point,
-    /// `eventually_relevant_range_a_b` the time point itself), and
-    /// `with_undated_neighbours` widens it to the time point. So the band of
-    /// every timestamp holds its own time point. Under the timestamp contract
-    /// this is what lets the clean-up rule take off a run once its window has
-    /// settled: no time point whose timestamp can place a parked beta onto the
-    /// run's positions is left there, and each one's sweep left nothing
-    /// placeable parked. Every script over time points 0..=3 in which each
-    /// time point gets its timestamp and at most two hold a beta, in every
-    /// order (data before its timestamp included): after every timestamp the
-    /// band holds the time point, and after the sweep no parked beta can be
-    /// placed. The scripts include a beta whose own timestamp arrives where no
-    /// time point has a timestamp in the window it reaches, and that
-    /// timestamp places it.
+    /// `eventually_relevant_range_a_b` the time point itself), and a range
+    /// the query found is stretched to the time point (`build_range`). The
+    /// operator's sweep widens it further, to the time point and its
+    /// neighbours without a timestamp (`with_undated_neighbours`); the merged
+    /// connectives' sweep keeps it, so its range can end at the time point
+    /// (`0..tp`). A key reads a band with both ends (`Parked::band`), so under
+    /// both callers the band of every timestamp holds its own time point. Under
+    /// the timestamp contract this is what lets the clean-up rule take off a
+    /// run once its window has settled: no time point whose timestamp can
+    /// place a parked beta onto the run's positions is left there, and each
+    /// one's sweep left nothing placeable parked. Every script over time
+    /// points 0..=3 in which each time point gets its timestamp and at most
+    /// two hold a beta, in every order (data before its timestamp included),
+    /// under both callers: after every timestamp the band holds the time point,
+    /// and after the sweep no parked beta can be placed. The scripts include a
+    /// beta whose own timestamp arrives where no time point has a timestamp in
+    /// the window it reaches, and that timestamp places it.
     #[test]
     fn a_time_points_own_timestamp_sweeps_its_parked_beta() {
-        let settings: [(&[usize], TimeInterval); 4] = [
+        let settings: [(&[usize], TimeInterval); 5] = [
             (&[0, 1, 4, 5], TimeInterval::new(1, TS::new(2))),
             (&[0, 3, 4, 8], TimeInterval::new(1, TS::new(1))),
             (&[2, 2, 6, 7], TimeInterval::new(2, TS::new(3))),
             (&[0, 3, 4, 8], TimeInterval::new(2, TS::new(3))),
+            (&[0, 1, 2, 4], TimeInterval::new(1, TS::new(3))),
         ];
         let tps = 4usize;
-        for family in [Family::Once, Family::Eventually] {
+        let callers = [Caller::Operator, Caller::Merged];
+        for (caller, family) in callers.into_iter().flat_map(|caller| [(caller, Family::Once), (caller, Family::Eventually)]) {
             let (mut scripts, mut own_without_window) = (0usize, 0usize);
             for betas in 0u32..(1 << tps) {
                 if betas.count_ones() > 2 || (family == Family::Eventually && betas & 1 != 0) {
@@ -761,9 +794,9 @@ mod bounded {
                                     let parked_here = live.parked().contains(&tp);
                                     obs.insert(tp, ts[tp]);
                                     let reaches_none = window_holds_no_timestamp(family, ts[tp], interval, &mut obs);
-                                    let band = message_band(family, tp, ts[tp], interval, &mut obs);
-                                    let Some(band) = band.filter(|band| band.contains(&tp)) else {
-                                        panic!("{family:?} {interval:?} ts={ts:?} {order:?} at {i}: no band holds {tp}");
+                                    let band = message_band(family, caller, tp, ts[tp], interval, &mut obs);
+                                    let Some(band) = band.filter(|band| band.start <= tp && tp <= band.end) else {
+                                        panic!("{caller:?} {family:?} {interval:?} ts={ts:?} {order:?} at {i}: no band holds {tp}");
                                     };
                                     let placed = !positions(live.update(&mut obs, band)).is_empty();
                                     own_without_window += (parked_here && reaches_none && placed) as usize;
@@ -775,7 +808,7 @@ mod bounded {
                             for tp in live.parked() {
                                 assert!(
                                     !matches!(live.probe(tp, &mut obs), Probe::Placed(_)),
-                                    "{family:?} {interval:?} ts={ts:?} {order:?} at {i}: {tp} stays parked but can be placed"
+                                    "{caller:?} {family:?} {interval:?} ts={ts:?} {order:?} at {i}: {tp} stays parked but can be placed"
                                 );
                             }
                         }
@@ -783,9 +816,52 @@ mod bounded {
                     }
                 });
             }
-            assert!(own_without_window > 0, "{family:?}: no script placed a beta by its own timestamp outside every window");
-            eprintln!("{family:?} [a,b]: {scripts} scripts, {own_without_window} own-timestamp placements outside every window");
+            assert!(own_without_window > 0, "{caller:?} {family:?}: no script placed a beta by its own timestamp outside every window");
+            eprintln!("{caller:?} {family:?} [a,b]: {scripts} scripts, {own_without_window} own-timestamp placements outside every window");
         }
+    }
+
+    /// ONCE [1,3] under the merged connectives' sweep, on timestamps 0, 1, 2,
+    /// 4, 6 and 20 at time points 0 to 5. The beta at 1 arrives before its
+    /// timestamp and parks; the beta at 2 places position 3. The timestamp of
+    /// 1 asks the window query, which finds time point 0 and stretches its
+    /// range to `0..1`: read with both ends, the band holds 1, and the sweep
+    /// places the beta at 1 onto positions 2 and 3, emitting only 2. The
+    /// clean-up at 4 then takes off the run (its last beta's window ends
+    /// below timestamp 6), and the sweep of 5's timestamp, which falls back
+    /// to `0..5`, finds nothing parked: no position comes twice, and the check
+    /// of the released betas against the settled runs stays silent.
+    #[test]
+    fn the_merged_sweep_places_a_parked_beta_by_its_own_timestamp() {
+        let interval = TimeInterval::new(1, TS::new(3));
+        let mut obs = ObservationSequence::init();
+        let mut key = OnceKey::new(interval);
+        let sweep = |key: &mut OnceKey, obs: &mut ObservationSequence, tp: usize, ts: usize| {
+            obs.insert(tp, ts);
+            let band = once_relevant_range_a_b_special(ts, interval, obs, tp).unwrap();
+            (band.clone(), positions(key.update(obs, band)))
+        };
+        let mut emitted = Vec::new();
+        sweep(&mut key, &mut obs, 0, 0);
+        sweep(&mut key, &mut obs, 3, 4);
+        assert!(positions(key.insert_beta(1, &mut obs)).is_empty());
+        assert_eq!(key.parked.members().map(|(tp, ())| tp).collect::<Vec<_>>(), [1]);
+        emitted.extend(sweep(&mut key, &mut obs, 2, 2).1);
+        emitted.extend(positions(key.insert_beta(2, &mut obs)));
+        assert_eq!(emitted, [3]);
+        let (band, placed) = sweep(&mut key, &mut obs, 1, 1);
+        assert_eq!(band, 0..1);
+        assert_eq!(placed, [2]);
+        assert!(key.parked.is_empty());
+        emitted.extend(placed);
+        sweep(&mut key, &mut obs, 4, 6);
+        let mut statistics = TemporalStateCleanerSpecial::init(0.0, 0.025);
+        assert_eq!(key.clean_up(4, &mut obs, &mut statistics), CleanUp::CleanUp);
+        let (band, placed) = sweep(&mut key, &mut obs, 5, 20);
+        assert_eq!(band, 0..5);
+        assert!(placed.is_empty());
+        emitted.sort_unstable();
+        assert_eq!(emitted, [2, 3]);
     }
 
     /// Whether no time point has a timestamp in the window the timestamp
