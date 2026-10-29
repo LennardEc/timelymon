@@ -231,10 +231,9 @@ impl BetaRecord for FutureSatA {
 
 /// The output fields of the four bounded run types, `lowest` and `highest`.
 macro_rules! impl_run_record {
-    ($t:ty, $direction:expr, $keeps_first:expr) => {
+    ($t:ty, $direction:expr) => {
         impl RunRecord for $t {
             const DIRECTION: Direction = $direction;
-            const KEEPS_FIRST_WITNESS: bool = $keeps_first;
             fn lowest_out(&self) -> usize {
                 self.lowest
             }
@@ -251,9 +250,7 @@ macro_rules! impl_run_record {
     };
 }
 
-impl_run_record!(PastSat0, Direction::Past, true);
-// The `[a, b]` clean-up rule raises a run's first beta to its last once the
-// first has left the window (past_once/overlap_free_sequence.rs, `clean_up_a_b`).
-impl_run_record!(PastSatA, Direction::Past, false);
-impl_run_record!(FutureSat0, Direction::Future, true);
-impl_run_record!(FutureSatA, Direction::Future, true);
+impl_run_record!(PastSat0, Direction::Past);
+impl_run_record!(PastSatA, Direction::Past);
+impl_run_record!(FutureSat0, Direction::Future);
+impl_run_record!(FutureSatA, Direction::Future);

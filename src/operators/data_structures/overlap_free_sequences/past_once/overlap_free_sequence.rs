@@ -73,8 +73,8 @@ pub trait OverlapFreeSequencesPast: Banded {
     fn clean_below(&mut self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> CleanUp;
     /// What the clean-up rule removes first, for its due window (bounded
     /// windows): `(reach, death)` of the earliest run. `death` is the time
-    /// point of the beta whose leaving the window lets the rule drop the run
-    /// (or cut it back); `reach` is the run's first position, which a late
+    /// point of the beta whose leaving the window lets the rule drop the run,
+    /// its last; `reach` is the run's first position, which a late
     /// beta from below extends by merging into the run. A key holding only
     /// parked betas gives its earliest one: placed, its positions start after
     /// it. `None` when nothing is stored, or nothing expires with time.
@@ -460,12 +460,11 @@ impl OverlapFreeSequencesPast for BetaSatisfactionA {
         self.checked(out)
     }
 
-    /// The rule cuts the first run back to its last beta once its first
-    /// beta, `lowest_tp`, has left the window, and drops it with the last.
-    /// A parked beta goes only once it is dead.
+    /// The rule drops the first run once its last beta, `highest_tp`, has
+    /// left the window. A parked beta goes only once it is dead.
     fn first_due(&self) -> Option<(usize, usize)> {
         match self.satisfactions.first() {
-            Some(run) => Some((run.lowest, run.lowest_tp)),
+            Some(run) => Some((run.lowest, run.highest_tp)),
             None => self.parked.first().map(|(p, ())| (p + 1, p)),
         }
     }
@@ -729,50 +728,23 @@ fn clean_up_a_b(
     let mut running_index = 0usize;
     let mut up_opt: Option<usize> = None;
     loop {
-        if let Some(beta) = betas.satisfactions.get_mut(running_index) {
-            if beta.lowest_tp > frontier_tp {
+        if let Some(beta) = betas.satisfactions.get(running_index) {
+            // A run goes once its last beta has left the window; every beta
+            // before it, the first one included, left it before. Until then
+            // the run stays as it is: the rule never moves its first beta.
+            // A last beta above the frontier is still in the window.
+            if beta.highest_tp > frontier_tp {
                 break;
             }
-            if beta.lowest_tp == beta.highest_tp {
-                // capped lookups below replicate the old
-                // observations[find_index_tp_with_upper(&observations, frontier_ind, tp)];
-                // note beta.highest_tp may exceed frontier_tp, in which case the old code
-                // read the segment right after the frontier segment — interval_at_capped
-                // preserves exactly that clamping behavior
-                // unresolved ts => cannot prove out-of-window; defer (see
-                // the clean_up_0_b note)
-                let Some(beta_ts) =
-                    extract_ts(obs_seq.interval_at_capped(beta.lowest_tp, frontier_tp))
-                else {
-                    break;
-                };
-                if beta_ts + interval.get_raw_end() < frontier_ts {
-                    up_opt = Some(running_index);
-                } else {
-                    break;
-                }
+            // unresolved ts => cannot prove out-of-window; defer (see the
+            // clean_up_0_b note)
+            let Some(last_ts) = extract_ts(obs_seq.interval_at(beta.highest_tp)) else {
+                break;
+            };
+            if last_ts + interval.get_raw_end() < frontier_ts {
+                up_opt = Some(running_index);
             } else {
-                // either endpoint unresolved => cannot classify the run;
-                // defer (see the clean_up_0_b note)
-                let (Some(beta_low_ts), Some(beta_up_ts)) = (
-                    extract_ts(obs_seq.interval_at_capped(beta.lowest_tp, frontier_tp)),
-                    extract_ts(obs_seq.interval_at_capped(beta.highest_tp, frontier_tp)),
-                ) else {
-                    break;
-                };
-
-                let lower_out = beta_low_ts + interval.get_raw_end() < frontier_ts;
-                let upper_out = beta_up_ts + interval.get_raw_end() < frontier_ts;
-
-                if lower_out && upper_out {
-                    up_opt = Some(running_index);
-                } else if lower_out {
-                    state.register_modified();
-                    beta.lowest_tp = beta.highest_tp;
-                    break;
-                } else {
-                    break;
-                }
+                break;
             }
         } else {
             break;

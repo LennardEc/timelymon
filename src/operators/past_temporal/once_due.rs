@@ -1,7 +1,7 @@
 //! Due windows of the bounded ONCE operators (`once_finite` and the ONCE
 //! aggregation), on the shared `DueClean` core.
 //!
-//! A key's first run is what the clean-up rule removes (or cuts back) first.
+//! A key's first run is what the clean-up rule removes first.
 //! A run is a record: besides its betas it holds the positions it emitted, and
 //! those keep a beta that merges into it from emitting them again. It may go
 //! once no time point outside the settled set can still read or change it, on
@@ -183,10 +183,17 @@ impl DueSeq for dyn OnceSeq {
 
 /// The first time point whose date the key's runs and parked betas read,
 /// apart from the dates of their window's start: the deciding beta of the
-/// first run (`first_due`) or the first parked beta. A run reads the dates of
-/// the betas it keeps, and the first run keeps none below its deciding one (a
-/// merged run in ONCE [0,b] keeps its last beta only, one in ONCE [a,b] its
-/// first and its last); a parked beta reads its own date to be placed.
+/// first run (`first_due`), its last, or the first parked beta. A run reads
+/// the timestamps of the betas it keeps; a parked beta reads its own to be
+/// placed. A merged run in ONCE [0,b] keeps its last beta only. One in ONCE
+/// [a,b] also keeps its first, whose timestamp it needs only while that
+/// beta's window is open. The history drops only timestamps more than b
+/// below that of a settled time point (`PastHistoryCut`), and every time
+/// point up to that one has its timestamp: once the history no longer holds
+/// the first beta, its window has closed with every position in it
+/// timestamped and taken into the run. A time point below the kept history
+/// reads as one without a timestamp, and the run then reads its last beta
+/// alone.
 fn first_read(seq: &dyn OnceSeq) -> Option<usize> {
     let (_, death) = seq.first_due()?;
     Some(seq.first_parked().map_or(death, |parked| parked.min(death)))
@@ -858,9 +865,10 @@ mod once_due_tests {
     /// (a growth test measured that as ~100 bytes per time
     /// point). Its start lies inside the settled prefix, where nothing can
     /// reach the run any more, so the key is filed from the run's deciding
-    /// beta and the history follows the prefix, for [0,b] (whose run is never
-    /// visited) as for [a,b] (cut back at every visit). The run stays, and
-    /// every position is emitted once.
+    /// beta, its last, and the history follows the prefix. The run is never
+    /// visited, as its last beta never leaves the window. In [a,b] it keeps
+    /// its first beta at 0, below the kept history, and reads its last beta
+    /// alone. The run stays, and every position is emitted once.
     #[test]
     fn a_run_that_never_breaks_holds_no_history() {
         for (a, b) in [(0, 4), (2, 6)] {
@@ -875,9 +883,40 @@ mod once_due_tests {
                 }
             }
             assert_eq!(op.betas.len(), 1);
-            assert_eq!(op.betas[&vec![Int(1)]].first_due().map(|(reach, _)| reach), Some(a));
+            // the betas above 399 - a reach no time point with a timestamp
+            // yet: they are parked
+            let run = op.betas.get_mut(&vec![Int(1)]).unwrap();
+            assert_eq!(run.first_due(), Some((a, 399 - a)));
+            if a > 0 {
+                assert_eq!(run.min_tp(), Some(0), "ONCE [{a},{b}]: the run lost its first beta");
+            }
             op.check_emitted();
         }
+    }
+
+    /// ONCE [a,b]: the rule keeps a run whole until its last beta has left
+    /// the window, its first beta included (`wf_Sat_pre`: the outputs start
+    /// at or after the first beta). ONCE [1,3] with timestamps equal to the
+    /// time points: the betas at 5 and 7 give one run, positions 6 to 10. The
+    /// beta at 5 is read up to 8 and the one at 7 up to 10, so the run stays
+    /// while 9 and 10 are settled, and goes once 11 is.
+    #[test]
+    fn an_a_b_run_keeps_its_first_beta_until_its_last_leaves() {
+        let mut op = Op::new(1, 3);
+        for tp in 0..=20 {
+            op.date(tp, tp);
+        }
+        op.beta(1, 5);
+        op.beta(1, 7);
+        for settled in 9..=10 {
+            op.clean(&[open(settled + 1)]);
+            let run = op.betas.get_mut(&vec![Int(1)]).expect("the run went before its last beta left");
+            assert_eq!(run.first_due(), Some((6, 7)));
+            assert_eq!(run.min_tp(), Some(5), "the rule moved the run's first beta");
+        }
+        op.clean(&[open(12)]);
+        assert!(op.betas.is_empty());
+        op.check_emitted();
     }
 
     /// A run that arrives late from an island below a key whose last visit

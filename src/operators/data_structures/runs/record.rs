@@ -113,11 +113,6 @@ pub enum Direction {
 /// highest]`: the memory that keeps a position from being emitted twice.
 pub trait RunRecord: BetaRecord + Clone {
     const DIRECTION: Direction;
-    /// Whether the first witness stays the first witness of the outputs. A
-    /// type whose clean-up rule raises a run's first witness once it has left
-    /// the window, keeping the outputs as the record of what was emitted,
-    /// sets it to `false`: its outputs may start below the first witness.
-    const KEEPS_FIRST_WITNESS: bool = true;
     fn lowest_out(&self) -> usize;
     fn highest_out(&self) -> usize;
     fn set_lowest_out(&mut self, v: usize);
@@ -435,10 +430,9 @@ pub enum Stretch {
 ///
 /// Per record (`wf_Sat_pre`): the first witness is at most the last, the
 /// lowest output at most the highest, and the outputs lie on the record's
-/// side of its witnesses (past: they start at or after the first witness,
-/// unless the type raises it, see [`RunRecord::KEEPS_FIRST_WITNESS`], and end
-/// at or after the last; future: they start at or before the first and end at
-/// or before the last). With [`Stretch::Kept`] the outputs also stay
+/// side of its witnesses (past: they start at or after the first witness and
+/// end at or after the last; future: they start at or before the first and
+/// end at or before the last). With [`Stretch::Kept`] the outputs also stay
 /// inside the alpha stretch (past: they end at or before it; future: it
 /// starts at or before them).
 ///
@@ -458,7 +452,7 @@ pub fn violation<R: RunRecord>(runs: &[R], stretch: Stretch) -> Option<String> {
             return Some(format!("run {i}: outputs [{low}, {high}] are empty"));
         }
         let side = match R::DIRECTION {
-            Direction::Past => (low >= first || !R::KEEPS_FIRST_WITNESS) && high >= last,
+            Direction::Past => low >= first && high >= last,
             Direction::Future => low <= first && high <= last,
         };
         if !side {

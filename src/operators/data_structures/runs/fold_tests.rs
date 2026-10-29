@@ -71,7 +71,7 @@ impl Rec for ofs::PastSatA {
         [self.lowest_tp, self.highest_tp, self.lowest, self.highest, 0]
     }
     fn formal(f: usize, l: usize, s: usize, lo: usize, hi: usize) -> Option<Self> {
-        (s == 0 && hi >= l).then(|| ofs::PastSatA { lowest_tp: f, highest_tp: l, lowest: lo, highest: hi })
+        (s == 0 && lo >= f && hi >= l).then(|| ofs::PastSatA { lowest_tp: f, highest_tp: l, lowest: lo, highest: hi })
     }
 }
 impl Rec for ofs::FutureSat0 {
