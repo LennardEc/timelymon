@@ -5,8 +5,7 @@
 //! (`eventually_message_selector`). Keys are filed under due windows: a new
 //! key under its first run's window, and an existing one lowered when an
 //! insert or an update moves its window marks (`window_marks`). Only [a,b]
-//! parks betas, and its history keeps the dates its parked betas at time
-//! points without a timestamp read (`ParkedReads`, see `eventually_due`).
+//! parks betas.
 //!
 //! A window without an end has no due windows and parks nothing. [a,*) with
 //! a > 0 sweeps every key at every time message (the band `0..0`); [0,*)
@@ -36,8 +35,6 @@ use crate::types::{get_last_elem, TDataTime, TransmissionRange, Valuation};
 
 pub(crate) struct Eventually {
     interval: TimeInterval,
-    /// Only [a,b] parks betas.
-    parks: bool,
     /// Whether a time message names its timestamps (`Family::reads_timestamps`).
     names: bool,
     /// The aggregation's form (`aggregating`).
@@ -50,7 +47,6 @@ impl Eventually {
         let bounded = !interval.is_infinite();
         Eventually {
             interval,
-            parks: bounded && interval.get_start() > 0,
             names: bounded || interval.get_start() != 0 || tp_eq_ts,
             aggregates: false,
         }
@@ -58,8 +54,7 @@ impl Eventually {
 
     /// EVENTUALLY over `interval` under an aggregation.
     pub(crate) fn aggregating(interval: TimeInterval) -> Self {
-        let bounded = !interval.is_infinite();
-        Eventually { interval, parks: bounded && interval.get_start() > 0, names: true, aggregates: true }
+        Eventually { interval, names: true, aggregates: true }
     }
 
     /// The due windows of a bounded EVENTUALLY; an unbounded one has none.
@@ -70,8 +65,7 @@ impl Eventually {
 
     /// After an insert or an update of `key`'s state, whose window marks were
     /// `marks`: a new key is filed under its first run's window, an existing
-    /// one whose marks moved is lowered; [a,b] notes where its parked betas
-    /// read.
+    /// one whose marks moved is lowered.
     fn refile(
         &self,
         key: &Valuation,
@@ -86,9 +80,6 @@ impl Eventually {
         };
         if is_new || window_marks(state.as_ref()) != marks {
             file_or_lower(due.agenda(), key, is_new, state.as_ref(), obs);
-        }
-        if self.parks {
-            due.history_mut().parked.note(key, state.as_ref(), obs);
         }
     }
 }

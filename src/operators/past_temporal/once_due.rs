@@ -41,15 +41,16 @@
 //! and each one dropped has its deciding beta out of reach of that dated time
 //! point.
 //!
-//! A settled window does not mean that the operator has used every witness in
-//! it: a parked beta (ONCE [a,b], a > 0) is placed only when an update of the
-//! time path covers it, and one at a time point that is never dated (a
-//! WATERMARK settles it without a date) can stay parked after its window has
-//! settled, until a later date places it. Placed, it would emit a second time
-//! the positions of a run that a visit had removed. The rule therefore keeps
-//! every run a parked beta can still be placed into, whatever its window
-//! (`parked_reaches` in past_once/overlap_free_sequence.rs); the visit paces
-//! the key as for any run that stays.
+//! A parked beta (ONCE [a,b], a > 0) is placed only when an update of the
+//! time path covers it, and placed onto the positions of a run that a visit
+//! had removed, it would emit them a second time. Under the timestamp contract
+//! that never happens: every time point whose timestamp can place it onto a
+//! run's positions lies in the run's window and gets its timestamp before it
+//! settles, and the sweep of each timestamp covers the parked betas it can
+//! place, its own time point's included. So by the time the window has
+//! settled the beta is placed or dead. Test, debug and checks builds check
+//! that no released parked beta holds a position of a removed run
+//! (`SettledRuns`).
 //!
 //! The timestamp history can only be truncated from the bottom: it is pruned
 //! below a settled prefix that every filed window lies above
@@ -745,77 +746,6 @@ mod once_due_tests {
         }
         // placed at 12, read up to 15, gone once 16 is settled (and paced)
         assert!(op.betas.is_empty());
-        op.check_emitted();
-    }
-
-    /// A beta at a time point that is never dated stays parked after a
-    /// WATERMARK settled that time point, until an update's range covers it;
-    /// the run it can be placed into is its dedup memory and stays, however
-    /// settled and certified the run's window (removing it gave a
-    /// duplicate). ONCE [1,3]: A at 0 (undated, so between 0 and 1) and at 1
-    /// (dated 1); 2 is dated 3 and emits 2 from the beta at 1, while the beta
-    /// at 0 stays parked. The run's window [0, 5] settles, and the date of 11
-    /// places the beta at 0 into position 2, which must not come again.
-    #[test]
-    fn a_parked_beta_holds_the_run_it_can_be_placed_into() {
-        let mut op = Op::new(1, 3);
-        op.beta(1, 0);
-        op.date(1, 1);
-        op.beta(1, 1);
-        op.date(5, 7);
-        op.beta(2, 5);
-        op.date(2, 3);
-        assert_eq!(op.betas[&vec![Int(1)]].first_parked(), Some(0));
-        // the WATERMARK: 0 to 6 settled, 0, 3, 4 and 6 without a date
-        op.clean(&[open(7)]);
-        assert_eq!(
-            op.betas[&vec![Int(1)]].first_due(),
-            Some((2, 1)),
-            "the run went while the beta at 0 can be placed into it"
-        );
-        op.date(11, 19);
-        assert_eq!(op.betas[&vec![Int(1)]].first_parked(), None, "the date of 11 places the beta at 0");
-        op.check_emitted();
-    }
-
-    /// A parked beta holds only the runs it can be placed into, and a live
-    /// island below the key's window holds nothing back. ONCE [1,3]: the beta
-    /// at 10 has no date, between 9 and 20, so no position is certainly in its
-    /// window and it stays parked; it can still reach 11 to 14 (timestamps up
-    /// to 23). Key 1's run from the beta at 11 (dated 20, positions 12 to 14)
-    /// stays however dead; its runs from 30 and 31 lie beyond that reach and
-    /// go, as do key 2's, while 2 stays live in an island below every window.
-    /// The verdicts stay those of the store that never forgets, also once the
-    /// island's lines arrive.
-    #[test]
-    fn a_parked_beta_holds_no_run_beyond_its_reach() {
-        let mut op = Op::new(1, 3);
-        let ts = |tp: usize| if tp <= 9 { tp } else { tp + 9 };
-        for tp in 0..=40 {
-            // 2 is live and 10 settled, both without a date
-            if tp != 2 && tp != 10 {
-                op.date(tp, ts(tp));
-            }
-            if tp == 11 {
-                op.beta(1, 10);
-                op.beta(1, 11);
-            }
-            if tp == 30 || tp == 31 {
-                op.beta(1, tp);
-                op.beta(2, tp);
-            }
-            op.clean(&[(2, 2), open(tp + 1)]);
-        }
-        let key1 = op.betas.get_mut(&vec![Int(1)]).expect("key 1 went with its held run");
-        assert_eq!(key1.first_parked(), Some(10));
-        assert_eq!(key1.first_due(), Some((12, 11)), "the run the parked beta reaches went");
-        assert_eq!(key1.min_max_len().2, 1, "a run beyond the parked beta's reach stayed");
-        assert!(!op.betas.contains_key(&vec![Int(2)]), "the island below held key 2's windows");
-        op.check_emitted();
-        // the island's lines: dated 2, a beta of key 2 that emits 3 to 5
-        op.date(2, 2);
-        op.beta(2, 2);
-        op.clean(&[open(41)]);
         op.check_emitted();
     }
 

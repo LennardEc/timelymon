@@ -106,6 +106,7 @@ pub fn update_variant_a_b(
     let mut res = update_runs_a_b(betas, time_interval, obs_seq, &relevant_tp);
     if let Some(members) = parked {
         let placed = betas.parked.release_ranges(members, alike_run_by_run(alike_probes, time_interval, obs_seq));
+        betas.settled.check_released(&placed, obs_seq, |tp, obs| probe(tp, time_interval, obs));
         res.extend(insert_ranges(betas, &placed, obs_seq));
     }
     res

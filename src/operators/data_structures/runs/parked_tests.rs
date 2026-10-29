@@ -385,7 +385,9 @@ mod bounded {
     //! [`super::super::parked`] against their frozen parked records.
 
     use super::{orderings, positions, Event};
-    use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
+    use crate::operators::data_structures::observation_sequence::{
+        InfinityIntervalsReturn, ObservationSequence, TimeMode, TimeSeq,
+    };
     use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::{
         BetaSatisfactionA as EvKey, OverlapFreeSequencesFuture,
     };
@@ -400,9 +402,12 @@ mod bounded {
     use crate::core::run::Run;
     use crate::operators::data_structures::runs::parked::{one_by_one, Parked, Probe};
     use crate::operators::data_structures::runs::record::Band;
-    use crate::operators::future_temporal::future_shared_functionalities::eventually_relevant_range_a_b;
-    use crate::operators::past_temporal::past_shared_functionalities::once_relevant_range_a_b;
+    use crate::operators::future_temporal::future_shared_functionalities::{
+        eventually_message_selector, eventually_relevant_range_a_b,
+    };
+    use crate::operators::past_temporal::past_shared_functionalities::{once_message_selector, once_relevant_range_a_b};
     use crate::operators::temporal_shared_functions::with_undated_neighbours;
+    use crate::progress::time_message::TimeMessage;
     use crate::timeunits::{TimeInterval, TS};
     use std::collections::BTreeSet;
     use std::ops::Range;
@@ -695,5 +700,106 @@ mod bounded {
             assert!(tally.with_dead > 0);
             assert_eq!(tally.differ, 0);
         }
+    }
+
+    /// The operator's band for the time message of `tp`'s timestamp `ts`
+    /// (`once_message_selector`, `eventually_message_selector`).
+    fn message_band(family: Family, tp: usize, ts: usize, interval: TimeInterval, obs: &mut ObservationSequence) -> Option<Range<usize>> {
+        let m = TimeMessage::point(tp, ts);
+        match family {
+            Family::Once => once_message_selector(&m, interval, obs),
+            Family::Eventually => eventually_message_selector(&m, interval, obs),
+        }
+    }
+
+    /// A time point's own timestamp sweeps its own parked beta. ONCE and
+    /// EVENTUALLY park betas only under a window [a, b] with a > 0 (from 0 a
+    /// beta covers its own time point and is placed at once), and there the
+    /// window query never leaves the selector without a range: it falls back
+    /// to a range when no time point has a timestamp in the window
+    /// (`relevant_range_since_a_b` from 0 to the time point,
+    /// `eventually_relevant_range_a_b` the time point itself), and
+    /// `with_undated_neighbours` widens it to the time point. So the band of
+    /// every timestamp holds its own time point. Under the timestamp contract
+    /// this is what lets the clean-up rule take off a run once its window has
+    /// settled: no time point whose timestamp can place a parked beta onto the
+    /// run's positions is left there, and each one's sweep left nothing
+    /// placeable parked. Every script over time points 0..=3 in which each
+    /// time point gets its timestamp and at most two hold a beta, in every
+    /// order (data before its timestamp included): after every timestamp the
+    /// band holds the time point, and after the sweep no parked beta can be
+    /// placed. The scripts include a beta whose own timestamp arrives where no
+    /// time point has a timestamp in the window it reaches, and that
+    /// timestamp places it.
+    #[test]
+    fn a_time_points_own_timestamp_sweeps_its_parked_beta() {
+        let settings: [(&[usize], TimeInterval); 4] = [
+            (&[0, 1, 4, 5], TimeInterval::new(1, TS::new(2))),
+            (&[0, 3, 4, 8], TimeInterval::new(1, TS::new(1))),
+            (&[2, 2, 6, 7], TimeInterval::new(2, TS::new(3))),
+            (&[0, 3, 4, 8], TimeInterval::new(2, TS::new(3))),
+        ];
+        let tps = 4usize;
+        for family in [Family::Once, Family::Eventually] {
+            let (mut scripts, mut own_without_window) = (0usize, 0usize);
+            for betas in 0u32..(1 << tps) {
+                if betas.count_ones() > 2 || (family == Family::Eventually && betas & 1 != 0) {
+                    continue;
+                }
+                let mut events: Vec<Event> = (0..tps).map(Event::Ts).collect();
+                events.extend((0..tps).filter(|tp| betas & (1 << tp) != 0).map(Event::Beta));
+                orderings(events, &mut |order| {
+                    for (ts, interval) in settings {
+                        let mut obs = ObservationSequence::init();
+                        let mut live = match family {
+                            Family::Once => Live::Once(OnceKey::new(interval)),
+                            Family::Eventually => Live::Eventually(EvKey::new(interval)),
+                        };
+                        for (i, &event) in order.iter().enumerate() {
+                            match event {
+                                Event::Ts(tp) => {
+                                    let parked_here = live.parked().contains(&tp);
+                                    obs.insert(tp, ts[tp]);
+                                    let reaches_none = window_holds_no_timestamp(family, ts[tp], interval, &mut obs);
+                                    let band = message_band(family, tp, ts[tp], interval, &mut obs);
+                                    let Some(band) = band.filter(|band| band.contains(&tp)) else {
+                                        panic!("{family:?} {interval:?} ts={ts:?} {order:?} at {i}: no band holds {tp}");
+                                    };
+                                    let placed = !positions(live.update(&mut obs, band)).is_empty();
+                                    own_without_window += (parked_here && reaches_none && placed) as usize;
+                                }
+                                Event::Beta(tp) => {
+                                    live.insert(tp, &mut obs);
+                                }
+                            }
+                            for tp in live.parked() {
+                                assert!(
+                                    !matches!(live.probe(tp, &mut obs), Probe::Placed(_)),
+                                    "{family:?} {interval:?} ts={ts:?} {order:?} at {i}: {tp} stays parked but can be placed"
+                                );
+                            }
+                        }
+                        scripts += 1;
+                    }
+                });
+            }
+            assert!(own_without_window > 0, "{family:?}: no script placed a beta by its own timestamp outside every window");
+            eprintln!("{family:?} [a,b]: {scripts} scripts, {own_without_window} own-timestamp placements outside every window");
+        }
+    }
+
+    /// Whether no time point has a timestamp in the window the timestamp
+    /// `ts` reaches: the window query alone finds none.
+    fn window_holds_no_timestamp(family: Family, ts: usize, interval: TimeInterval, obs: &mut ObservationSequence) -> bool {
+        let (a, b) = (interval.get_start(), interval.get_raw_end());
+        let window = match family {
+            Family::Once => ts.checked_sub(a).map(|hi| (ts.saturating_sub(b), hi)),
+            Family::Eventually => Some((ts + a, ts + b)),
+        };
+        let mode = match family {
+            Family::Once => TimeMode::Past,
+            Family::Eventually => TimeMode::Future,
+        };
+        window.is_none_or(|(lo, hi)| matches!(obs.associated_interval_ts_exact(lo, hi, mode), InfinityIntervalsReturn::Empty))
     }
 }

@@ -1582,39 +1582,6 @@ mod test {
         assert_eq!(expected, got);
     }
 
-    // A parked beta keeps the timestamp history it reads (EVENTUALLY [2,5],
-    // a differential-test case reduced to 10
-    // lines): A(1,1) at 61 arrives before 61 and 62 are dated and parks. 62's
-    // date bounds 61 to [105, 108], so position 57 (ts 103) lies in its
-    // window. That date updated only the betas whose window reaches 62 (it
-    // now places 61 too, see `eventually_date_next_to_an_undated_beta_places_it`).
-    // A watermark settles 0..=66 with 61 undated, and the timestamp history
-    // was pruned below 62: a key holding only parked betas held none back.
-    // The update that places the later beta at 75 of the same key also finds
-    // 61, and could no longer place it, so 57 was lost.
-    #[test]
-    fn eventually_parked_beta_settled_undated_keeps_its_history() {
-        use crate::operators::test_infrastructure::ScriptStep::{Complete, Fact, Time};
-        let steps = vec![
-            (Time(57, 103), 8),
-            (Time(60, 105), 8),
-            (Fact(61, vec![1, 1]), 8),
-            (Time(62, 108), 8),
-            (Time(63, 115), 8),
-            (Complete(66), 8),
-            (Time(72, 125), 8),
-            (Fact(75, vec![1, 1]), 8),
-            (Time(75, 129), 8),
-            (Time(74, 127), 8),
-        ];
-        let op = ScriptedOperator::Eventually(TimeInterval::new(2, TS::FINITE(5)));
-        let attrs: Vec<String> = vec!["x0".into(), "x1".into()];
-        let got = run_unary_scripted(op, attrs, steps, 1).unwrap();
-        let expected: Vec<(usize, Vec<Constant>)> =
-            [57, 72, 73, 74].into_iter().map(|tp| (tp, vec![Int(1), Int(1)])).collect();
-        assert_eq!(got, expected);
-    }
-
     // A differential-test case (EVENTUALLY [0,3], 8 lines): A(1,0) at
     // 48 and at 73, both undated; a watermark settles 0..=54 and the run at 48
     // goes (its window [0, 53] is settled). 72's date (127) and 74's (129)

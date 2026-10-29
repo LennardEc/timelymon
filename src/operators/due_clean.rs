@@ -73,22 +73,19 @@
 //! operator's own resolution in the activation), but a parked beta is
 //! resolved lazily: by an update of the time path that covers it (ONCE and
 //! EVENTUALLY [a,b], a > 0) or by an event that reaches it (UNTIL [a,b] and
-//! [a,*)). One at a time point settled without a date can stay parked after
-//! the windows around it have settled, and resolved later it emits again the
-//! outputs of a record a visit removed. The window cannot say so, as the
-//! beta's time point is settled on every input; the rule keeps such a beta
-//! from meeting a removed record, in the shape of each family's rule:
+//! [a,*)). Resolved after a visit removed a record it meets, it would emit
+//! that record's outputs again.
+//! - ONCE and EVENTUALLY [a,b] and their aggregations: under the timestamp
+//!   contract every time point whose timestamp can place a parked beta onto a
+//!   record lies in the record's window and gets its timestamp before it
+//!   settles, and the sweep of each timestamp covers the parked betas it can
+//!   place, its own time point's included. So a parked beta is placed, or
+//!   dead, before the window settles. Test, debug and checks builds check that
+//!   no released parked beta holds a position of a removed record
+//!   (`SettledRuns`).
 //! - UNTIL resolves a parked beta in the visit, before the records it can
 //!   merge into, once everything its conversion reads is settled
 //!   (`parked_resolution` in `until_due`).
-//! - EVENTUALLY and its aggregations cut below a time point, no further than
-//!   where the first parked beta at an undated time point can place positions
-//!   (`clean_up_at` in `eventually_due`).
-//! - ONCE and the ONCE aggregation remove run by run: a dead run stays while a
-//!   parked beta can still be placed at one of its positions
-//!   (`parked_reaches` in past_once/overlap_free_sequence.rs).
-//! The windows and the visits stay as they are: a key whose state stays is
-//! paced like any other.
 //!
 //! An item's window grows with it: a late beta merging into a run lowers its
 //! start, a bridging merge or an extension raises its finish. The family
@@ -122,9 +119,9 @@
 //!   its last beta alone.
 //! - EVENTUALLY and its aggregations prune without the stored starts
 //!   (`HistoryCut::bound_open`): below the kept history a run reads the first
-//!   kept timestamp, no less than its own, which only widens its window; the
-//!   parked betas at undated time points pin the dates they read
-//!   (`ParkedReads` in `eventually_due`).
+//!   kept timestamp, no less than its own, which only widens its window; a
+//!   parked beta without a timestamp is live under the timestamp contract and
+//!   reads nothing below the bound (`eventually_due`).
 //! - The SINCE and UNTIL families file their starts as computed.
 
 // The family ports file their keys through this module.
@@ -383,18 +380,11 @@ impl HistoryCut {
     }
 
     /// `bound` for a family whose stored state, once its window starts in
-    /// the settled stretch from time point 0, reads no date below what input
-    /// still to come reads, except to decide a pair it has not emitted yet
-    /// (EVENTUALLY, see `eventually_due`): such a window start holds nothing
-    /// back here. `pinned` is the lowest time point whose date stored state
-    /// still reads to decide such a pair; the dated time point before it stays.
-    pub(crate) fn bound_open(
-        &mut self,
-        pinned: Option<usize>,
-        cut: &SettledCut,
-        obs_seq: &mut ObservationSequence,
-    ) -> Option<usize> {
-        self.bound_below(pinned.unwrap_or(usize::MAX), cut, obs_seq)
+    /// the settled stretch from time point 0, reads no timestamp below what
+    /// input still to come reads (EVENTUALLY, see `eventually_due`): such a
+    /// window start holds nothing back here.
+    pub(crate) fn bound_open(&mut self, cut: &SettledCut, obs_seq: &mut ObservationSequence) -> Option<usize> {
+        self.bound_below(usize::MAX, cut, obs_seq)
     }
 
     /// The bound below `unread` and what input still to come reads, when it moved.

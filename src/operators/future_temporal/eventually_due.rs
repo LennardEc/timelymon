@@ -43,13 +43,16 @@
 //! holding only parked betas has nothing the rule removes; it waits until an
 //! update places one, which lowers its window.
 //!
-//! A parked beta at an undated time point holds back the runs of its key that
-//! can hold positions it derives (`clean_up_at`): a run is the dedup memory of
-//! the positions it emitted until the beta is placed. A date updates the betas
-//! whose window reaches it and those at the undated time points next to it,
-//! whose timestamps it bounds (`with_undated_neighbours`), and so places such
-//! a beta once its window is known; a watermark can settle the beta's time
-//! point, and the windows of the runs it reaches, before that date arrives.
+//! A run is the memory of the positions it emitted, and a parked beta placed
+//! onto them later would emit them again were the run gone. Under the
+//! timestamp contract none is: every time point whose timestamp can place a
+//! parked beta onto a run's positions lies in the run's window, and its
+//! timestamp arrives before it settles. A timestamp updates the betas whose
+//! window reaches it, those at the time points without a timestamp next to it,
+//! whose timestamps it bounds, and its own time point's
+//! (`with_undated_neighbours`), so each sweep leaves nothing parked that it
+//! can place. Test, debug and checks builds check that no released parked
+//! beta holds a position of a run the rule took off (`SettledRuns`).
 //!
 //! The timestamp history is a prefix structure: it is pruned below what input
 //! still to come reads, b back from the end of the settled stretch from time
@@ -67,17 +70,17 @@
 //!   below its earliest beta from a timestamp no less, which start no lower
 //!   than the ones it emitted; [a,b] (a > 0) finds no kept position a below
 //!   the first kept timestamp.
-//! - A parked beta at an undated time point has emitted nothing, and an
-//!   update can still place it once dates around it narrow its timestamp,
-//!   reading its own bounds and the dates of its window: the history stays
-//!   from where its window can reach (`ParkedReads`). A dated parked beta is
-//!   placed only by a date inside its window, at a live time point, whose
-//!   reads the bound keeps.
+//! - A parked beta has emitted nothing. Under the timestamp contract one
+//!   without a timestamp is live, so it lies above the settled stretch from
+//!   0: it reads only time points that can carry a timestamp at least its own
+//!   least one less b, and its least one is at least that of the stretch's
+//!   end, so the bound keeps what it reads. One with a timestamp is placed by
+//!   a timestamp inside its window, at a live time point, whose reads the
+//!   bound keeps.
 //!
 //! A live island at the bottom keeps the history above it (the keys above it
 //! are still cleaned).
 
-use crate::building_blocks::fast_hash::FastMap as HashMap;
 use crate::building_blocks::state_cleaner_data_structures::due_index::{DueWindow, Finish};
 use crate::operators::data_structures::observation_sequence::{InfinityIntervals, ObservationSequence};
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::OverlapFreeSequencesFuture;
@@ -85,7 +88,6 @@ use crate::operators::data_structures::types::CleanUp;
 use crate::operators::due_clean::{finish_by_ts, start_by_ts, waiting, DueClean, DueSeq, UNDATED};
 use crate::parser::formula_syntax_tree::Constant;
 use crate::progress::settled::SettledCut;
-use std::collections::BTreeMap;
 
 /// The least timestamp `tp` can carry: its own when dated, otherwise that of
 /// the last time point dated below it, as timestamps never decrease. Below
@@ -144,9 +146,8 @@ pub(crate) fn run_window(first: usize, death: usize, b: usize, obs_seq: &mut Obs
 
 /// The window a key is filed under: its first run's. A key holding only
 /// parked betas has nothing the rule removes and no window until an update
-/// places one: it waits under an unknown window starting nowhere (the history
-/// its undated parked betas read is kept by `ParkedReads`). `None` when the
-/// key holds nothing. An unbounded sequence is never due.
+/// places one: it waits under an unknown window starting nowhere. `None` when
+/// the key holds nothing. An unbounded sequence is never due.
 pub(crate) fn key_window(
     seq: &dyn OverlapFreeSequencesFuture,
     obs_seq: &mut ObservationSequence,
@@ -194,63 +195,6 @@ pub(crate) fn file_or_lower(
     }
 }
 
-/// The time points whose dates the parked betas at undated time points still
-/// read, by key: each key's earliest such beta reads from the first time
-/// point that can carry a timestamp b below its own least one (`run_start`),
-/// the others from no lower. The history stays from the dated time point
-/// before the lowest of them (`HistoryCut::bound_open`): a watermark can
-/// settle such a beta's time point undated, and an update that places it
-/// later (its timestamp is narrowed by the dates around it) still reads them.
-/// A key holding one is never dropped (the rule keeps parked betas).
-#[derive(Default)]
-pub(crate) struct ParkedReads {
-    by_key: HashMap<Vec<Constant>, usize>,
-    /// Read start -> number of keys reading from it.
-    starts: BTreeMap<usize, u32>,
-}
-
-impl ParkedReads {
-    /// `key`'s state `seq` changed (an insert or an update): note where its
-    /// earliest undated parked beta reads from now.
-    pub(crate) fn note(
-        &mut self,
-        key: &Vec<Constant>,
-        seq: &dyn OverlapFreeSequencesFuture,
-        obs_seq: &mut ObservationSequence,
-    ) {
-        if self.by_key.is_empty() && seq.first_parked().is_none() {
-            return;
-        }
-        let reads = match (seq.window_end(), seq.first_parked_undated(obs_seq)) {
-            (Some(b), Some(tp)) => Some(run_start(tp, b, obs_seq)),
-            _ => None,
-        };
-        let old = match reads {
-            Some(start) => self.by_key.insert(key.clone(), start),
-            None => self.by_key.remove(key),
-        };
-        if old == reads {
-            return;
-        }
-        if let Some(old) = old {
-            if let Some(n) = self.starts.get_mut(&old) {
-                *n -= 1;
-                if *n == 0 {
-                    self.starts.remove(&old);
-                }
-            }
-        }
-        if let Some(start) = reads {
-            *self.starts.entry(start).or_insert(0) += 1;
-        }
-    }
-
-    /// The lowest time point a parked beta at an undated time point reads.
-    pub(crate) fn lowest(&self) -> Option<usize> {
-        self.starts.keys().next().copied()
-    }
-}
-
 /// The time point the rule cuts at after the settled stretch up to `high`:
 /// the first one that can carry a timestamp at least b below every time point
 /// above `high`. A run whose death lies below it has every reader settled.
@@ -270,12 +214,6 @@ impl DueSeq for dyn OverlapFreeSequencesFuture {
     /// is measured from below its lowest position (`reach_positions`). Called
     /// by the core, `from` already is that start (it computes the window
     /// again before the visit); the rule measures again for any other caller.
-    ///
-    /// The rule never cuts past where a parked beta at an undated time point
-    /// can place positions (`run_start` of it; see the module doc): a run
-    /// holding positions it can still derive stays their dedup memory. Every
-    /// such position carries a timestamp at least b below the beta's least
-    /// one, and a run whose betas all lie below that holds none of them.
     fn clean_up_at(
         &mut self,
         _from: usize,
@@ -290,12 +228,9 @@ impl DueSeq for dyn OverlapFreeSequencesFuture {
         let Some(high) = cut.bound_from(start).checked_sub(1).filter(|high| *high >= start) else {
             return CleanUp::Keep;
         };
-        let Some(mut cut) = rule_cut(high, b, obs_seq) else {
+        let Some(cut) = rule_cut(high, b, obs_seq) else {
             return CleanUp::Keep;
         };
-        if let Some(parked) = self.first_parked_undated(obs_seq) {
-            cut = cut.min(run_start(parked, b, obs_seq));
-        }
         self.clean_below(cut, obs_seq)
     }
     fn due_window(&mut self, obs_seq: &mut ObservationSequence) -> Option<DueWindow> {
@@ -310,7 +245,7 @@ impl DueSeq for dyn OverlapFreeSequencesFuture {
 
 #[cfg(test)]
 mod eventually_due_tests {
-    use super::{key_window, rule_cut, run_window, ParkedReads};
+    use super::{key_window, rule_cut, run_window};
     use crate::building_blocks::fast_hash::FastMap as HashMap;
     use crate::building_blocks::state_cleaner_data_structures::due_index::{DueWindow, Finish};
     use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
@@ -535,7 +470,7 @@ mod eventually_due_tests {
             let f = frontier(&[(0, 0), open(tp + 1)]);
             let view = TimedView::read(&[f.borrow()]);
             if let Some(cut) = due.clean(&view, &mut store, &mut obs) {
-                assert!(history.bound_open(None, &cut, &mut obs).is_none(), "the island keeps the history");
+                assert!(history.bound_open(&cut, &mut obs).is_none(), "the island keeps the history");
             }
             assert_eq!(due.len(), store.len());
             most = most.max(store.len());
@@ -565,7 +500,7 @@ mod eventually_due_tests {
         let f = frontier(&[open(3_000)]);
         let view = TimedView::read(&[f.borrow()]);
         let cut = due.clean(&view, &mut store, &mut obs).unwrap();
-        let bound = history.bound_open(None, &cut, &mut obs).expect("the history moves");
+        let bound = history.bound_open(&cut, &mut obs).expect("the history moves");
         assert!(bound > 2_000, "pruned to {bound} only");
         // with no input left, what stays waits for a date past the last one:
         // its window's, or that of its pace (half a window) after a visit
@@ -659,23 +594,23 @@ mod eventually_due_tests {
         // 0..=60 settled: input above 60 reads back to ts 1110, tp 55
         let view = view_of(&[open(61)]);
         let cut = view.cut(0);
-        assert_eq!(history.bound_open(None, &cut, &mut obs), Some(54));
+        assert_eq!(history.bound_open(&cut, &mut obs), Some(54));
         obs.clean_up_tp(54);
         // half a window later in timestamps, not before
         let view = view_of(&[open(63)]);
         let cut = view.cut(0);
-        assert_eq!(history.bound_open(None, &cut, &mut obs), None);
+        assert_eq!(history.bound_open(&cut, &mut obs), None);
         let view = view_of(&[open(64)]);
         let cut = view.cut(0);
-        assert_eq!(history.bound_open(None, &cut, &mut obs), Some(57));
+        assert_eq!(history.bound_open(&cut, &mut obs), Some(57));
         // the stretch ends at 97: 98 reads back to 92
         let view = view_of(&[(98, 98), open(190)]);
         let cut = view.cut(0);
-        assert_eq!(history.bound_open(None, &cut, &mut obs), Some(91));
+        assert_eq!(history.bound_open(&cut, &mut obs), Some(91));
         // 0..=189 settled: past the stored window's start at 95
         let view = view_of(&[open(190)]);
         let cut = view.cut(0);
-        assert_eq!(history.bound_open(None, &cut, &mut obs), Some(183));
+        assert_eq!(history.bound_open(&cut, &mut obs), Some(183));
         obs.clean_up_tp(183);
         // the run reads ts(183) = 1366: its window starts at 0 and ends before
         // 189, the first time point dated past 1366 + 10
@@ -694,7 +629,6 @@ mod eventually_due_tests {
         let b = interval.get_raw_end();
         let mut due = DueClean::new(interval);
         let mut history = HistoryCut::new(interval).expect("a bounded window");
-        let mut parked = ParkedReads::default();
         let mut store: Store = HashMap::default();
         let mut never: Store = HashMap::default();
         let mut obs = ObservationSequence::init();
@@ -718,7 +652,6 @@ mod eventually_due_tests {
                 if is_new || super::window_marks(seq.as_ref()) != marks {
                     super::file_or_lower(&mut due, &k, is_new, seq.as_ref(), &mut obs);
                 }
-                parked.note(&k, seq.as_ref(), &mut obs);
                 let seq_never = never.entry(k).or_insert_with(|| init_overlap_free_future_eventually(interval));
                 for p in positions(seq_never.insert_beta(tp, &mut obs_never)) {
                     want.push((p, key));
@@ -727,7 +660,7 @@ mod eventually_due_tests {
             let f = frontier(&[open(tp + 1)]);
             let view = TimedView::read(&[f.borrow()]);
             if let Some(cut) = due.clean(&view, &mut store, &mut obs) {
-                if let Some(bound) = history.bound_open(parked.lowest(), &cut, &mut obs) {
+                if let Some(bound) = history.bound_open(&cut, &mut obs) {
                     obs.clean_up_tp(bound);
                 }
             }
@@ -737,8 +670,6 @@ mod eventually_due_tests {
         want.sort();
         assert_eq!(got, want);
         assert!(store.contains_key(&vec![Int(0)]), "the run lives");
-        // [a,b]: the betas at 0 and 1 park for good (no position a below them)
-        assert_eq!(parked.lowest(), None);
         assert!(store.len() <= 2 * b + 4, "{} keys stay", store.len());
         assert!(longest <= 2 * b + 4, "the history reached {longest} segments");
     }
@@ -751,92 +682,5 @@ mod eventually_due_tests {
     #[test]
     fn an_unbroken_run_holds_no_history_a_b() {
         unbroken_run(TimeInterval::new(2, TS::new(10)));
-    }
-
-    /// EVENTUALLY [2,5]: a beta at 61 arrives before 61 and 62 are dated and
-    /// parks. 62's date bounds 61 to [105, 108], which puts position 57 (ts
-    /// 103) in its window; here no update runs with that date (the operator's
-    /// sweep of it places the beta, `with_undated_neighbours`). A watermark
-    /// settles 61 undated. An update can still place the beta (here a later
-    /// one), and it reads 61's bounds and 57's date: the history stays from
-    /// where the parked beta reads, not from where input still to come reads
-    /// (62).
-    #[test]
-    fn an_undated_parked_beta_keeps_what_it_reads() {
-        let interval = TimeInterval::new(2, TS::new(5));
-        let mut due = DueClean::new(interval);
-        let mut parked = ParkedReads::default();
-        let mut store: Store = HashMap::default();
-        let mut obs = ObservationSequence::init();
-        obs.insert(57, 103);
-        obs.insert(60, 105);
-        let k = vec![Int(1)];
-        let seq = store.entry(k.clone()).or_insert_with(|| init_overlap_free_future_eventually(interval));
-        assert!(seq.insert_beta(61, &mut obs).is_empty());
-        super::file_or_lower(&mut due, &k, true, seq.as_ref(), &mut obs);
-        parked.note(&k, seq.as_ref(), &mut obs);
-        // ts 105 - 5 = 100: nothing is dated before it
-        assert_eq!(parked.lowest(), Some(0));
-        obs.insert(62, 108);
-        obs.insert(63, 115);
-        let f = frontier(&[open(67)]);
-        let view = TimedView::read(&[f.borrow()]);
-        let cut = due.clean(&view, &mut store, &mut obs).expect("a pass");
-        assert_eq!(store.len(), 1, "a parked beta is never due");
-        // input from 67 on reads back to ts 110, the parked beta to ts 100
-        assert_eq!(HistoryCut::new(interval).unwrap().bound_open(None, &cut, &mut obs), Some(62));
-        let mut history = HistoryCut::new(interval).unwrap();
-        assert_eq!(history.bound_open(parked.lowest(), &cut, &mut obs), None);
-        let seq = store.get_mut(&k).unwrap();
-        assert_eq!(positions(seq.update(&mut obs, 61..62)), vec![57]);
-        parked.note(&k, seq.as_ref(), &mut obs);
-        assert_eq!(parked.lowest(), None);
-        assert_eq!(history.bound_open(parked.lowest(), &cut, &mut obs), Some(62));
-    }
-
-    /// EVENTUALLY [2,5] (a differential-test case): a
-    /// beta at 11 parks before 11 and 12 are dated, a beta at 10 (ts 30) emits
-    /// 8 and 9 (ts 25 and 28). 0..=16 settle with 11 undated, and the run's
-    /// window with them. 12's date bounds 11 to [30, 31], which puts 9 in its
-    /// window too, but no update looks at it then. The run stays while the
-    /// parked beta can still derive its positions: the update that places the
-    /// beta later emits nothing again.
-    #[test]
-    fn an_undated_parked_beta_holds_back_the_runs_it_reaches() {
-        let interval = TimeInterval::new(2, TS::new(5));
-        let mut due = DueClean::new(interval);
-        let mut store: Store = HashMap::default();
-        let mut obs = ObservationSequence::init();
-        for (tp, ts) in [(4, 15), (5, 18), (6, 18), (7, 18), (8, 25), (9, 28), (10, 30)] {
-            obs.insert(tp, ts);
-        }
-        let k = vec![Int(1)];
-        let seq = store.entry(k.clone()).or_insert_with(|| init_overlap_free_future_eventually(interval));
-        assert!(seq.insert_beta(11, &mut obs).is_empty());
-        super::file_or_lower(&mut due, &k, true, seq.as_ref(), &mut obs);
-        let seq = store.get_mut(&k).unwrap();
-        assert_eq!(positions(seq.insert_beta(10, &mut obs)), vec![8, 9]);
-        super::file_or_lower(&mut due, &k, false, seq.as_ref(), &mut obs);
-        for (tp, ts) in [(12, 31), (15, 34), (17, 37)] {
-            obs.insert(tp, ts);
-            due.dated(ts, &mut store, &mut obs);
-        }
-        // the run's window: from 8 (ts 30 - 5 = 25, and 7 is dated before it)
-        // to 16 (17 is the first time point dated past 30 + 5)
-        assert_eq!(key_window(store[&k].as_ref(), &mut obs), Some(DueWindow::new(8, 16)));
-        let f = frontier(&[open(17)]);
-        due.clean_frontiers(&[f.borrow()], &mut store, &mut obs);
-        let seq = store.get_mut(&k).expect("the parked beta keeps the key");
-        assert_eq!(seq.first_run_beta(), Some(10), "and the run it reaches");
-        assert!(seq.update(&mut obs, 11..12).is_empty(), "9 was emitted once");
-        assert_eq!(seq.first_parked(), None);
-        // placed, the beta joins the run, which goes once its window settles
-        for (tp, ts) in [(18, 38), (19, 40)] {
-            obs.insert(tp, ts);
-            due.dated(ts, &mut store, &mut obs);
-        }
-        let f = frontier(&[open(20)]);
-        due.clean_frontiers(&[f.borrow()], &mut store, &mut obs);
-        assert!(store.is_empty());
     }
 }

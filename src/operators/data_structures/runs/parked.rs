@@ -19,9 +19,13 @@
 //! ([`Parked`]), each run one entry however many betas it holds.
 
 use std::fmt::Debug;
+use std::ops::Range;
 
 use crate::core::gallop::prefix_end;
+#[cfg(any(test, debug_assertions, feature = "checks"))]
+use crate::core::run::RunSet;
 use crate::core::run::Run;
+use crate::operators::data_structures::observation_sequence::ObservationSequence;
 #[cfg(test)]
 use crate::operators::data_structures::runs::legacy_parked::points::{self, ParkedPoints};
 use crate::operators::data_structures::runs::record::{band_span, Band, BandGroup, Entry, Group, Members, Reading};
@@ -561,6 +565,65 @@ impl Parked<()> {
     /// run at a time and hands these ranges to the range insert.
     pub fn release_ranges(&mut self, m: Members, decide: impl FnMut(Run, &mut ()) -> (usize, Probe<()>)) -> Vec<TransmissionRange> {
         self.release(m, decide).into_iter().map(|(placed, ())| placed.betas.into()).collect()
+    }
+}
+
+/// The positions of the runs a key of bounded ONCE or EVENTUALLY took off its
+/// run list because their windows had settled, kept in test, debug and checks
+/// builds (other builds keep nothing). A run is the memory of the positions
+/// it emitted: a beta placed onto one of them later finds no run there and
+/// emits it a second time. No parked beta can be: every time point whose
+/// timestamp can place it lies in the run's window, and under the timestamp
+/// contract each one's timestamp arrived, and its time message swept the
+/// parked betas it can place, before the window settled
+/// ([`SettledRuns::check_released`]).
+#[derive(Clone, Debug, Default)]
+pub struct SettledRuns {
+    #[cfg(any(test, debug_assertions, feature = "checks"))]
+    positions: RunSet,
+}
+
+impl SettledRuns {
+    /// The run holding the positions `lowest..=highest` left the run list
+    /// with its window settled.
+    pub fn settle(&mut self, lowest: usize, highest: usize) {
+        #[cfg(any(test, debug_assertions, feature = "checks"))]
+        self.positions.insert(Run::new(lowest, highest));
+        #[cfg(not(any(test, debug_assertions, feature = "checks")))]
+        let _ = (lowest, highest);
+    }
+
+    /// The parked betas a release placed, `placed`, hold no position of a run
+    /// whose window has settled. `probe` answers a member as the release did,
+    /// with the positions of its record. Read alike or by number, the records
+    /// of a timestamp span's members rise with them, so they lie between the
+    /// first one's first position and the last one's last.
+    pub fn check_released(
+        &self,
+        placed: &[TransmissionRange],
+        obs_seq: &mut ObservationSequence,
+        mut probe: impl FnMut(usize, &mut ObservationSequence) -> Probe<Range<usize>>,
+    ) {
+        #[cfg(any(test, debug_assertions, feature = "checks"))]
+        for range in placed {
+            let spans: Vec<Run> = obs_seq.timestamp_spans(range.start(), range.end()).map(|span| span.tps).collect();
+            for Run { lo, hi } in spans {
+                let (Probe::Placed(first), Probe::Placed(last)) = (probe(lo, obs_seq), probe(hi, obs_seq)) else {
+                    panic!("released parked betas {lo}..={hi} are not placed");
+                };
+                let (from, to) = (first.start.min(last.start), first.end.max(last.end));
+                if let Some(run) = self.positions.successor(from).filter(|run| run.lo <= to) {
+                    panic!(
+                        "parked betas {lo}..={hi} placed at positions {from}..={to} after the run holding \
+                         {}..={} had settled: the timestamp contract gives every time point its timestamp \
+                         before it settles, and its time message sweeps the parked betas it can place",
+                        run.lo, run.hi
+                    );
+                }
+            }
+        }
+        #[cfg(not(any(test, debug_assertions, feature = "checks")))]
+        let _ = (placed, obs_seq, &mut probe);
     }
 }
 

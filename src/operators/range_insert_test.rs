@@ -95,7 +95,7 @@ use crate::operators::data_structures::overlap_free_partial_sequences::shared_lo
 };
 use crate::operators::data_structures::overlap_free_partial_sequences::types::{FutureSatA, FutureSeqA, PastSatA};
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::{
-    parked_without_timestamp, BetaSatisfaction0 as EventuallyWithin, BetaSatisfaction0Inf as EventuallyFromZero,
+    BetaSatisfaction0 as EventuallyWithin, BetaSatisfaction0Inf as EventuallyFromZero,
     BetaSatisfactionA as EventuallyBetween, BetaSatisfactionAInf as EventuallyFrom, NextSatisfactionsGeneral,
     OverlapFreeSequencesFuture,
 };
@@ -103,7 +103,7 @@ use crate::operators::data_structures::overlap_free_sequences::future_eventually
 use crate::operators::data_structures::overlap_free_sequences::future_next::variant_general as next;
 use crate::operators::data_structures::overlap_free_sequences::neighbour_position::{alike_probes, NeighbourInsert};
 use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::{
-    parked_reach, parked_reaches, BetaSatisfaction0, BetaSatisfaction0Inf, BetaSatisfactionA as OnceBetween,
+    BetaSatisfaction0, BetaSatisfaction0Inf, BetaSatisfactionA as OnceBetween,
     OverlapFreeSequencesPast, PrevSatisfactionsGeneral,
 };
 use crate::operators::data_structures::overlap_free_sequences::past_once::variant_a_b as once_a_b;
@@ -2045,54 +2045,6 @@ fn dead_betas_drop_as_one_by_one() {
         assert!(dead.get(&("EVENTUALLY", format!("{lookup:?}"))).is_some_and(|n| *n > 10_000), "{lookup:?}: {dead:?}");
     }
     assert!(dead.get(&("ONCE", format!("{:?}", TimestampLookup::Given))).is_some_and(|n| *n > 10_000), "{dead:?}");
-}
-
-/// The positions parked ONCE [a,b] betas can still be placed at, read a
-/// timestamp span at a time (`parked_reaches`), hold back the same runs as
-/// the positions each member can be placed at: for every run of positions on
-/// a grid, some pair of either list meets it exactly when some pair of the
-/// other does. And the earliest parked EVENTUALLY [a,b] beta without a
-/// timestamp, read a span at a time, is the one a walk over every member
-/// finds. After every step of 400 random scripts per window and lookup.
-#[test]
-fn parked_readers_read_a_span_at_a_time() {
-    let holds = |reaches: &[(usize, usize)], lo: usize, hi: usize| reaches.iter().any(|&(first, last)| first <= hi && lo <= last);
-    let mut checked = 0;
-    for (a, b) in A_B_WINDOWS {
-        let interval = bounded(a, b);
-        for lookup in LOOKUPS {
-            for seed in 0..400u64 {
-                let script = random_script::<OnceBetween>(lookup, seed, 12);
-                let mut once: Instance<OnceBetween> = Instance::new(lookup, interval, Path::Ranges);
-                let mut eventually: Instance<EventuallyBetween> = Instance::new(lookup, interval, Path::Ranges);
-                for op in &script {
-                    once.step(op);
-                    eventually.step(op);
-                    let by_span = parked_reaches(&once.subject.parked, interval, &mut once.obs);
-                    let by_member: Vec<(usize, usize)> =
-                        once.subject.parked.members().map(|(tp, ())| parked_reach(tp, interval, &mut once.obs)).collect();
-                    for lo in 0..20 {
-                        for hi in lo..22 {
-                            assert_eq!(
-                                holds(&by_span, lo, hi),
-                                holds(&by_member, lo, hi),
-                                "ONCE {interval:?} under {lookup:?}, seed {seed}, [{lo}, {hi}]: {by_span:?} against {by_member:?} after {script:?}"
-                            );
-                        }
-                    }
-                    let first_without_timestamp =
-                        eventually.subject.parked.members().map(|(tp, ())| tp).find(|tp| parked_without_timestamp(*tp, &eventually.obs));
-                    assert_eq!(
-                        eventually.subject.first_parked_undated(&mut eventually.obs),
-                        first_without_timestamp,
-                        "EVENTUALLY {interval:?} under {lookup:?}, seed {seed} after {script:?}"
-                    );
-                    checked += usize::from(!once.subject.parked.is_empty()) + usize::from(!eventually.subject.parked.is_empty());
-                }
-            }
-        }
-    }
-    assert!(checked > 10_000, "{checked} states with parked betas");
 }
 
 /// A range of a billion time points goes in in a few steps, below a run far

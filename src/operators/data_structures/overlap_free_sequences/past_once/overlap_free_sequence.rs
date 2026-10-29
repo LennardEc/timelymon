@@ -1,14 +1,10 @@
-use crate::operators::data_structures::runs::parked::{Parked, Probe};
+use crate::operators::data_structures::runs::parked::{Parked, Probe, SettledRuns};
 use crate::operators::data_structures::runs::range_insert::{alike_run_by_run, insert_ranges, PerPoint, RangeInsert};
 use crate::operators::data_structures::runs::record::{check_runs, CheckedRuns, Stretch};
-use crate::building_blocks::state_cleaner_data_structures::due_index::Finish;
 use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleaner::{
     CleanUpReport, NoReport, TemporalStateCleanerSpecial,
 };
-use crate::operators::due_clean::{finish_by_ts, start_by_ts, ts_bounds};
-use crate::operators::data_structures::observation_sequence::{
-    InfinityIntervals, ObservationSequence, SpanShape, TimestampSpan,
-};
+use crate::operators::data_structures::observation_sequence::{InfinityIntervals, ObservationSequence};
 use crate::operators::data_structures::overlap_free_sequences::neighbour_position::NeighbourInsert;
 use crate::operators::data_structures::overlap_free_sequences::past_once::shared_functionalities::{
     band_edge, band_rejects,
@@ -244,6 +240,8 @@ pub struct BetaSatisfactionAInf {
 pub struct BetaSatisfactionA {
     pub(crate) satisfactions: Vec<PastSatA>,
     pub(crate) parked: Parked,
+    /// The positions of the runs the clean-up rule took off.
+    pub(crate) settled: SettledRuns,
     pub(crate) min_tp: Option<usize>,
     pub(crate) max_tp: Option<usize>,
     pub(crate) interval: TimeInterval,
@@ -398,7 +396,14 @@ impl_multi_temporal_delegate!(BetaSatisfactionAInf);
 
 impl BetaSatisfactionA {
     pub fn new(interval: TimeInterval) -> BetaSatisfactionA {
-        BetaSatisfactionA { satisfactions: Vec::new(), parked: Parked::new(), min_tp: None, max_tp: None, interval }
+        BetaSatisfactionA {
+            satisfactions: Vec::new(),
+            parked: Parked::new(),
+            settled: SettledRuns::default(),
+            min_tp: None,
+            max_tp: None,
+            interval,
+        }
     }
 
     /// The beta at `tp` against the timestamps known now (`variant_a_b::probe`).
@@ -447,16 +452,14 @@ impl OverlapFreeSequencesPast for BetaSatisfactionA {
         state: &mut TemporalStateCleanerSpecial,
     ) -> CleanUp {
         self.drop_dead_parked(obs_seq);
-        let out = clean_up_a_b(self, frontier_tp, self.interval, obs_seq, &[], state);
+        let out = clean_up_a_b(self, frontier_tp, self.interval, obs_seq, state);
         self.checked(out)
     }
 
-    /// The dead parked betas go first; the due-window rule then also keeps
-    /// every run a waiting one can still be placed into (`parked_reaches`).
+    /// The dead parked betas go first.
     fn clean_below(&mut self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> CleanUp {
         self.drop_dead_parked(obs_seq);
-        let reaches = parked_reaches(&self.parked, self.interval, obs_seq);
-        let out = clean_up_a_b(self, frontier_tp, self.interval, obs_seq, &reaches, &mut NoReport);
+        let out = clean_up_a_b(self, frontier_tp, self.interval, obs_seq, &mut NoReport);
         self.checked(out)
     }
 
@@ -650,71 +653,14 @@ fn clean_up_0_b(
     }
 }
 
-/// The positions each parked beta can still be placed at, `(first, last)`.
-///
-/// A parked beta has emitted nothing, but it is a witness of the positions
-/// it reaches, and the time path places it only when an update's relevant
-/// range covers it: a beta at a time point that is never dated can stay
-/// parked long after its time point settled (a WATERMARK settles without
-/// dating), and a later date can place it then. Placed, it merges into the
-/// runs it overlaps and emits only the positions they lack; a run that a visit
-/// removed in the meantime is no longer there to hold back its positions, and
-/// they come a second time. So a run stays while a parked beta can reach it.
-///
-/// Placed with its timestamp bounds then (`handle_once_time_a_b`), a beta
-/// emits only positions whose timestamp lies certainly within its window, and
-/// bounds only narrow: the positions lie above its time point, from the first
-/// time point that can carry its lowest timestamp plus a to the last that can
-/// carry its highest plus b, unbounded while it has no upper bound or nothing
-/// is dated past that.
-///
-/// The members are read a timestamp span at a time, one pair per span, and a
-/// run overlaps the pair of a span exactly when it overlaps the pair of one
-/// of its members. The members of a span with one timestamp reading reach
-/// from first positions that rise with them up to one last position: the
-/// first member's pair. Those of a span read by number reach from first and
-/// up to last positions that rise with them, and the positions of each
-/// member reach up to right below those of the next or further: the first
-/// member's first position and the last member's last.
-pub(crate) fn parked_reaches(
-    parked: &Parked,
-    interval: TimeInterval,
-    obs_seq: &mut ObservationSequence,
-) -> Vec<(usize, usize)> {
-    let mut reaches = Vec::new();
-    for run in parked.runs() {
-        let spans: Vec<TimestampSpan> = obs_seq.timestamp_spans(run.betas.lo, run.betas.hi).collect();
-        for TimestampSpan { tps, shape } in spans {
-            reaches.push(match shape {
-                SpanShape::Same => parked_reach(tps.lo, interval, obs_seq),
-                SpanShape::Identity => (parked_reach(tps.lo, interval, obs_seq).0, parked_reach(tps.hi, interval, obs_seq).1),
-            });
-        }
-    }
-    reaches
-}
-
-/// The positions the parked beta at `beta` can still be placed at, `(first,
-/// last)` (`parked_reaches`).
-pub(crate) fn parked_reach(beta: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> (usize, usize) {
-    let (low_ts, up_ts) = ts_bounds(obs_seq, beta);
-    let first = start_by_ts(obs_seq, low_ts + interval.get_start()).max(beta + 1);
-    let last = match up_ts.map(|ts| finish_by_ts(obs_seq, ts + interval.get_raw_end())) {
-        Some(Finish::At(tp)) => tp,
-        _ => usize::MAX,
-    };
-    (first, last)
-}
-
-/// `reaches`: the positions parked betas can still be placed at
-/// (`parked_reaches`); a run that overlaps them stays however dead its betas
-/// are. Empty for the statistics trigger, which keeps its rule.
+/// The dead runs go: those whose last beta has left the window. Their windows
+/// have settled, so no parked beta can still be placed onto their positions
+/// (`SettledRuns`).
 fn clean_up_a_b(
     betas: &mut BetaSatisfactionA,
     frontier_tp: usize,
     interval: TimeInterval,
     obs_seq: &mut ObservationSequence,
-    reaches: &[(usize, usize)],
     state: &mut impl CleanUpReport,
 ) -> CleanUp {
     // tp-based equivalent of observations[find_index_tp(&observations, frontier_tp)]
@@ -757,28 +703,8 @@ fn clean_up_a_b(
     }
 
     if let Some(up) = up_opt {
-        // dead runs that a parked beta can still be placed into stay; the
-        // others among the dead go
-        let held = |run: &PastSatA| {
-            reaches.iter().any(|&(first, last)| first <= run.highest && run.lowest <= last)
-        };
-        if betas.satisfactions[..=up].iter().any(|run| held(run)) {
-            let len = betas.satisfactions.len();
-            let mut index = 0usize;
-            betas.satisfactions.retain(|run| {
-                let gone = index <= up && !held(run);
-                index += 1;
-                !gone
-            });
-            if betas.satisfactions.len() == len {
-                state.register_nothing();
-                return Keep;
-            }
-            betas.min_tp = new_min_tp_a(betas.satisfactions.first(), betas.min_tp);
-            let (n_min, n_max, n_n) = betas.min_max_len();
-            state.insert_range(n_min, n_max, n_n);
-            state.register_modified();
-            return Keep;
+        for run in &betas.satisfactions[..=up] {
+            betas.settled.settle(run.lowest, run.highest);
         }
         if up + 1 == betas.satisfactions.len() {
             state.register_remove();

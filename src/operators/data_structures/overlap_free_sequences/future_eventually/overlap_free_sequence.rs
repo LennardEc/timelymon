@@ -1,4 +1,4 @@
-use crate::operators::data_structures::runs::parked::{Parked, Probe};
+use crate::operators::data_structures::runs::parked::{Parked, Probe, SettledRuns};
 use crate::operators::data_structures::runs::range_insert::{alike_run_by_run, insert_ranges, PerPoint, RangeInsert};
 use crate::operators::data_structures::runs::record::{check_runs, CheckedRuns, Stretch};
 use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleaner::{
@@ -7,7 +7,7 @@ use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleane
 use crate::operators::data_structures::overlap_free_sequences::past_once::shared_functionalities::{
     band_edge, band_rejects,
 };
-use crate::operators::data_structures::observation_sequence::{inside_tp, InfinityIntervals, ObservationSequence, TimestampSpan};
+use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::variant_0_b::update_variant_0_b;
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::variant_0_inf::insert_variant_0_inf;
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::variant_a_b::{
@@ -86,13 +86,6 @@ pub trait OverlapFreeSequencesFuture: Banded {
     /// The earliest parked beta: one whose window cannot be placed yet. The
     /// rule never removes it; an update that places it starts a run.
     fn first_parked(&self) -> Option<usize> {
-        None
-    }
-    /// The earliest parked beta whose time point is not dated. Dates arriving
-    /// around it narrow its timestamp, and an update can then place it,
-    /// reading its own bounds and the dates of the positions in its window
-    /// (see `eventually_due::ParkedReads`).
-    fn first_parked_undated(&self, _obs_seq: &mut ObservationSequence) -> Option<usize> {
         None
     }
     /// The window's end b for a bounded window, `None` for an unbounded one.
@@ -242,6 +235,8 @@ pub struct BetaSatisfaction0Inf {
 pub struct BetaSatisfactionA {
     pub(crate) satisfactions: Vec<FutureSatA>,
     pub(crate) parked: Parked,
+    /// The positions of the runs the clean-up rule took off.
+    pub(crate) settled: SettledRuns,
     pub(crate) min_tp: Option<usize>,
     pub(crate) max_tp: Option<usize>,
     pub(crate) interval: TimeInterval,
@@ -249,7 +244,14 @@ pub struct BetaSatisfactionA {
 
 impl BetaSatisfactionA {
     pub fn new(interval: TimeInterval) -> BetaSatisfactionA {
-        BetaSatisfactionA { satisfactions: Vec::new(), parked: Parked::new(), min_tp: None, max_tp: None, interval }
+        BetaSatisfactionA {
+            satisfactions: Vec::new(),
+            parked: Parked::new(),
+            settled: SettledRuns::default(),
+            min_tp: None,
+            max_tp: None,
+            interval,
+        }
     }
 
     /// The beta at `tp` against the timestamps known now (`variant_a_b::probe`).
@@ -474,19 +476,6 @@ impl OverlapFreeSequencesFuture for BetaSatisfactionA {
         self.parked.first().map(|(p, ())| p)
     }
 
-    /// The first member without a timestamp (`parked_without_timestamp`).
-    ///
-    /// The members are read a timestamp span at a time: the members of a span
-    /// read their segments alike, or each has its own number as its
-    /// timestamp, so the first member of a span is without a timestamp
-    /// exactly when every member is.
-    fn first_parked_undated(&self, obs_seq: &mut ObservationSequence) -> Option<usize> {
-        self.parked.runs().iter().find_map(|run| {
-            let spans: Vec<TimestampSpan> = obs_seq.timestamp_spans(run.betas.lo, run.betas.hi).collect();
-            spans.into_iter().map(|span| span.tps.lo).find(|tp| parked_without_timestamp(*tp, obs_seq))
-        })
-    }
-
     fn window_end(&self) -> Option<usize> {
         Some(self.interval.get_raw_end())
     }
@@ -517,18 +506,6 @@ impl Banded for BetaSatisfactionA {
     fn band_reject(&self, lower: usize, upper: usize) -> bool {
         band_rejects(&self.satisfactions, self.min_tp, self.max_tp, lower, upper)
             && self.parked.band_rejects(lower, upper)
-    }
-}
-
-/// Whether the parked beta at `tp` is without a timestamp: the sequence
-/// knows its time point only as lying inside a segment of time points, not
-/// with a timestamp of its own. Below the kept history the sequence answers
-/// with its first segment, which lies above the time point: a beta there
-/// counts as having a timestamp.
-pub(crate) fn parked_without_timestamp(tp: usize, obs_seq: &ObservationSequence) -> bool {
-    match obs_seq.interval_at(tp) {
-        InfinityIntervals::Literal(..) => false,
-        segment => inside_tp(&segment, tp),
     }
 }
 
@@ -658,6 +635,9 @@ fn clean_up_a_b(
     }
 
     if let Some(up) = opt_up {
+        for run in &betas.satisfactions[..=up] {
+            betas.settled.settle(run.lowest, run.highest);
+        }
         if up + 1 == betas.satisfactions.len() {
             if betas.parked.is_empty() {
                 state.register_remove();
