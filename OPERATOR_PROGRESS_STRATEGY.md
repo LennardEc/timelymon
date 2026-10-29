@@ -1504,9 +1504,11 @@ Compare the non-LETPAST siblings, where the same step gave 0 -> 1421 and 0 -> 73
 
 The reason is structural rather than a defect. Inside a LETPAST cycle the operator's own inputs
 include the feedback stream, whose frontier derives from its own output. The settled cut is the
-INTERSECTION over all inputs, so the loop's frontier binds and there are no settled regions above
-the straggler to release into. Excluding the feedback input from the cut would not be a fix but a
-soundness bug: the recursion genuinely constrains what is settled.
+INTERSECTION over all inputs, so the loop's frontier binds and there are no settled stretches above
+the late fact to release into. Excluding the feedback input from the cut would not be a fix but a
+soundness bug: the recursion does constrain what is settled. How far the loop's frontier holds back
+is what the fixed summaries force, though, not what the semantics force (corrected 2026-10-18; see
+clause 3 of the answer below).
 
 **Step 3 is therefore not the next move here, and would not help.** The blocker is the cycle's own
 frontier, not this operator's release path or its capability handling, so converting the capability
@@ -1522,11 +1524,11 @@ verdict-identical at 1 and 4 workers on three LETPAST shapes, debug suite 564/0,
 12/12, 31/31 replays including `letpast-agg-multiworker-deadlock` (60 hammer runs at w4+w6) and
 the four `letpast-*-diff` VeriMon differentials.
 
-## ANSWERED: a gap ENTERS a LETPAST cycle but cannot SURVIVE one trip around it
+## ANSWERED: a gap ENTERS a LETPAST cycle, and the fixed summaries close it in one trip around it
 
 Measured 2026-07-31 by tracing the frontier an anti-join reads from a genuinely recursive
 subtree, `C(x,y) AND NOT (LETPAST rec(x,y) = (B(x,y) OR (ONCE [1,3] rec(x,y))) IN rec(x,y))`,
-on the straggler fixture. The published frontier is
+on the late-fact fixture (pf_straggler). The published frontier is
 
 ```
 [TimePoint(0), Interval(1, MAX)]     (1512 of 1527 reads)
@@ -1534,15 +1536,15 @@ on the straggler fixture. The published frontier is
 
 Three layers to the answer, one per clause:
 
-1. **The gap enters.** `TimePoint(0)` is the external straggler island, visible inside and past
-   the cycle as an ISLAND, not collapsed into an `open(0)` prefix. The input protocol and the
+1. **The gap enters.** `TimePoint(0)` is the late fact's live stretch, visible inside and past
+   the cycle as a LIVE STRETCH, not collapsed into an `open(0)` prefix. The input protocol and the
    hull publishing work through the loop boundary.
-2. **It cannot survive the loop.** The tail is pinned at `open(1)` forever. Any in-cycle operator
-   holding a bounded claim at the straggler (which it must, to cover its owed output there) has
+2. **The loop's summaries close it.** The tail is pinned at `open(1)` forever. Any in-cycle operator
+   holding a bounded claim at the late fact (which it must, to cover its owed output there) has
    that claim propagated around the loop, and the path passes through the strict-past guard's
    `By(1)` summary, which widens `covering(0, e)` to `open(1)`. The loop edge re-injects that open
    element into every in-cycle frontier, so the live set is `[0,0] union [1, inf) = [0, inf)` and
-   nothing above the straggler ever settles, inside the cycle or in what it publishes.
+   nothing above the late fact ever settles, inside the cycle or in what it publishes.
 3. **For genuine recursion this prefix is what the fixed summaries force, not what the semantics
    force** (corrected 2026-10-18; the clause first said that no sound tracker could settle
    anything above an unresolved time point). With path summaries that know nothing of
@@ -1571,7 +1573,8 @@ Two footnotes that keep the result honest:
   fix is at the PLANNER (lower a non-recursive LETPAST to LetSimple), not in the progress plane.
 
 With this, the campaign's map is complete: every remaining "gap dies here" is either the future
-family (untouched) or semantically necessary.
+family (untouched) or forced by the LETPAST loop's fixed summaries (clause 3 above; corrected
+2026-10-18, the line first said "semantically necessary").
 
 ## Planner lowering: non-recursive LETPAST becomes LET
 
@@ -1582,7 +1585,7 @@ principled test, not a syntactic scan: shadowing by inner Lets is already handle
 still lower). A genuinely recursive binding keeps the loop, the `is_in_let_past` variants, and
 the widening summaries, all of which the cycle answer above shows are load-bearing there.
 
-Payoff on the straggler fixture: `LETPAST rec(z,y) = (z <- CNT x; y (ONCE [0,4] A(x,y))) IN
+Payoff on the late-fact fixture: `LETPAST rec(z,y) = (z <- CNT x; y (ONCE [0,4] A(x,y))) IN
 rec(z,y)` streams **1421** of 1450 before close (was 0), identical to the plain aggregation,
 because the vacuous loop and its `open(lo+1)` pin are simply gone.
 
@@ -1618,7 +1621,7 @@ Done 2026-07-31. The guard's two conservative-false arms for bindings are replac
   constructor, which mirrors `let_map`'s install/shadow/restore exactly. The resolver returns
   `Option<bool>`: `None` means unbound, i.e. a base predicate.
 
-Measured on the straggler fixture, verdict lines streamed before close (was 0 in every row):
+Measured on the late-fact fixture, verdict lines streamed before close (was 0 in every row):
 
 | formula | streams |
 |---|---|
@@ -1634,13 +1637,13 @@ to their alpha both locally and through the resolver, innermost shadowing wins) 
 verdict sets identical in all 12 differential configurations including a twice-shadowed LET and
 a watermark trace, never vacuous; release suite x3 at 566/0; flake check 12/12; 31/31 replays.
 
-## Genuine recursion under the anti-join: the exclusion forfeits NOTHING (measured)
+## Genuine recursion under the anti-join: on the mid fixture the exclusion forfeits nothing (measured)
 
 The last 0 in the widening tables had two possible explanations the tp-0 fixture cannot separate:
 the guard's LETPAST exclusion, or semantic necessity. Recursion chains DOWNWARD, so the
-discriminating experiment is a straggler in the MIDDLE of the trace
+discriminating experiment is a late fact in the MIDDLE of the trace
 (`data/Regression/pf_straggler_mid.csv`: identical to pf_straggler, but tp 0 elapses and tp 150
-never does), where everything below the straggler is semantically settleable.
+never does), where everything below the late fact is semantically settleable.
 
 | rhs on the mid fixture | prefix gate | settled gate |
 |---|---|---|
@@ -1659,7 +1662,7 @@ not the semantic optimum.
 
 One boundary case worth recording for the other research track: a recursion with a data-implied
 bound, e.g. `rec = B AND (...)`, has `rec(t) <= B(t)`, so `NOT rec` at a B-absent tp is knowable
-above the straggler WITHOUT the chain. No frontier can express that (it is per-VALUATION,
+above the late fact WITHOUT the chain. No frontier can express that (it is per-VALUATION,
 data-dependent settledness, not control-flow progress); within the frontier paradigm the pin
 stays optimal, and that case is exactly where the per-predicate settledness track (branch
 `prefix_free`) begins.
@@ -2286,7 +2289,10 @@ duplicate. Correctness is pinned instead by
 `variant_0_inf::test::clean_up_keeps_a_group_that_already_emitted_above_the_gap`, which fails on the
 old predicate.
 
-### Still open: `UNTIL [0,b]` occasionally loses the LAST time point at 4 workers
+### Resolved (64b216fa, 2026-08-01): `UNTIL [0,b]` occasionally loses the LAST time point at 4 workers
+
+Resolved by `clip_to_held` (64b216fa); see "This also RESOLVES two items recorded above as open"
+below. The record as it was found:
 
 Found while sweeping for the duplicate above, and NOT the same bug. Plain `B(x,y) UNTIL [0,6]
 A(x,y)` on t11_rand at 4 workers drops `('3,4', 299)` -- the top time point of the trace -- in
@@ -2299,7 +2305,9 @@ Deliberately left OUT of `flake_check.py` (the line is present but commented, wi
 so the battery does not go intermittently red for an open item. Re-enable it when fixing this: it is
 the cheapest reproducer available.
 
-### Still open: the battery itself has an intermittent row
+### Resolved (64b216fa, 2026-08-01): the battery itself has an intermittent row
+
+Resolved by the same `clip_to_held` commit (64b216fa); see below. The record as it was found:
 
 Worth knowing before reading a red run as a regression. `A(x0,x1) AND NOT (EVENTUALLY [0,3]
 B(x0,x1))` w4 on pf_straggler -- an ORIGINAL `flake_check.py` row, not one added on 2026-08-01 --
@@ -2309,7 +2317,10 @@ unloaded, and it also appeared 1/12 on the fixed binary while `regression_replay
 cures it. Two clean full-battery runs on either side of it are the practical way to tell this apart
 from a real regression, and the pristine binary is always available for a matched sample.
 
-### Still open: neg_until drops a verdict in ooo-tuple mode
+### Resolved (64b216fa, b72935df): neg_until drops a verdict in ooo-tuple mode
+
+Confirmed resolved by measurement; see "The neg_until ooo-tuple drop is RESOLVED" below. The
+record as it was found:
 
 A THIRD pre-existing item, found while verifying the `FutureSat0` GC fix and measured against a
 matched control (the same HEAD built with the three predicates reverted, so the only difference is
