@@ -2,19 +2,27 @@
 //! `TIMELYMON_BASELINE_BIN` names gives every time point that joins the trace
 //! a time message of its own, this one names the time points that join
 //! together with one message. Both must give the same verdicts under the
-//! flag, below the trace too: ONCE and PREVIOUS (and every operator in a
-//! LETPAST definition) answer as the store those per-time-point messages
-//! filled. Skipped unless `TIMELYMON_BASELINE_BIN` is set.
+//! flag at one worker, below the trace too: ONCE and PREVIOUS (and every
+//! operator in a LETPAST definition) answer as the store those
+//! per-time-point messages filled. At two workers this binary must give the
+//! verdicts of its own one worker. Skipped unless `TIMELYMON_BASELINE_BIN`
+//! is set.
 //!
 //! The formulas cover every operator family; the inputs are the late-fact
 //! fixtures as they are, closed by claims and a WATERMARK, with empty time
 //! points, and moved up to start at 10 (derived as `tp_eq_ts_binary.rs`
-//! derives them). At one worker the verdicts are the same set, and at two
-//! workers too, with one exception: a bounded NOT UNTIL over ONCE loses its
-//! last verdicts in some runs at two workers on either binary, so the union
-//! of ten runs is compared. A baseline from before NEXT kept the timestamp
-//! below its lowest live time point gives NEXT [0,2] A with ELAPSED 320 early
-//! the three verdicts at 1 less, at one worker too.
+//! derives them). The bounded NOT UNTIL over ONCE is compared at two workers
+//! as the union of ten runs: it lost its last verdicts in some runs there
+//! when this test was written.
+//!
+//! The baseline is not run at two workers: a binary from before the time
+//! messages named ranges gives PREVIOUS and NEXT other verdicts at two
+//! workers than at one, defects fixed since. Such a binary also differs at
+//! one worker, and there the difference is the baseline's: PREVIOUS [0,2]
+//! and [0,3] A lack verdicts on six of the inputs, and NEXT [1,1] and [0,2] A
+//! with ELAPSED 320 early the three at 1 (NEXT dropped the timestamp below
+//! its lowest live time point); this binary gives them, as the definitions
+//! do with timestamp = time point.
 
 use std::collections::BTreeSet;
 use std::io::Write;
@@ -54,7 +62,7 @@ const FORMULAS: [&str; 27] = [
 ];
 
 /// The bounded NOT UNTIL over ONCE, compared as the union of ten runs at two
-/// workers.
+/// workers against one.
 fn varies_at_two_workers(policy: &str) -> bool {
     policy.contains("UNTIL [0,4] (ONCE")
 }
@@ -193,15 +201,12 @@ fn tp_eq_ts_gives_the_verdicts_of_one_message_per_time_point() {
                 ));
             }
             let runs = if varies_at_two_workers(policy) { 10 } else { 1 };
-            let union = |binary: &str| -> Verdicts {
-                (0..runs).flat_map(|_| verdicts(binary, policy, &input, "2")).collect()
-            };
-            let (before, after) = (union(&baseline), union(current));
-            if before != after {
+            let two: Verdicts = (0..runs).flat_map(|_| verdicts(current, policy, &input, "2")).collect();
+            if two != after {
                 differences.push(format!(
-                    "`{policy}` on {name}, two workers ({runs} run(s)): missing {:?}, extra {:?}",
-                    before.difference(&after).collect::<Vec<_>>(),
-                    after.difference(&before).collect::<Vec<_>>()
+                    "`{policy}` on {name}, two workers ({runs} run(s)) against one: missing {:?}, extra {:?}",
+                    after.difference(&two).collect::<Vec<_>>(),
+                    two.difference(&after).collect::<Vec<_>>()
                 ));
             }
         }
