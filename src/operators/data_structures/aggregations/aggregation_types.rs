@@ -1,3 +1,4 @@
+use crate::core::stop::stop_run;
 use crate::operators::data_structures::aggregations::aggregation::AggregationLogic;
 use crate::parser::formula_syntax_tree::Constant::Int;
 use crate::parser::formula_syntax_tree::{AggFunc, Constant, Decimal, DecimalOrInf};
@@ -9,7 +10,9 @@ pub struct AggrCnt {
     count: usize,
 }
 // SUM/AVG accumulate integers in i128 so that summing i64 inputs cannot
-// realistically overflow; mixed Int/Flt input promotes the accumulator to f64.
+// realistically overflow (it takes 2^64 terms); mixed Int/Flt input promotes
+// the accumulator to f64. SUM's result must still fit i64 (`AggrSum::value`);
+// AVG's is a float.
 #[derive(Clone, PartialEq)]
 enum SumAcc {
     Int(i128),
@@ -53,6 +56,24 @@ impl SumAcc {
 #[derive(Clone)]
 pub struct AggrSum {
     sum: SumAcc,
+}
+
+impl AggrSum {
+    /// The sum, or the error that stops the run when an integer sum lies
+    /// outside the i64 range: VeriMon's integers have no bound, so no i64 is
+    /// the right verdict there.
+    fn value(&self) -> Result<Constant, String> {
+        match &self.sum {
+            SumAcc::Int(i) => i64::try_from(*i).map(Int).map_err(|_| {
+                format!(
+                    "SUM overflow: the sum {i} lies outside the 64-bit integer range [{}, {}]",
+                    i64::MIN,
+                    i64::MAX
+                )
+            }),
+            SumAcc::Flt(f) => Ok(Constant::Flt(DecimalOrInf::Decimal(Decimal::new(*f)))),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -132,10 +153,7 @@ impl AggregationLogic for AggrSum {
     }
 
     fn extract(&mut self) -> Constant {
-        match &self.sum {
-            SumAcc::Int(i) => Int(i64::try_from(*i).expect("SUM exceeds the i64 range")),
-            SumAcc::Flt(f) => Constant::Flt(DecimalOrInf::Decimal(Decimal::new(*f))),
-        }
+        self.value().unwrap_or_else(|overflow| stop_run(&overflow))
     }
 
     fn add_cst(&mut self, cst: Constant) {
@@ -356,9 +374,38 @@ impl AggregationLogic for AggrDefault {
 
 #[cfg(test)]
 mod tests {
-    use super::init_aggregation_logic_term;
+    use super::{init_aggregation_logic_term, AggrSum};
+    use crate::operators::data_structures::aggregations::aggregation::AggregationLogic;
     use crate::parser::formula_syntax_tree::Constant::{Flt, Int};
     use crate::parser::formula_syntax_tree::{AggFunc, Constant, Decimal, DecimalOrInf};
+
+    /// SUM of `values`, in the order given: the sum, or the error that stops
+    /// the run.
+    fn sum(values: &[i64]) -> Result<Constant, String> {
+        let mut sum = AggrSum::lift(Int(values[0]));
+        for &x in &values[1..] {
+            sum.add_cst(Int(x));
+        }
+        sum.value()
+    }
+
+    /// A SUM whose result leaves the i64 range is an error naming SUM and the
+    /// exact sum, never a wrapped number; a running sum that leaves the range
+    /// and comes back is a number. AVG divides the sum as a float, so it has
+    /// no such error.
+    #[test]
+    fn a_sum_beyond_the_i64_range_is_an_error_not_a_number() {
+        let range = format!("outside the 64-bit integer range [{}, {}]", i64::MIN, i64::MAX);
+        assert_eq!(sum(&[i64::MAX, 1]), Err(format!("SUM overflow: the sum 9223372036854775808 lies {range}")));
+        assert_eq!(sum(&[i64::MAX, i64::MAX]), Err(format!("SUM overflow: the sum 18446744073709551614 lies {range}")));
+        assert_eq!(sum(&[-i64::MAX, -2]), Err(format!("SUM overflow: the sum -9223372036854775809 lies {range}")));
+        assert_eq!(sum(&[i64::MAX, 1, -1]), Ok(Int(i64::MAX)));
+        assert_eq!(sum(&[i64::MIN, 1, -1]), Ok(Int(i64::MIN)));
+        let mut avg = init_aggregation_logic_term(AggFunc::Avg, Int(i64::MAX));
+        avg.add_cst(Int(i64::MAX));
+        avg.add_cst(Int(i64::MAX));
+        assert_eq!(avg.extract(), float(i64::MAX as f64));
+    }
 
     /// MED of `values`, in the order given.
     fn median(values: &[i64]) -> Constant {

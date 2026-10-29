@@ -607,11 +607,15 @@ handled by SourceGuard, no crash. The two live `todo!()` (init_truncation_functi
 AggrDefault::add_cst) are DEAD CODE (zero callers / never produced by the AggFunc
 dispatch) -- latent traps, not input-reachable. G11 (integer aggregation
 overflow), as of 2026-10-29: SUM and AVG add their integers in i128, so the
-running sum does not wrap. A SUM whose result leaves the i64 range panics when
-it is read ("SUM exceeds the i64 range"); VeriMon's integers have no bound, and
-what SUM should do there is still open. AVG divides the i128 sum as a float.
-MED of an even count takes its two middle values as floats before it adds
-them, as VeriMon does, so it no longer wraps.
+running sum does not wrap. A SUM whose result leaves the i64 range stops the
+run with exit code 2 and `error: SUM overflow: the sum <sum> lies outside the
+64-bit integer range [..]` on stderr, as the user decided on 2026-10-29:
+VeriMon's integers have no bound, so no i64 is the right verdict. No number is
+printed for it, and there is no panic and no abort; what was printed before
+stays printed (`core::stop::stop_run`, also taken by a refused input line;
+pinned by tests/sum_overflow.rs). AVG divides the i128 sum as a float, so it
+has no overflow. MED of an even count takes its two middle values as floats
+before it adds them, as VeriMon does, so it no longer wraps.
 
 ## Verdict-correctness reconciliation (2026-07-21)
 - `once_relevant_range_a_b_special` (the "third T11 copy") is ALREADY CONSOLIDATED

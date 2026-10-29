@@ -20,6 +20,7 @@ use ooomonitor::operators::support::support_operators::format_record_ref;
 use ooomonitor::types::{flatten_transmission_ranges, OperatorOptions, TDataTime, Valuation};
 use ooomonitor::{check_monitorable, create_dataflow, generate_evaluation_plan, parse_formula, Formula};
 use ooomonitor::dataflow_constructor::type_system::TypeSystem;
+use ooomonitor::core::stop::stop_run;
 use ooomonitor::types::extract_base_blue_prints;
 use rand::RngExt;
 use std::path::PathBuf;
@@ -440,15 +441,6 @@ fn main() {
     }
 }
 
-/// A line the parser refuses (`>ELAPSED tp @ ts<`) stops the run with exit
-/// code 2: going on without its claim would report on other input than the
-/// one given. What was printed before stays printed.
-fn stop_at_refused_line(message: &str) -> ! {
-    let _ = io::stdout().flush();
-    eprintln!("error: {message}");
-    std::process::exit(2);
-}
-
 fn execute_with_latency_markers(
     policy: String,
     options: OperatorOptions,
@@ -531,7 +523,7 @@ fn execute_with_latency_markers(
                                     event_count += 1;
                                 }
                                 ParserReturn::Refused(why) => {
-                                    stop_at_refused_line(&format!("cannot read input line {}: `{line}`: {why}", line_no + 1))
+                                    stop_run(&format!("cannot read input line {}: `{line}`: {why}", line_no + 1))
                                 }
                                 ParserReturn::Error(_s) => {
                                     // P9/P10: report instead of silently skipping
@@ -763,7 +755,7 @@ fn execute_from_stdin(
                                 }
                             }
                             ParserReturn::Refused(why) => {
-                                stop_at_refused_line(&format!("cannot read input line {lines_read}: `{line}`: {why}"))
+                                stop_run(&format!("cannot read input line {lines_read}: `{line}`: {why}"))
                             }
                             ParserReturn::Error(s) => {
                                 // stderr, not stdout: the stdout stream is the
@@ -868,7 +860,7 @@ fn execute_from_file(
             if worker.index() == 0 {
                 let mut segments = match parse_file_to_segments(path_data.clone()) {
                     Ok(segments) => segments,
-                    Err(e) => stop_at_refused_line(&format!("cannot read {e}")),
+                    Err(e) => stop_run(&format!("cannot read {e}")),
                 };
                 // P8: reconcile per-record type inference with the declared
                 // signature before feeding the dataflow.
