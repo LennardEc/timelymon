@@ -2,6 +2,7 @@ use crate::core::run::Run;
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimestampLookup};
 use crate::parser::formula_syntax_tree::Constant;
 use crate::progress::cycle::CyclePorts;
+use crate::progress::HighestNamed;
 use crate::types::Intervals::{Interval, Literal};
 use crate::types::TDataTime::TimePoint;
 use crate::types::TransmissionRange::{Multiple, Single};
@@ -655,6 +656,10 @@ pub struct OperatorOptions {
     /// with every verdict of it (operators::past_temporal::lazy_neg_since_join).
     /// On by default; `--eager-neg-since` turns it off.
     lazy_neg_since: bool,
+    /// The highest time point the input named, which the run's source hands
+    /// to its output sinks when the input ends. Every clone shares it, so the
+    /// source and every worker's sink of one run see the same.
+    highest_named: HighestNamed,
 }
 
 impl OperatorOptions {
@@ -683,6 +688,7 @@ impl OperatorOptions {
             lookup: TimestampLookup::Given,
             domain_cut: false,
             lazy_neg_since: true,
+            highest_named: HighestNamed::default(),
         }
     }
 
@@ -710,6 +716,7 @@ impl OperatorOptions {
             lookup: self.lookup,
             domain_cut: self.domain_cut,
             lazy_neg_since: self.lazy_neg_since,
+            highest_named: self.highest_named.clone(),
         }
     }
 
@@ -852,6 +859,12 @@ impl OperatorOptions {
     }
     pub fn set_lazy_neg_since(&mut self, lazy_neg_since: bool) {
         self.lazy_neg_since = lazy_neg_since;
+    }
+    /// Where the run's source hands the highest time point the input named
+    /// ([`InputFeeder::new`](crate::progress::InputFeeder::new)) and its
+    /// output sinks read it.
+    pub fn highest_named(&self) -> HighestNamed {
+        self.highest_named.clone()
     }
     pub fn set_batch_delimiter(&mut self, batch_delimiter: String) {
         self.batch_delimiter = batch_delimiter

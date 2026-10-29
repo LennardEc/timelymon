@@ -127,7 +127,7 @@ pub fn run_typed(sig: &str, log: &str, policy: &str) -> (Option<i32>, Verdicts, 
 }
 
 /// The time points of a `-m 1` range, `a` or `a-b`.
-fn time_points(tps: &str) -> std::ops::RangeInclusive<usize> {
+pub fn time_points(tps: &str) -> std::ops::RangeInclusive<usize> {
     match tps.split_once('-') {
         Some((lo, hi)) => lo.parse().unwrap()..=hi.parse().unwrap(),
         None => tps.parse().unwrap()..=tps.parse().unwrap(),

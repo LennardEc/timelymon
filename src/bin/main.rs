@@ -68,7 +68,11 @@ pub struct ProgArgs {
     output_file: Option<String>,
 
     /// write to file, or stdout when no --output-file is given (0), print to
-    /// stdout (1), batched print to stdout (2) or disregard output (3)
+    /// stdout (1), batched print to stdout (2) or disregard output (3). -m 1
+    /// and -m 2 print a verdict as `(..): Time point(s) a-b`, and worker 0
+    /// prints `SETTLED: Time point(s) a-b` once no verdict can come for those
+    /// time points: after their verdicts, each time point once, and at the end
+    /// of the input every time point up to the highest one the input named
     #[structopt(short = "m", long, default_value = "0")]
     mode_out_put: usize,
 
@@ -76,8 +80,9 @@ pub struct ProgArgs {
     #[structopt(short = "S", long, default_value = "1000")]
     step: usize,
 
-    /// Batched output: with -m 2, a worker prints once this many output lines
-    /// have gathered, and the lines left when the input ends
+    /// Batched output: with -m 2, every output line goes to worker 0, which
+    /// prints once this many lines have gathered, and the lines left when the
+    /// input ends.
     #[structopt(short = "b", long, default_value = "1")]
     batch_output: usize,
 
@@ -485,8 +490,15 @@ fn execute_with_latency_markers(
                 });
 
             if worker.index() == 0 {
-                let mut feeder =
-                    InputFeeder::new(input, cap, time_input, time_cap, tp_eq_ts, sig_preds.clone());
+                let mut feeder = InputFeeder::new(
+                    input,
+                    cap,
+                    time_input,
+                    time_cap,
+                    tp_eq_ts,
+                    sig_preds.clone(),
+                    options.highest_named(),
+                );
                 for (line_no, line_res) in io::stdin().lines().enumerate() {
                     if let Ok(lines) = line_res {
                         // A fact that gives a new time point its timestamp can
@@ -655,8 +667,15 @@ fn execute_from_stdin(
                 });
 
             if worker.index() == 0 {
-                let mut feeder =
-                    InputFeeder::new(input, cap, time_input, time_cap, tp_eq_ts, sig_preds.clone());
+                let mut feeder = InputFeeder::new(
+                    input,
+                    cap,
+                    time_input,
+                    time_cap,
+                    tp_eq_ts,
+                    sig_preds.clone(),
+                    options.highest_named(),
+                );
                 let mut reader = BufReader::with_capacity(STDIN_READ_BUFFER, io::stdin());
                 let mut raw = Vec::new();
                 // --eager-steps: facts were given since the last release drain.
@@ -882,8 +901,15 @@ fn execute_from_file(
                 };
 
                 // The signature is applied to the segments above.
-                let mut feeder =
-                    InputFeeder::new(input, cap, time_input, time_cap, tp_eq_ts, Vec::new());
+                let mut feeder = InputFeeder::new(
+                    input,
+                    cap,
+                    time_input,
+                    time_cap,
+                    tp_eq_ts,
+                    Vec::new(),
+                    options.highest_named(),
+                );
                 for (tp, ts) in sampled {
                     feeder.prefeed_timestamp(tp, ts);
                 }

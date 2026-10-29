@@ -36,7 +36,7 @@ mod tests {
     use crate::dataflow_constructor::evaluation_plan_generator::{generate_evaluation_plan, optimize_evaluation_plan};
     use crate::parser::csv_parser::{parser_extended_wrapper, ParserReturn};
     use crate::parser::formula_parser::parse_formula_fact;
-    use crate::progress::{InputFeeder, SourceCounters, TraceDomain};
+    use crate::progress::{HighestNamed, InputFeeder, SourceCounters, TraceDomain};
     use crate::types::TDataTime::TimePoint;
     use crate::types::{default_options, flatten_transmission_ranges, TDataTime};
     use crate::{create_dataflow, parse_formula, Formula};
@@ -157,7 +157,7 @@ mod tests {
                 // as one time message. An empty time point inside the trace
                 // joins with the next fact's range; one at either end is named
                 // on its own, so that the trace has the same bounds.
-                let mut feeder = InputFeeder::new(input, cap, time_input, time_cap, true, Vec::new());
+                let mut feeder = InputFeeder::new(input, cap, time_input, time_cap, true, Vec::new(), HighestNamed::default());
                 let last = rounds.len() - 1;
                 let give = |feeder: &mut InputFeeder, round: usize| {
                     let tp = rounds[round].0;
@@ -822,7 +822,7 @@ mod tests {
                     (input, input_cap, time_input, time_cap, probe)
                 });
 
-            let mut feeder = InputFeeder::new(input, cap, time_input, time_cap, tp_eq_ts, Vec::new());
+            let mut feeder = InputFeeder::new(input, cap, time_input, time_cap, tp_eq_ts, Vec::new(), HighestNamed::default());
             let mut per_time_point = (!tp_eq_ts).then(PerTimePoint::default);
             for line in &lines_owned {
                 if let Some(names) = per_time_point.as_mut() {

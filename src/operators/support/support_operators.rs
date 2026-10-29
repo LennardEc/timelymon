@@ -180,11 +180,26 @@ impl<'scope> SupportOperators<'scope, TDataTime> for MonitorStream<'scope, TData
                 // until `-b` lines have gathered. Once the input frontier is
                 // empty no further line comes, so both print what they hold.
                 let batch_size = if mode == 1 { 1 } else { options.get_output_batch() };
-                unary_sink(self.clone(), Pipeline, "Stdout", move |_| {
+                // Worker 0 alone announces SETTLED lines, from its own
+                // frontier. A verdict's stamp covers its time point, so no
+                // time point leaves the frontier while a verdict for it is on
+                // its way to any worker's sink, and a sink prints a verdict in
+                // the activation that takes it: under `-m 1` every worker
+                // prints its verdicts before worker 0 announces their time
+                // points. A batch of `-m 2` holds its lines past that
+                // activation, so `-m 2` gathers every verdict on worker 0,
+                // whose batches then hold verdicts and SETTLED lines in the
+                // order they came.
+                let announces = self.scope().index() == 0;
+                let printed = if mode == 2 { self.clone().exchange(|_| 0) } else { self.clone() };
+                let highest_named = options.highest_named();
+                unary_sink(printed, Pipeline, "Stdout", move |_| {
                     // Advancement state: every settled range already announced,
                     // and the highest real time-point (to cap the settled tail).
                     // Both derived from the OUTPUT FRONTIER -- pure time-points,
-                    // no obs_seq, no time stream.
+                    // no obs_seq, no time stream -- and from the highest time
+                    // point the input named, which the source hands over when
+                    // the input ends.
                     let mut announced = SettledDelta::new();
                     let mut max_tp: usize = 0;
                     // The output frontier and its settled set, read once per
@@ -196,9 +211,8 @@ impl<'scope> SupportOperators<'scope, TDataTime> for MonitorStream<'scope, TData
                     move |(data_input, data_frontier)| {
                         data_input.for_each_time(|_time, data| {
                             for (val, sats) in data.flat_map(|d| d.drain(..)) {
-                                let value = format_record(val.clone());
+                                let value = format_record_ref(&val);
                                 for sat in sats {
-                                    max_tp = max_tp.max(sat.end());
                                     lines.push(format!(
                                         "{value}: Time point(s) {}",
                                         sat.stringify()
@@ -206,14 +220,19 @@ impl<'scope> SupportOperators<'scope, TDataTime> for MonitorStream<'scope, TData
                                 }
                             }
                         });
-                        progress_lines(
-                            data_frontier.frontier(),
-                            &mut view,
-                            &mut settled,
-                            &mut announced,
-                            &mut max_tp,
-                            &mut lines,
-                        );
+                        if announces {
+                            if let Some(top) = highest_named.get() {
+                                max_tp = max_tp.max(top);
+                            }
+                            progress_lines(
+                                data_frontier.frontier(),
+                                &mut view,
+                                &mut settled,
+                                &mut announced,
+                                &mut max_tp,
+                                &mut lines,
+                            );
+                        }
                         let ended = data_frontier.frontier().is_empty();
                         if !lines.is_empty() && (lines.len() >= batch_size || ended) {
                             println!("{}", lines.join("\n"));
@@ -236,7 +255,8 @@ impl<'scope> SupportOperators<'scope, TDataTime> for MonitorStream<'scope, TData
 /// nothing else -- no obs_seq, no time stream. `max_tp` is refreshed from the
 /// frontier's own bounds so the unbounded `Interval(_, MAX)` that the view
 /// spells for a tail-less frontier (i.e. at end of stream) is capped at the
-/// last real time-point.
+/// last real time-point: the highest the input named, which the caller raises
+/// `max_tp` to once the input has ended, or a bounded settled piece's top.
 fn progress_lines(
     frontier: timely::progress::frontier::AntichainRef<'_, TDataTime>,
     view: &mut SettledView,
@@ -313,10 +333,6 @@ pub(crate) fn route_broadcast_all<'scope>(
         })
         .exchange(|routed| routed.0)
         .map(|routed| routed.1)
-}
-
-pub fn format_record(rec: Vec<Constant>) -> String {
-    format_record_ref(&rec)
 }
 
 /// `(c1,c2,...)`, each constant in its Display spelling: the valuation text
@@ -524,8 +540,9 @@ mod settled_announcer {
             Both { legacy_announced: Vec::new(), legacy_max_tp: 0, announced: SettledDelta::new(), max_tp: 0 }
         }
 
-        /// One sink activation: a payload ending at `payload_end` raises
-        /// `max_tp` (as the sink bodies do), then the frontier is announced.
+        /// One sink activation: `payload_end` raises `max_tp` (as a
+        /// verdict's end did in the frozen sink, and as the highest time
+        /// point the input named does now), then the frontier is announced.
         fn activate(&mut self, payload_end: Option<usize>, settled: &[Intervals], context: &dyn std::fmt::Debug) {
             if let Some(end) = payload_end {
                 self.legacy_max_tp = self.legacy_max_tp.max(end);

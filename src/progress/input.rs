@@ -8,6 +8,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::ops::RangeInclusive;
+use std::sync::{Arc, OnceLock};
 
 use timely::dataflow::operators::vec::unordered_input::UnorderedHandle;
 use timely::dataflow::operators::ActivateCapability;
@@ -35,6 +36,28 @@ pub struct FactFed {
     /// The record gave a time point its first timestamp: its own, or under
     /// `--tp-eq-ts` one of the time points it adds to the trace.
     pub gave_ts: bool,
+}
+
+/// The highest time point the input named, which the source hands to the
+/// output sinks of its run when the input ends. The trace runs up to it, so
+/// a sink caps the settled time points it announces there once the frontier
+/// leaves no tail. One per run: every worker's sink shares it, and a run's
+/// input ends once.
+#[derive(Clone, Debug, Default)]
+pub struct HighestNamed(Arc<OnceLock<usize>>);
+
+impl HighestNamed {
+    /// The input has ended, and `tp` is the highest time point it named. A
+    /// second end of the same run's input changes nothing.
+    fn hand(&self, tp: usize) {
+        let _ = self.0.set(tp);
+    }
+
+    /// The highest time point the input named, once the input has ended;
+    /// `None` before, and after an input that named none.
+    pub fn get(&self) -> Option<usize> {
+        self.0.get().copied()
+    }
 }
 
 /// The source of a monitor run: worker 0 holds one, every other worker holds
@@ -66,6 +89,9 @@ pub struct InputFeeder {
     /// Applied to each fact given by [`InputFeeder::fact`]; empty = no
     /// signature (or one already applied by the caller).
     signature: Vec<PredSig>,
+    /// Where the end of the input hands the highest time point named: the
+    /// run's output sinks.
+    sinks: HighestNamed,
 }
 
 impl InputFeeder {
@@ -76,6 +102,7 @@ impl InputFeeder {
         time_cap: ActivateCapability<TDataTime>,
         tp_eq_ts: bool,
         signature: Vec<PredSig>,
+        sinks: HighestNamed,
     ) -> Self {
         InputFeeder {
             data,
@@ -86,6 +113,16 @@ impl InputFeeder {
             trace: tp_eq_ts.then(TraceDomain::default),
             highest_named: None,
             signature,
+            sinks,
+        }
+    }
+
+    /// The highest time point the input named so far: under `--tp-eq-ts` the
+    /// top of the trace, else the highest time point a line or a claim named.
+    fn highest_named(&self) -> Option<usize> {
+        match &self.trace {
+            Some(trace) => trace.highest(),
+            None => self.highest_named,
         }
     }
 
@@ -318,11 +355,17 @@ impl InputFeeder {
     }
 
     /// The end of the input: it settles every live time point of the trace,
-    /// from 0 to the highest one named. Then the guard's summary on stderr,
-    /// and the counters. The handles and capabilities drop here.
+    /// from 0 to the highest one named, and hands that time point to the
+    /// output sinks before the capabilities drop, so a sink that sees the
+    /// frontier leave no tail knows where the trace ends. Then the guard's
+    /// summary on stderr, and the counters. The handles and capabilities drop
+    /// here.
     pub fn finish(mut self) -> SourceCounters {
         if let Some(top) = self.highest_named {
             self.settles(Run::new(0, top));
+        }
+        if let Some(top) = self.highest_named() {
+            self.sinks.hand(top);
         }
         self.guard.report();
         self.guard.counters()
@@ -382,7 +425,7 @@ pub fn release_drain(worker: &mut Worker) {
 
 #[cfg(test)]
 mod tests {
-    use super::{warm_up_timestamps, FactFed, InputFeeder, SourceCounters};
+    use super::{warm_up_timestamps, FactFed, HighestNamed, InputFeeder, SourceCounters};
     use crate::parser::csv_parser::Segment;
     use crate::parser::formula_syntax_tree::{Arg, Constant, Formula};
     use crate::parser::signature_parser::{PredSig, SigType};
@@ -401,6 +444,8 @@ mod tests {
         time: Vec<(TDataTime, Vec<usize>)>,
         data: Vec<(TDataTime, Vec<Formula>)>,
         counters: super::SourceCounters,
+        /// What the end of the input handed to the output sinks.
+        highest_named: Option<usize>,
     }
 
     fn run(
@@ -412,6 +457,8 @@ mod tests {
         let (data_send, data_recv) = std::sync::mpsc::channel();
         let time_send = std::sync::Arc::new(std::sync::Mutex::new(time_send));
         let data_send = std::sync::Arc::new(std::sync::Mutex::new(data_send));
+        let sinks = HighestNamed::default();
+        let handed = sinks.clone();
         let counters = timely::execute(timely::Config::thread(), move |worker| {
             let time_send = time_send.lock().unwrap().clone();
             let data_send = data_send.lock().unwrap().clone();
@@ -422,7 +469,7 @@ mod tests {
                 data_stream.capture_into(data_send);
                 (data, data_cap, time, time_cap)
             });
-            let mut feeder = InputFeeder::new(data, data_cap, time, time_cap, tp_eq_ts, signature.clone());
+            let mut feeder = InputFeeder::new(data, data_cap, time, time_cap, tp_eq_ts, signature.clone(), sinks.clone());
             drive(&mut feeder);
             feeder.finish()
         })
@@ -444,7 +491,38 @@ mod tests {
             time: messages(time_recv.iter().collect()),
             data: messages(data_recv.iter().collect()),
             counters,
+            highest_named: handed.get(),
         }
+    }
+
+    /// The end of the input hands the output sinks the highest time point
+    /// the input named, and nothing before it ends: without the flag the
+    /// highest a line or a claim names (a WATERMARK the highest it settles),
+    /// under `--tp-eq-ts` the top of the trace. An input that names none
+    /// hands none.
+    #[test]
+    fn the_end_of_the_input_hands_the_highest_time_point_named_to_the_sinks() {
+        let got = run(false, Vec::new(), |f| {
+            f.fact(4, Some(4), fact("A", &[1, 1]));
+            assert!(f.watermark(9));
+            assert_eq!(f.sinks.get(), None, "handed before the end of the input");
+        });
+        assert_eq!(got.highest_named, Some(8));
+        let got = run(false, Vec::new(), |f| {
+            f.timestamp_line(3, 3);
+            f.elapsed(12);
+            f.fact(5, Some(5), fact("A", &[1, 1]));
+        });
+        assert_eq!(got.highest_named, Some(12));
+        let got = run(true, Vec::new(), |f| {
+            f.fact(4, None, fact("A", &[1, 1]));
+            f.elapsed(11);
+            f.fact(6, None, fact("A", &[2, 2]));
+            assert_eq!(f.sinks.get(), None, "handed before the end of the input");
+        });
+        assert_eq!(got.highest_named, Some(11));
+        assert_eq!(run(false, Vec::new(), |_| {}).highest_named, None);
+        assert_eq!(run(true, Vec::new(), |_| {}).highest_named, None);
     }
 
     #[test]

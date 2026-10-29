@@ -21,7 +21,7 @@ pub mod source_guard;
 pub mod time_message;
 pub mod trace_domain;
 
-pub use input::{release_drain, warm_up_timestamps, DataHandle, FactFed, InputFeeder, TimeHandle};
+pub use input::{release_drain, warm_up_timestamps, DataHandle, FactFed, HighestNamed, InputFeeder, TimeHandle};
 pub use island_inputs::IslandInputs;
 pub use source_guard::{SourceCounters, SourceGuard, SOURCE_GUARD_WARN_CAP};
 pub use time_message::TimeMessage;

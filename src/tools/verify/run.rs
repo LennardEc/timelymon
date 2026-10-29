@@ -176,7 +176,7 @@ pub fn run_in_process(
         if index != 0 {
             return None;
         }
-        let mut feeder = InputFeeder::new(data, data_cap, time, time_cap, tp_eq_ts, Vec::new());
+        let mut feeder = InputFeeder::new(data, data_cap, time, time_cap, tp_eq_ts, Vec::new(), options.highest_named());
         let prefeed = schedule.cell().placement == TsPlacement::First;
         let mut since_step = 0usize;
         for item in schedule.items() {
