@@ -148,7 +148,7 @@ impl TemporalSatisfactionSequence for BetaSatisfaction0InfLazyJoin {
             return vec![];
         }
         let mut casted_data = vec![Intervals::Interval(self.lowest, usize::MAX)];
-        temporal_inner_join(&mut casted_data, self.lowest, usize::MAX, ranges)
+        temporal_inner_join(&mut casted_data, ranges)
     }
 
     fn setting_max_tp(self: &mut Self, max_tp: usize) {
@@ -263,21 +263,7 @@ impl TemporalSatisfactionSequence for BetaSatisfaction0 {
                 .collect()
         }
 
-        let mut casted_data = inner_cast(&self.satisfactions);
-        // Probe bounds must be the ACTUAL stored coverage, not min_tp/max_tp:
-        // min_tp is a beta-tp watermark — clean_up resets it to the first
-        // surviving entry's `tp`, which interval merges advance to the NEWEST
-        // merged beta — so it can sit far above satisfactions[0].lowest and
-        // temporal_inner_join would silently skip a late-arriving co-side
-        // probe for a position the stored intervals still cover (delay-mode
-        // missing-verdict bug: tp 118 / key (7,8) on t11_rand, stored
-        // Interval(55,125) vs min_tp 119). An empty store yields (0, 0),
-        // identical to the old unwrap_or defaults (fresh/parked entries
-        // still probe empty without panicking).
-        let tp_min = self.satisfactions.first().map_or(0usize, |s| s.lowest);
-        let tp_max = self.satisfactions.last().map_or(0usize, |s| s.highest);
-
-        temporal_inner_join(&mut casted_data, tp_min, tp_max, ranges)
+        temporal_inner_join(&mut inner_cast(&self.satisfactions), ranges)
     }
 
     fn setting_max_tp(self: &mut Self, max_tp: usize) {
@@ -329,10 +315,7 @@ impl TemporalSatisfactionSequence for BetaSatisfaction0Inf {
         } else {
             vec![]
         };
-        let tp_min = self.lowest;
-        let tp_max = self.max_tp.unwrap_or(0usize);
-
-        temporal_inner_join(&mut casted_data, tp_min, tp_max, ranges)
+        temporal_inner_join(&mut casted_data, ranges)
     }
 
     fn setting_max_tp(self: &mut Self, max_tp: usize) {
@@ -384,15 +367,7 @@ impl TemporalSatisfactionSequence for BetaSatisfactionA {
                 .collect()
         }
 
-        let mut casted_data = inner_cast(&self.satisfactions);
-        // Exact stored-coverage bounds (see BetaSatisfaction0 above): min_tp
-        // is a beta-tp watermark, not the lowest still-stored satisfaction
-        // position. For ONCE[a,b] the beta lowest_tp does lower-bound the
-        // coverage today, but the probe must not depend on that invariant.
-        let tp_min = self.satisfactions.first().map_or(0usize, |s| s.lowest);
-        let tp_max = self.satisfactions.last().map_or(0usize, |s| s.highest);
-
-        temporal_inner_join(&mut casted_data, tp_min, tp_max, ranges)
+        temporal_inner_join(&mut inner_cast(&self.satisfactions), ranges)
     }
 
     fn setting_max_tp(self: &mut Self, max_tp: usize) {
@@ -444,10 +419,7 @@ impl TemporalSatisfactionSequence for BetaSatisfactionAInf {
         } else {
             vec![]
         };
-        let tp_min = self.min_tp.unwrap_or(0usize);
-        let tp_max = self.max_tp.unwrap_or(0usize);
-
-        temporal_inner_join(&mut casted_data, tp_min, tp_max, ranges)
+        temporal_inner_join(&mut casted_data, ranges)
     }
 
     fn setting_max_tp(self: &mut Self, max_tp: usize) {
@@ -666,6 +638,29 @@ mod merged_past_join_wrapper_tests {
         assert!(!placed.is_empty(), "the window of beta 5 is placed now");
         assert!(seq.join_wrapper(&vec![TransmissionRange::Multiple(0, 6)]).is_empty());
         assert!(!seq.join_wrapper(&vec![TransmissionRange::Multiple(7, 7)]).is_empty());
+    }
+
+    // The window of a ONCE[a,*) beta placed by a later timestamp answers
+    // every probe inside it, also after a later beta: the timestamps of
+    // 0..=5 place the window of beta 0 from 2 on, then beta 9 arrives without
+    // a timestamp. A co-side tuple at 3 must match.
+    #[test]
+    fn once_a_inf_window_placed_by_a_timestamp_answers_probes_after_a_later_beta() {
+        use crate::operators::data_structures::observation_sequence::TimeSeq;
+
+        let mut obs = ObservationSequence::init();
+        let mut seq = init_once_merged_connectives(TimeInterval::new(2, TS::INFINITY));
+        seq.setting_max_tp(0);
+        assert!(seq.insert_into(vec![TransmissionRange::Multiple(0, 0)], &mut obs).is_empty());
+        for i in 0..=5 {
+            obs.insert(i, i);
+        }
+        let placed = seq.update_time(&mut obs, 0..6);
+        assert!(!placed.is_empty(), "the timestamps of 0..=5 place the window of beta 0");
+        seq.setting_max_tp(9);
+        let _ = seq.insert_into(vec![TransmissionRange::Multiple(9, 9)], &mut obs);
+        let res = seq.join_wrapper(&vec![TransmissionRange::Multiple(3, 3)]);
+        assert!(!res.is_empty(), "the window of beta 0 covers 3, got {:?}", res);
     }
 
     // Regression for the delay-mode missing-verdict bug (tp 118 / key (7,8)

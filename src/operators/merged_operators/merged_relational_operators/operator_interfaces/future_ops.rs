@@ -81,16 +81,7 @@ impl TemporalSatisfactionSequence for BetaSatisfaction0 {
                 .collect()
         }
 
-        let mut casted_data = inner_cast(&self.satisfactions);
-        // Exact stored-coverage bounds (see past_ops BetaSatisfaction0):
-        // clean_up resets min_tp to the first surviving entry's beta tp,
-        // which for EVENTUALLY sits ABOVE the satisfaction interval start
-        // (satisfied positions precede the beta), so a late co-side probe
-        // below it was silently skipped despite stored coverage.
-        let tp_min = self.satisfactions.first().map_or(0usize, |s| s.lowest);
-        let tp_max = self.satisfactions.last().map_or(0usize, |s| s.highest);
-
-        temporal_inner_join(&mut casted_data, tp_min, tp_max, ranges)
+        temporal_inner_join(&mut inner_cast(&self.satisfactions), ranges)
     }
 
     fn setting_max_tp(self: &mut Self, max_tp: usize) {
@@ -142,10 +133,7 @@ impl TemporalSatisfactionSequence for BetaSatisfaction0Inf {
         } else {
             vec![]
         };
-        let tp_min = self.min_tp.unwrap_or(0usize);
-        let tp_max = self.max_tp.unwrap_or(0usize);
-
-        temporal_inner_join(&mut casted_data, tp_min, tp_max, ranges)
+        temporal_inner_join(&mut casted_data, ranges)
     }
 
     fn setting_max_tp(self: &mut Self, max_tp: usize) {
@@ -197,16 +185,7 @@ impl TemporalSatisfactionSequence for BetaSatisfactionA {
                 .collect()
         }
 
-        let mut casted_data = inner_cast(&self.satisfactions);
-        // Exact stored-coverage bounds — this is the EVENTUALLY[1,7] delay
-        // failure (tp 127 / key (7,8) on t11_rand): clean_up set min_tp to
-        // the surviving betas' lowest_tp (128) while the stored satisfaction
-        // interval was (46,127), so the late base-side probe at 127 was
-        // skipped by the range.end() < tp_min guard.
-        let tp_min = self.satisfactions.first().map_or(0usize, |s| s.lowest);
-        let tp_max = self.satisfactions.last().map_or(0usize, |s| s.highest);
-
-        temporal_inner_join(&mut casted_data, tp_min, tp_max, ranges)
+        temporal_inner_join(&mut inner_cast(&self.satisfactions), ranges)
     }
 
     fn setting_max_tp(self: &mut Self, max_tp: usize) {
@@ -254,10 +233,7 @@ impl TemporalSatisfactionSequence for BetaSatisfactionAInf {
         } else {
             vec![]
         };
-        let tp_min = self.min_tp.unwrap_or(0usize);
-        let tp_max = self.max_tp.unwrap_or(0usize);
-
-        temporal_inner_join(&mut casted_data, tp_min, tp_max, ranges)
+        temporal_inner_join(&mut casted_data, ranges)
     }
 
     fn setting_max_tp(self: &mut Self, max_tp: usize) {

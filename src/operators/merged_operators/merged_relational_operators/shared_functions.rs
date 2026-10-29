@@ -8,12 +8,20 @@ use crate::timeunits::TimeInterval;
 use crate::types::{transmission_range_to_interval, Intervals, TransmissionRange};
 use std::cmp::max;
 
+/// Joins the probe `ranges` with stored satisfaction intervals (sorted and
+/// disjoint). A probe range is skipped when it lies outside what the
+/// intervals cover, and the bounds come from the intervals alone: a beta
+/// watermark such as min_tp can sit above the stored coverage (clean-up
+/// resets it to a surviving beta, and a window a later timestamp places
+/// does not lower it) and would skip a probe the intervals answer.
 pub fn temporal_inner_join(
     satisfactions: &mut Vec<Intervals>,
-    tp_min: usize,
-    tp_max: usize,
     ranges: &Vec<TransmissionRange>,
 ) -> Vec<TransmissionRange> {
+    let (Some(first), Some(last)) = (satisfactions.first(), satisfactions.last()) else {
+        return vec![];
+    };
+    let (tp_min, tp_max) = (first.minimum_of(), last.maximum_of());
     let mut results: Vec<TransmissionRange> = Vec::new();
     for range in ranges.into_iter() {
         if range.start() > tp_max || range.end() < tp_min {
