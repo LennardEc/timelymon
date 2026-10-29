@@ -1,7 +1,9 @@
 //! The test harness of the negated-SINCE evaluations (lazy_neg_since_join_test):
 //! random traces with few A's, more C's and B at most time points, run through
 //! the dataflow under several feed orders with the inputs' frontiers following
-//! what is still to come, as claims would.
+//! what is still to come, as claims would. Every feed keeps the timestamp
+//! contract: each time point gets its timestamp, and the time input settles
+//! it only then.
 #![cfg(test)]
 
 use crate::parser::formula_parser::parse_formula_fact;
@@ -42,25 +44,30 @@ pub(super) enum Feed {
     /// points it has received (an `>ELAPSED<` claim per time point): its
     /// frontier is the live set, gaps and all.
     Elapsed(u64),
-    /// In order, but about one time point in five gets no timestamp: it only
-    /// lies between its neighbours' timestamps. The last one has a timestamp:
-    /// a time point without one after the last timestamp exists only for the
-    /// workers that receive something there, or see a frontier beyond it
-    /// before the inputs close, which depends on the schedule (in the plain
-    /// plan as well).
-    MissingTimestamps(u64),
-    /// The time points of `MissingTimestamps(seed)`, each delayed by up to
-    /// three places (the second seed), each input's frontier at its lowest
-    /// time point not yet delivered: a time point with a timestamp can arrive
-    /// after a later one, so the nearest timestamp delivered after a time
-    /// point without one need not be its neighbour's yet.
-    MissingTimestampsShuffled(u64, u64),
-    /// In order, the rounds whose bit is set in the mask without a timestamp
-    /// (the last one keeps its own).
-    Undated(u64),
-    /// The rounds of `Undated(mask)` in a random order (the seed), each input
-    /// settling exactly the time points it has received, as `Elapsed`.
-    UndatedElapsed(u64, u64),
+    /// In order, but the `late` rounds' timestamps come after every other
+    /// round, in the order of their time points: each such time point stays
+    /// live on the time input, its facts in, while the time points above it
+    /// stream through, and in the meantime it only lies between its
+    /// neighbours' timestamps.
+    LateTimestamps(Late),
+    /// The rounds of `LateTimestamps(late)`, each delayed by up to three
+    /// places (the seed), each input's frontier at its lowest time point not
+    /// yet delivered: a time point with a timestamp can arrive after a later
+    /// one, so the nearest timestamp delivered after a time point without one
+    /// need not be its neighbour's yet.
+    LateTimestampsShuffled(Late, u64),
+    /// The rounds of `LateTimestamps(late)` in a random order (the seed), each
+    /// input settling exactly the time points it has received, as `Elapsed`.
+    LateTimestampsElapsed(Late, u64),
+}
+
+/// Which rounds get their timestamps late.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Late {
+    /// About one in five, drawn with the seed.
+    Drawn(u64),
+    /// Those whose bit is set in the mask.
+    Mask(u64),
 }
 
 pub(super) struct XorShift(pub(super) u64);
@@ -153,13 +160,13 @@ pub(super) fn run(policy: &str, rounds: &[Round], workers: usize, feed: Feed, la
     let send = std::sync::Arc::new(std::sync::Mutex::new(send));
     let policy_owned = policy.to_string();
     let mut order: Vec<usize> = (0..rounds.len()).collect();
-    if let Feed::Shuffled(seed) | Feed::Elapsed(seed) | Feed::UndatedElapsed(_, seed) = feed {
+    if let Feed::Shuffled(seed) | Feed::Elapsed(seed) | Feed::LateTimestampsElapsed(_, seed) = feed {
         let mut rng = XorShift(seed | 1);
         for i in (1..order.len()).rev() {
             order.swap(i, rng.below(i + 1));
         }
     }
-    if let Feed::MissingTimestampsShuffled(_, seed) = feed {
+    if let Feed::LateTimestampsShuffled(_, seed) = feed {
         let mut rng = XorShift(seed | 1);
         let delay: Vec<usize> = order.iter().map(|_| rng.below(4)).collect();
         order.sort_by_key(|&round| (round + delay[round], round));
@@ -191,22 +198,22 @@ pub(super) fn run(policy: &str, rounds: &[Round], workers: usize, feed: Feed, la
         if worker.index() == 0 {
             // Each input's frontier follows what it has not received yet, as
             // claims would, so verdicts are released while the feed runs.
-            let gapped = matches!(feed, Feed::Elapsed(_) | Feed::UndatedElapsed(..));
+            let gapped = matches!(feed, Feed::Elapsed(_) | Feed::LateTimestampsElapsed(..));
             let mut data_caps = vec![cap];
             let mut time_caps = vec![time_cap];
             let mut data_given = vec![false; rounds.len()];
             let mut time_given = vec![false; rounds.len()];
             let mut steps: Vec<(Option<usize>, Option<usize>)> = Vec::new();
-            let without_timestamp = rounds_without_timestamp(feed, rounds);
+            let late = late_rounds(feed, rounds.len());
             match feed {
                 Feed::Together
                 | Feed::Shuffled(_)
                 | Feed::Elapsed(_)
-                | Feed::MissingTimestamps(_)
-                | Feed::MissingTimestampsShuffled(..)
-                | Feed::Undated(_)
-                | Feed::UndatedElapsed(..) => {
-                    steps.extend(order.iter().map(|&round| (Some(round), Some(round))));
+                | Feed::LateTimestamps(_)
+                | Feed::LateTimestampsShuffled(..)
+                | Feed::LateTimestampsElapsed(..) => {
+                    steps.extend(order.iter().map(|&round| (Some(round), (!late[round]).then_some(round))));
+                    steps.extend((0..rounds.len()).filter(|&round| late[round]).map(|round| (None, Some(round))));
                 }
                 Feed::DataThenTime => {
                     steps.extend((0..rounds.len()).map(|round| (Some(round), None)));
@@ -226,9 +233,7 @@ pub(super) fn run(policy: &str, rounds: &[Round], workers: usize, feed: Feed, la
             for (data, time) in steps {
                 if let Some(round) = time {
                     let (tp, ts, _) = &rounds[round];
-                    if !without_timestamp[round] {
-                        time_input.activate().session(&mint(&time_caps, *tp)).give(*ts);
-                    }
+                    time_input.activate().session(&mint(&time_caps, *tp)).give(*ts);
                     time_given[round] = true;
                 }
                 if let Some(round) = data {
@@ -269,23 +274,19 @@ pub(super) fn run(policy: &str, rounds: &[Round], workers: usize, feed: Feed, la
     out
 }
 
-/// Which rounds the feed leaves without a timestamp.
-pub(super) fn rounds_without_timestamp(feed: Feed, rounds: &[Round]) -> Vec<bool> {
-    let mut without = vec![false; rounds.len()];
-    match feed {
-        Feed::MissingTimestamps(seed) | Feed::MissingTimestampsShuffled(seed, _) => {
+/// Which of `n` rounds the feed gives their timestamps late.
+fn late_rounds(feed: Feed, n: usize) -> Vec<bool> {
+    let late = match feed {
+        Feed::LateTimestamps(late) | Feed::LateTimestampsShuffled(late, _) | Feed::LateTimestampsElapsed(late, _) => late,
+        _ => return vec![false; n],
+    };
+    match late {
+        Late::Drawn(seed) => {
             let mut rng = XorShift(seed.wrapping_mul(0x2545_F491_4F6C_DD1D) | 1);
-            without.iter_mut().for_each(|u| *u = rng.below(5) == 0);
+            (0..n).map(|_| rng.below(5) == 0).collect()
         }
-        Feed::Undated(mask) | Feed::UndatedElapsed(mask, _) => {
-            without.iter_mut().enumerate().for_each(|(round, u)| *u = round < 64 && mask >> round & 1 == 1);
-        }
-        _ => {}
+        Late::Mask(mask) => (0..n).map(|round| round < 64 && mask >> round & 1 == 1).collect(),
     }
-    if let Some(last) = without.last_mut() {
-        *last = false;
-    }
-    without
 }
 
 #[test]

@@ -3,12 +3,12 @@
 //! aggregation over the SINCE's verdicts: on random traces (repeated
 //! timestamps, gaps), under every feed order, settled time point by time point
 //! or watermarked, and worker count, against the plain plan in order at one
-//! worker; and with time points without a timestamp, against the plain plan
-//! under the same feed. There a C of a window starting above 0 waits for its
-//! own time point's timestamp, in both.
+//! worker; and with time points whose timestamps come late (their facts in
+//! place, their timestamps after the time points above them), against the
+//! same reference, in both plans.
 #[cfg(test)]
 mod tests {
-    use super::super::neg_since_harness::{run, trace, Feed};
+    use super::super::neg_since_harness::{run, trace, Feed, Late};
     use crate::dataflow_constructor::evaluation_plan_generator::Expr::{self, *};
     use crate::dataflow_constructor::evaluation_plan_generator::{generate_evaluation_plan, optimize_evaluation_plan};
     use crate::parse_formula;
@@ -98,17 +98,18 @@ mod tests {
                     }
                 }
                 if !ts_is_tp {
-                    let feed = Feed::MissingTimestamps(seed);
-                    let reference = run(policy, &rounds, 1, feed, false, false);
+                    let feed = Feed::LateTimestamps(Late::Drawn(seed));
                     for workers in [1, 2] {
-                        let got = run(policy, &rounds, workers, feed, true, false);
-                        assert_eq!(
-                            reference,
-                            got,
-                            "`{policy}`, seed {seed}, {workers} worker(s), {feed:?}: fused misses {:?}, adds {:?}",
-                            reference.difference(&got).collect::<Vec<_>>(),
-                            got.difference(&reference).collect::<Vec<_>>()
-                        );
+                        for fused in [false, true] {
+                            let got = run(policy, &rounds, workers, feed, fused, false);
+                            assert_eq!(
+                                reference,
+                                got,
+                                "`{policy}`, seed {seed}, {workers} worker(s), {feed:?}, fused {fused}: misses {:?}, adds {:?}",
+                                reference.difference(&got).collect::<Vec<_>>(),
+                                got.difference(&reference).collect::<Vec<_>>()
+                            );
+                        }
                     }
                 }
             }

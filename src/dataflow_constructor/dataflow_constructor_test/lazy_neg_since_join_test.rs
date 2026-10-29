@@ -1,12 +1,13 @@
 //! The lazy negated SINCE join (operators::past_temporal::lazy_neg_since_join)
 //! must answer `B AND ((NOT A) SINCE_I C)` exactly as the negated SINCE joined
 //! with B: on random traces (repeated timestamps, gaps), under every feed order,
-//! watermarked or settled time point by time point, and worker count, against
-//! the plain plan in order at one worker; and under `--tp-eq-ts` on traces
-//! that keep its promise, empty time points included.
+//! watermarked or settled time point by time point, with timestamps that come
+//! late, and worker count, against the plain plan in order at one worker; and
+//! under `--tp-eq-ts` on traces that keep its promise, empty time points
+//! included.
 #[cfg(test)]
 mod tests {
-    use super::super::neg_since_harness::{run, trace, Feed, Round, Verdicts};
+    use super::super::neg_since_harness::{run, trace, Feed, Late, Round, Verdicts};
     use crate::dataflow_constructor::dataflow_constructor::lazy_neg_since_shape;
     use crate::dataflow_constructor::evaluation_plan_generator::Expr::{self, *};
     use crate::dataflow_constructor::evaluation_plan_generator::{
@@ -90,101 +91,35 @@ mod tests {
                     }
                 }
                 if !ts_is_tp {
-                    check_missing_timestamps(policy, &rounds, seed);
+                    check_late_timestamps(policy, &rounds, seed, &reference);
                 }
             }
         }
     }
 
-    /// The plain SINCE of FORMULAS' plain shapes, B(x0,x1) joined with it.
-    const SINCE_ALONE: [(&str, &str); 9] = [
-        (FORMULAS[0], "(NOT A(x0)) SINCE [0,*) C(x0)"),
-        (FORMULAS[1], "(NOT A(x0)) SINCE [0,3] C(x0)"),
-        (FORMULAS[2], "(NOT A(x0)) SINCE [0,0] C(x0)"),
-        (FORMULAS[3], "(NOT A(x0)) SINCE [2,5] C(x0)"),
-        (FORMULAS[4], "(NOT A(x0)) SINCE [2,*) C(x0)"),
-        (FORMULAS[5], "(NOT A(x0)) SINCE [0,4] C(x0)"),
-        (FORMULAS[6], "(NOT A(x0)) SINCE [1,*) C(x0)"),
-        (FORMULAS[7], "(NOT A(x0)) SINCE [0,4] C2(x0,x1)"),
-        (FORMULAS[8], "(NOT A2(x0,x1)) SINCE [0,*) C2(x0,x1)"),
-    ];
-
-    /// The formulas whose negated SINCE has a window starting above 0.
-    const STARTS_ABOVE_0: [&str; 4] = [FORMULAS[3], FORMULAS[4], FORMULAS[6], FORMULAS[12]];
-
-    /// The plain plan's verdicts against the lazy join's on a trace with time
-    /// points that never get a timestamp: equal, but where the window starts
-    /// above 0. There a C waits in the plain plan for its own time point's
-    /// timestamp, which never comes, while the lazy join answers from the
-    /// timestamp's bounds what they make certain: it misses nothing of the
-    /// plain plan.
-    fn assert_lazy_answers(policy: &str, plain: &Verdicts, lazy: &Verdicts, what: &str) {
-        let (missed, added): (Vec<_>, Vec<_>) =
-            (plain.difference(lazy).collect(), lazy.difference(plain).collect());
-        if STARTS_ABOVE_0.contains(&policy) {
-            assert!(missed.is_empty(), "`{policy}`, {what}: lazy misses {missed:?}");
-        } else {
-            assert!(missed.is_empty() && added.is_empty(), "`{policy}`, {what}: lazy misses {missed:?}, adds {added:?}");
-        }
-    }
-
-    /// Time points without a timestamp: the lazy join must give the same
-    /// verdicts at one and two workers, and with the time points (timestamps
-    /// included) in a random order, and those of the plain SINCE alone joined
-    /// with B where the formula is a plain shape and of the plain plan at one
-    /// and at two workers as `assert_lazy_answers` says.
-    fn check_missing_timestamps(policy: &str, rounds: &[Round], seed: u64) {
-        let feed = Feed::MissingTimestamps(seed);
-        let lazy = run(policy, rounds, 1, feed, true, false);
-        let lazy2 = run(policy, rounds, 2, feed, true, false);
-        assert_eq!(
-            lazy, lazy2,
-            "`{policy}`, seed {seed}, {feed:?}: lazy at 2 workers misses {:?}, adds {:?}",
-            lazy.difference(&lazy2).collect::<Vec<_>>(),
-            lazy2.difference(&lazy).collect::<Vec<_>>()
-        );
-        // Timestamps out of order: a bounded window at a time point without a
-        // timestamp is answered only once no nearer timestamp after it can
-        // still come.
-        for order in [seed * 7, seed * 13] {
-            let shuffled = Feed::MissingTimestampsShuffled(seed, order);
+    /// Time points whose timestamps come late (their facts in place, their
+    /// timestamps after the time points above them), in order and with the
+    /// time points delayed: the lazy join and the plain plan, at one worker
+    /// and at two, give what the plain plan gives in order at one worker.
+    /// While such a time point waits for its timestamp, a bounded window
+    /// there is answered only once no nearer timestamp after it can still
+    /// come.
+    fn check_late_timestamps(policy: &str, rounds: &[Round], seed: u64, reference: &Verdicts) {
+        let late = Late::Drawn(seed);
+        for feed in [Feed::LateTimestamps(late), Feed::LateTimestampsShuffled(late, seed * 7), Feed::LateTimestampsShuffled(late, seed * 13)] {
             for workers in [1, 2] {
-                let got = run(policy, rounds, workers, shuffled, true, false);
-                assert_eq!(
-                    lazy, got,
-                    "`{policy}`, seed {seed}, {workers} worker(s), {shuffled:?}: against the timestamps in order, \
-                     lazy misses {:?}, adds {:?}",
-                    lazy.difference(&got).collect::<Vec<_>>(),
-                    got.difference(&lazy).collect::<Vec<_>>()
-                );
-            }
-        }
-        if let Some((_, since)) = SINCE_ALONE.iter().find(|(f, _)| *f == policy) {
-            let expected = joined_with_b(rounds, &run(since, rounds, 1, feed, false, false));
-            assert_lazy_answers(policy, &expected, &lazy, &format!("seed {seed}, {feed:?}: against `{since}` joined with B"));
-        }
-        for workers in [1, 2] {
-            let plain = run(policy, rounds, workers, feed, false, false);
-            assert_lazy_answers(policy, &plain, &lazy, &format!("seed {seed}, {workers} worker(s), {feed:?}: against the plain plan"));
-        }
-    }
-
-    /// The facts B(x0,x1) at the time points where the SINCE holds for their
-    /// x0 (C over x0) or (x0,x1) (C over both).
-    fn joined_with_b(rounds: &[Round], holds: &Verdicts) -> Verdicts {
-        let mut out = Verdicts::new();
-        for (tp, _, facts) in rounds {
-            for fact in facts {
-                let Some(args) = fact.strip_prefix("B(").and_then(|f| f.strip_suffix(')')) else {
-                    continue;
-                };
-                let x0 = args.split(',').next().unwrap();
-                if holds.contains(&(x0.to_string(), *tp)) || holds.contains(&(args.to_string(), *tp)) {
-                    out.insert((args.to_string(), *tp));
+                for lazy in [false, true] {
+                    let got = run(policy, rounds, workers, feed, lazy, false);
+                    assert_eq!(
+                        reference,
+                        &got,
+                        "`{policy}`, seed {seed}, {workers} worker(s), {feed:?}, lazy {lazy}: misses {:?}, adds {:?}",
+                        reference.difference(&got).collect::<Vec<_>>(),
+                        got.difference(reference).collect::<Vec<_>>()
+                    );
                 }
             }
         }
-        out
     }
 
     #[test]

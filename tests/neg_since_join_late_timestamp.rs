@@ -1,9 +1,12 @@
-//! The lazy negated SINCE join at a time point without a timestamp, through the
-//! binary: a bounded window there reads the greatest timestamp the time point
-//! can have, that of the nearest dated time point after it. Dates arrive in any
-//! order, so that is not the nearest one delivered so far until no time point
-//! in between can still be dated; read earlier, a later date bounds it too
-//! loosely and the verdict is lost (the plain plan keeps it).
+//! `B AND ((NOT A) SINCE [0,1] C)` at a time point whose timestamp comes
+//! late, through the binary: its facts come first, the time points above it
+//! settle, and then its timestamp. Until then a bounded window there can only
+//! read the greatest timestamp the time point can have, that of the nearest
+//! time point after it with one; and timestamps arrive in any order, so that
+//! is not the nearest one delivered so far until no time point in between
+//! can still get one. Read earlier, a later timestamp bounds it too loosely
+//! and the verdict is lost. Whatever the order, the verdict is the one the
+//! time point's own timestamp gives.
 
 use std::collections::BTreeSet;
 use std::io::Write;
@@ -14,17 +17,18 @@ type Verdicts = BTreeSet<(usize, String)>;
 
 const POLICY: &str = "B(x0,x1) AND ((NOT A(x0,x1)) SINCE [0,1] C(x0,x1))";
 
-/// C(1,1) at tp 0 (ts 0), B(1,1) at tp 1 without a timestamp (the watermark
-/// settles it undated), then tp 2 at `ts2` and tp 3 at 10, tp 3 first when
-/// `reversed`. Tp 1 lies in [0, ts2].
-fn input(ts2: usize, reversed: bool) -> String {
-    let head = "C, tp=0, ts=0, x0=1, x1=1\n>ELAPSED 0<\nB, tp=1, x0=1, x1=1\n>WATERMARK 2<\n";
+/// C(1,1) at tp 0 (ts 0), B(1,1) at tp 1 before its timestamp, then tp 2 at
+/// `ts2` and tp 3 at 10, each settled by its ELAPSED claim, tp 3 first when
+/// `reversed`; then tp 1's timestamp `ts1` (at most `ts2`) and its claim.
+fn input(ts1: usize, ts2: usize, reversed: bool) -> String {
+    let head = "C, tp=0, ts=0, x0=1, x1=1\n>ELAPSED 0<\nB, tp=1, x0=1, x1=1\n";
     let tp2 = format!("C, tp=2, ts={ts2}, x0=2, x1=2\n>ELAPSED 2<\n");
     let tp3 = "C, tp=3, ts=10, x0=2, x1=2\n>ELAPSED 3<\n";
+    let tp1 = format!("tp=1, ts={ts1}\n>ELAPSED 1<\n");
     if reversed {
-        format!("{head}{tp3}{tp2}")
+        format!("{head}{tp3}{tp2}{tp1}")
     } else {
-        format!("{head}{tp2}{tp3}")
+        format!("{head}{tp2}{tp3}{tp1}")
     }
 }
 
@@ -55,19 +59,20 @@ fn run(input: &str, workers: &str, step: &str) -> Verdicts {
     verdicts
 }
 
-/// Tp 2 at ts 1: tp 1 is within 1 of the C, whichever date comes first. Tp 2
-/// at ts 5: it may not be, either way.
+/// Tp 1 holds the B within 1 of the C exactly when its own timestamp is at
+/// most 1: at 1 whether tp 2's timestamp (1) already bounds it there or
+/// (5) does not, and not at 5.
 #[test]
-fn lazy_join_waits_for_the_nearest_date_after_an_undated_time_point() {
+fn the_join_waits_for_a_late_timestamp() {
     let holds: Verdicts = [(1, "(1,1)".to_string())].into();
-    for (ts2, expected) in [(1, holds), (5, Verdicts::new())] {
+    for (ts1, ts2, expected) in [(1, 1, holds.clone()), (1, 5, holds), (5, 5, Verdicts::new())] {
         for reversed in [false, true] {
             for workers in ["1", "2"] {
                 for step in ["1", "1000"] {
                     assert_eq!(
-                        run(&input(ts2, reversed), workers, step),
+                        run(&input(ts1, ts2, reversed), workers, step),
                         expected,
-                        "tp 2 at ts {ts2}, after tp 3: {reversed}, -w {workers} -S {step}"
+                        "tp 1 at ts {ts1}, tp 2 at ts {ts2}, after tp 3: {reversed}, -w {workers} -S {step}"
                     );
                 }
             }

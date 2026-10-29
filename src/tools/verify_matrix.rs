@@ -394,10 +394,10 @@ pub const MATRIX: &[MatrixEntry] = &[
     repo("nsagg-5", &[NegSinceAgg], "c <- CNT x0; x1 ((NOT A(x0,x1)) SINCE [0,2] B(x0,x1))", S, T11, "neg_since_agg_test.rs:26 over [0,2]"),
     MatrixEntry {
         flag_sets: EAGER,
-        ..repo("nsince-eager", &[NegSince, Join], "B(x0,x1) AND ((NOT A(x0,x1)) SINCE [0,1] C(x0,x1))", S, T11, "tests/lazy_neg_since_undated.rs:15")
+        ..repo("nsince-eager", &[NegSince, Join], "B(x0,x1) AND ((NOT A(x0,x1)) SINCE [0,1] C(x0,x1))", S, T11, "tests/neg_since_join_late_timestamp.rs:18")
     },
-    repo("lazy-1", &[LazyNegSinceJoin], "B(x0,x1) AND ((NOT A(x0,x1)) SINCE [0,1] C(x0,x1))", S, T11, "tests/lazy_neg_since_undated.rs:15"),
-    repo("lazy-2", &[LazyNegSinceJoin], "B(x0,x1) AND ((NOT A(x0,x1)) SINCE [0,1] C(x0,x1))", S, SF, "tests/lazy_neg_since_undated.rs:15"),
+    repo("lazy-1", &[LazyNegSinceJoin], "B(x0,x1) AND ((NOT A(x0,x1)) SINCE [0,1] C(x0,x1))", S, T11, "tests/neg_since_join_late_timestamp.rs:18"),
+    repo("lazy-2", &[LazyNegSinceJoin], "B(x0,x1) AND ((NOT A(x0,x1)) SINCE [0,1] C(x0,x1))", S, SF, "tests/neg_since_join_late_timestamp.rs:18"),
     wikimedia("wm-R5", &[LazyNegSinceJoin, Projection], WM_R5, RC_A600_1M, RCA_LINES, "measure.sh (R5; KI4 under tp-eq-ts, -w 2)"),
     wikimedia("wm-D17", &[LazyNegSinceJoin, Projection], WM_D17, RC_1M, RC_LINES, "open_loop_both_week/formulas/D17"),
     // UNTIL, finite
