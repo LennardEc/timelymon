@@ -19,6 +19,7 @@
 //! valuation before comparing.
 
 use crate::building_blocks::fast_hash::FastMap;
+use crate::core::run::{Run, RunSet};
 use crate::tools::driver_log::{parse_number, text, DriverLine, LogLines};
 use crate::tools::verdicts::M1Line;
 
@@ -54,16 +55,16 @@ pub struct ReadStats {
     pub other_lines: u64,
 }
 
-/// Each valuation's verdict time points as inclusive ranges; once read, they
-/// are sorted, disjoint and apart (a gap between any two).
+/// Each valuation's verdict time points.
 #[derive(Debug, Default)]
 pub struct VerdictRanges {
-    by_valuation: FastMap<String, Vec<(usize, usize)>>,
+    by_valuation: FastMap<String, RunSet>,
 }
 
 impl VerdictRanges {
     /// Reads every verdict of a run. A MonPoly verdict line that is not a
-    /// relation is an error, so a verdict cannot be lost unseen.
+    /// relation and a TimelyMon range that holds no time point are errors, so
+    /// a verdict cannot be lost unseen.
     pub fn read(lines: LogLines, quotes: Quotes) -> Result<(VerdictRanges, ReadStats), String> {
         let mut ranges = VerdictRanges::default();
         let mut stats = ReadStats::default();
@@ -81,46 +82,44 @@ impl VerdictRanges {
                 }
                 for tuple in &tuples {
                     quotes.key_into(tuple, &mut key);
-                    ranges.insert(&key, ts, ts);
+                    ranges.insert(&key, Run::point(ts));
                 }
                 stats.monpoly_lines += !tuples.is_empty() as u64;
                 return Ok(());
             }
             match M1Line::classify(&monitor) {
                 M1Line::Verdict { valuation, range } => {
+                    let run = range
+                        .time_points()
+                        .ok_or_else(|| format!("a verdict range that holds no time point: {monitor}"))?;
                     quotes.key_into(valuation, &mut key);
-                    ranges.insert(&key, range.start(), range.end());
+                    ranges.insert(&key, run);
                     stats.timelymon_lines += 1;
                 }
                 M1Line::Settled | M1Line::Other => stats.other_lines += 1,
             }
             Ok(())
         })?;
-        for r in ranges.by_valuation.values_mut() {
-            *r = merge(std::mem::take(r));
-        }
         Ok((ranges, stats))
     }
 
-    /// Adds `lo..=hi`; a range that continues the valuation's last one joins
-    /// it, so a verdict printed time point by time point takes one entry.
-    fn insert(&mut self, key: &str, lo: usize, hi: usize) {
-        if !self.by_valuation.contains_key(key) {
-            self.by_valuation.insert(key.to_string(), Vec::new());
+    /// Adds the time points of `run` to the valuation's.
+    fn insert(&mut self, key: &str, run: Run) {
+        if let Some(set) = self.by_valuation.get_mut(key) {
+            set.insert(run);
+            return;
         }
-        let ranges = self.by_valuation.get_mut(key).expect("the key was just inserted");
-        match ranges.last_mut() {
-            Some(last) if last.0 <= lo && lo <= last.1.saturating_add(1) => last.1 = last.1.max(hi),
-            _ => ranges.push((lo, hi)),
-        }
+        let mut set = RunSet::new();
+        set.insert(run);
+        self.by_valuation.insert(key.to_string(), set);
     }
 
     /// Valuations and verdicts (valuation, time point) in scope.
     pub fn totals(&self, scope: &Scope) -> (usize, usize) {
         let mut valuations = 0;
         let mut verdicts = 0;
-        for ranges in self.by_valuation.values() {
-            let n: usize = ranges.iter().map(|&(a, b)| scope.count(a, b)).sum();
+        for set in self.by_valuation.values() {
+            let n = scope.count(set);
             valuations += (n > 0) as usize;
             verdicts += n;
         }
@@ -184,51 +183,6 @@ fn monpoly_tuples(relation: &str) -> Option<Vec<&str>> {
     (depth == 0 && !quoted).then_some(tuples)
 }
 
-/// Sorts and joins overlapping or touching ranges.
-fn merge(mut ranges: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
-    ranges.sort_unstable();
-    let mut out: Vec<(usize, usize)> = Vec::with_capacity(ranges.len());
-    for (a, b) in ranges {
-        match out.last_mut() {
-            Some(last) if a <= last.1.saturating_add(1) => last.1 = last.1.max(b),
-            _ => out.push((a, b)),
-        }
-    }
-    out
-}
-
-/// Ranges in `x` minus ranges in `y` (both merged).
-fn minus(x: &[(usize, usize)], y: &[(usize, usize)]) -> Vec<(usize, usize)> {
-    let mut out = Vec::new();
-    let mut j = 0;
-    for &(a, b) in x {
-        let mut start = a;
-        while j < y.len() && y[j].1 < start {
-            j += 1;
-        }
-        let mut k = j;
-        while start <= b {
-            match y.get(k) {
-                Some(&(c, d)) if c <= b => {
-                    if c > start {
-                        out.push((start, c - 1));
-                    }
-                    if d >= b {
-                        break;
-                    }
-                    start = d + 1;
-                    k += 1;
-                }
-                _ => {
-                    out.push((start, b));
-                    break;
-                }
-            }
-        }
-    }
-    out
-}
-
 /// The time points compared at: those within `from..=to` and, when given,
 /// among `fact_tps` (sorted).
 #[derive(Debug)]
@@ -244,28 +198,30 @@ impl Scope {
         Scope { fact_tps: None, from: 0, to: usize::MAX }
     }
 
-    /// Number of compared time points in [a, b].
-    fn count(&self, a: usize, b: usize) -> usize {
-        let (a, b) = (a.max(self.from), b.min(self.to));
-        if a > b {
-            return 0;
-        }
-        match &self.fact_tps {
-            Some(d) => d.partition_point(|&t| t <= b) - d.partition_point(|&t| t < a),
-            None => b - a + 1,
-        }
+    /// The runs of `set` cut to `from..=to`.
+    fn within_bounds<'a>(&'a self, set: &'a RunSet) -> impl Iterator<Item = Run> + 'a {
+        set.as_slice().iter().filter_map(move |r| {
+            let (lo, hi) = (r.lo.max(self.from), r.hi.min(self.to));
+            (lo <= hi).then_some(Run { lo, hi })
+        })
     }
 
-    /// First compared time point in [a, b].
-    fn first(&self, a: usize, b: usize) -> Option<usize> {
-        let (a, b) = (a.max(self.from), b.min(self.to));
-        if a > b {
-            return None;
-        }
-        match &self.fact_tps {
-            Some(d) => d.get(d.partition_point(|&t| t < a)).copied().filter(|&t| t <= b),
-            None => Some(a),
-        }
+    /// Number of compared time points in `set`.
+    fn count(&self, set: &RunSet) -> usize {
+        self.within_bounds(set)
+            .map(|r| match &self.fact_tps {
+                Some(d) => d.partition_point(|&t| t <= r.hi) - d.partition_point(|&t| t < r.lo),
+                None => r.hi - r.lo + 1,
+            })
+            .sum()
+    }
+
+    /// First compared time point in `set`.
+    fn first(&self, set: &RunSet) -> Option<usize> {
+        self.within_bounds(set).find_map(|r| match &self.fact_tps {
+            Some(d) => d.get(d.partition_point(|&t| t < r.lo)).copied().filter(|&t| t <= r.hi),
+            None => Some(r.lo),
+        })
     }
 }
 
@@ -301,24 +257,21 @@ impl RangeDiff {
 /// Compares the verdicts of `first` and `second` in `scope`, valuation by
 /// valuation in key order; keeps `cap` samples.
 pub fn compare(first: &VerdictRanges, second: &VerdictRanges, scope: &Scope, cap: usize) -> RangeDiff {
-    let empty = Vec::new();
+    let empty = RunSet::new();
     let mut keys: Vec<&String> = first.by_valuation.keys().chain(second.by_valuation.keys()).collect();
     keys.sort_unstable();
     keys.dedup();
     let mut diff = RangeDiff::default();
+    let (mut a, mut b) = (RunSet::new(), RunSet::new());
     for key in keys {
         let x = first.by_valuation.get(key).unwrap_or(&empty);
         let y = second.by_valuation.get(key).unwrap_or(&empty);
-        let in_scope = |v: Vec<(usize, usize)>| -> Vec<(usize, usize)> {
-            v.into_iter().filter(|&(p, q)| scope.count(p, q) > 0).collect()
-        };
-        let (a, b) = (in_scope(minus(x, y)), in_scope(minus(y, x)));
-        if a.is_empty() && b.is_empty() {
+        x.subtract_into(y, &mut a);
+        y.subtract_into(x, &mut b);
+        let (na, nb) = (scope.count(&a), scope.count(&b));
+        if na == 0 && nb == 0 {
             continue;
         }
-        let count = |v: &[(usize, usize)]| v.iter().map(|&(p, q)| scope.count(p, q)).sum::<usize>();
-        let at = |v: &[(usize, usize)]| v.iter().find_map(|&(p, q)| scope.first(p, q));
-        let (na, nb) = (count(&a), count(&b));
         diff.differing += 1;
         diff.only_first += na;
         diff.only_second += nb;
@@ -326,9 +279,9 @@ pub fn compare(first: &VerdictRanges, second: &VerdictRanges, scope: &Scope, cap
             diff.samples.push(ValuationDiff {
                 valuation: key.clone(),
                 only_first: na,
-                first_only_first: at(&a),
+                first_only_first: scope.first(&a),
                 only_second: nb,
-                first_only_second: at(&b),
+                first_only_second: scope.first(&b),
             });
         }
     }
@@ -344,22 +297,8 @@ mod tests {
         VerdictRanges::read(lines_of(log), quotes).unwrap()
     }
 
-    fn ranges_of<'a>(v: &'a VerdictRanges, key: &str) -> &'a [(usize, usize)] {
-        v.by_valuation.get(key).map_or(&[], |r| r.as_slice())
-    }
-
-    #[test]
-    fn minus_cuts_out_overlaps() {
-        assert_eq!(minus(&[(0, 10)], &[(2, 3), (5, 5), (9, 20)]), vec![(0, 1), (4, 4), (6, 8)]);
-        assert_eq!(minus(&[(0, 3), (8, 9)], &[]), vec![(0, 3), (8, 9)]);
-        assert_eq!(minus(&[(4, 6)], &[(0, 10)]), vec![]);
-        assert_eq!(minus(&[(0, 2), (4, 6)], &[(1, 5)]), vec![(0, 0), (6, 6)]);
-    }
-
-    #[test]
-    fn merge_joins_touching_ranges() {
-        assert_eq!(merge(vec![(5, 6), (0, 2), (3, 4), (8, 9)]), vec![(0, 6), (8, 9)]);
-        assert_eq!(merge(vec![(0, 2), (5, 6), (1, 1)]), vec![(0, 2), (5, 6)]);
+    fn ranges_of(v: &VerdictRanges, key: &str) -> Vec<(usize, usize)> {
+        v.by_valuation.get(key).map_or(vec![], |set| set.as_slice().iter().map(|r| (r.lo, r.hi)).collect())
     }
 
     #[test]
@@ -367,9 +306,25 @@ mod tests {
         let (step_by_step, stats) = read("('a',1): Time point(s) 3\n('a',1): Time point(s) 4-5\n('b'): Time point(s) 9\n", Quotes::Exact);
         let (at_once, _) = read("('b'): Time point(s) 9\n('a',1): Time point(s) 3-5\n", Quotes::Exact);
         assert_eq!(stats, ReadStats { timelymon_lines: 3, monpoly_lines: 0, other_lines: 0 });
-        assert_eq!(ranges_of(&step_by_step, "('a',1)"), &[(3, 5)]);
+        assert_eq!(ranges_of(&step_by_step, "('a',1)"), vec![(3, 5)]);
         assert!(compare(&step_by_step, &at_once, &Scope::all(), 10).equal());
         assert_eq!(step_by_step.totals(&Scope::all()), (2, 4));
+    }
+
+    #[test]
+    fn ranges_apart_or_out_of_order_stay_apart() {
+        // A later range after a gap, then an earlier range out of order.
+        let (v, _) = read("('a'): Time point(s) 5-6\n('a'): Time point(s) 9\n('a'): Time point(s) 1-2\n", Quotes::Exact);
+        assert_eq!(ranges_of(&v, "('a')"), vec![(1, 2), (5, 6), (9, 9)]);
+        let (whole, _) = read("('a'): Time point(s) 1-9\n", Quotes::Exact);
+        let d = compare(&v, &whole, &Scope::all(), 1);
+        assert_eq!((d.differing, d.only_first, d.only_second), (1, 0, 4));
+        assert_eq!(d.samples[0].first_only_second, Some(3));
+    }
+
+    #[test]
+    fn a_range_without_time_points_is_refused() {
+        assert!(VerdictRanges::read(lines_of("('a'): Time point(s) 5-3\n"), Quotes::Exact).is_err());
     }
 
     #[test]
@@ -377,7 +332,7 @@ mod tests {
         let log = "[Driver Protocol] 2\n[Out] 100 #progress 4\n[Out] 120 ('a'): Time point(s) 7\n\
                    [Out] 130 SETTLED: Time point(s) 0-7\n[Sent] 4 90\n[Out] 140 ('a'): Time point(s) 8\n[Total Count] 4\n";
         let (v, stats) = read(log, Quotes::Exact);
-        assert_eq!(ranges_of(&v, "('a')"), &[(7, 8)]);
+        assert_eq!(ranges_of(&v, "('a')"), vec![(7, 8)]);
         assert_eq!(stats, ReadStats { timelymon_lines: 2, monpoly_lines: 0, other_lines: 2 });
         let (plain, _) = read("('a'): Time point(s) 7-8\n", Quotes::Exact);
         assert!(compare(&v, &plain, &Scope::all(), 1).equal());
@@ -390,8 +345,8 @@ mod tests {
                    [Out] 5 @1789247519 (time point 2): ((1,\"ruwiki\"))\n";
         let (mp, stats) = read(log, Quotes::Ignore);
         assert_eq!(stats, ReadStats { timelymon_lines: 0, monpoly_lines: 2, other_lines: 3 });
-        assert_eq!(ranges_of(&mp, "(1,ruwiki)"), &[(1789247518, 1789247519)]);
-        assert_eq!(ranges_of(&mp, "(2,dewiki)"), &[(1789247518, 1789247518)]);
+        assert_eq!(ranges_of(&mp, "(1,ruwiki)"), vec![(1789247518, 1789247519)]);
+        assert_eq!(ranges_of(&mp, "(2,dewiki)"), vec![(1789247518, 1789247518)]);
         let tm = "[Out] 9 (1,'ruwiki'): Time point(s) 1789247518-1789247519\n[Out] 9 (2,'dewiki'): Time point(s) 1789247518\n";
         let (tm, _) = read(tm, Quotes::Ignore);
         assert!(compare(&tm, &mp, &Scope::all(), 1).equal());
@@ -409,7 +364,7 @@ mod tests {
         let (mp, stats) = read(mp, Quotes::Ignore);
         let (tm, _) = read(tm, Quotes::Ignore);
         assert_eq!(stats.monpoly_lines, 1);
-        assert_eq!(ranges_of(&mp, "(Administrators_noticeboard,say hi (1,2))"), &[(5, 5)]);
+        assert_eq!(ranges_of(&mp, "(Administrators_noticeboard,say hi (1,2))"), vec![(5, 5)]);
         assert!(compare(&tm, &mp, &Scope::all(), 1).equal());
     }
 
