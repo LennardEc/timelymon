@@ -21,6 +21,8 @@ pub(crate) mod aggregate;
 pub(crate) mod family;
 pub(crate) mod holding_aggregate;
 pub(crate) mod holding_probe;
+#[cfg(test)]
+pub(crate) mod hooks;
 pub(crate) mod progress;
 pub(crate) mod temporal;
 

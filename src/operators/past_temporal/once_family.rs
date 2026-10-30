@@ -207,3 +207,58 @@ impl DueVisits<OnceState> for OnceKeys {
         Vec::new()
     }
 }
+
+#[cfg(test)]
+mod waiting_keys_tests {
+    use super::*;
+    use crate::operators::framework::hooks::Hooks;
+    use crate::parser::formula_syntax_tree::Constant::Int;
+    use crate::state::agenda::AgendaSlot;
+    use crate::timeunits::TS;
+    use std::collections::BTreeMap;
+
+    // ONCE [5,*); the timestamps of 0..=7 are 0, 1, 2, 4, 5, 6, 7, 8. Key 1's
+    // beta at 1 opens its window at timestamp 6: the sweep of 2 finds nothing
+    // and no timestamp known reaches 6, so the key leaves the walk, waiting
+    // for 6. A timestamp of 6 brings it back before its sweep, which emits.
+    // Key 2's beta at 3 waits for 9 likewise; a late beta at 2 brings it back
+    // at once (the beta can open earlier), and the next sweep files it under
+    // 7. Each position is put once, where the betas make ONCE hold in the
+    // whole trace.
+    #[test]
+    fn a_key_whose_window_cannot_open_yet_leaves_the_walk() {
+        let interval = TimeInterval::new(5, TS::INFINITY);
+        let mut hooks = Hooks::new(Once::new(interval, true), OnceKeys::of(interval));
+        let ts = [0, 1, 2, 4, 5, 6, 7, 8];
+        let (k1, k2) = (vec![Int(1)], vec![Int(2)]);
+        let waits = |hooks: &mut Hooks<Once>, key: &Valuation| {
+            let state = hooks.store.get_mut(key).expect("the key is held");
+            assert_eq!(state.slot().is_none(), state.waits().is_some(), "a key leaves the agenda while it waits");
+            state.waits()
+        };
+        hooks.time(TimeMessage::point(0, ts[0]));
+        hooks.time(TimeMessage::point(1, ts[1]));
+        hooks.fact(Port::Alpha, &k1, 1);
+        assert_eq!(waits(&mut hooks, &k1), None, "only a sweep that finds nothing lets a key wait");
+        hooks.time(TimeMessage::point(2, ts[2]));
+        assert_eq!(waits(&mut hooks, &k1), Some(6));
+        assert_eq!(hooks.store.lowest_slot(), None, "the agenda files no key");
+        hooks.time(TimeMessage::point(3, ts[3]));
+        hooks.fact(Port::Alpha, &k2, 3);
+        hooks.time(TimeMessage::point(4, ts[4]));
+        assert_eq!((waits(&mut hooks, &k1), waits(&mut hooks, &k2)), (Some(6), Some(9)));
+        hooks.fact(Port::Alpha, &k2, 2);
+        assert_eq!(waits(&mut hooks, &k2), None, "a beta brings its key back");
+        hooks.time(TimeMessage::point(5, ts[5]));
+        assert_eq!((waits(&mut hooks, &k1), waits(&mut hooks, &k2)), (None, Some(7)));
+        hooks.time(TimeMessage::point(6, ts[6]));
+        hooks.time(TimeMessage::point(7, ts[7]));
+        assert_eq!((waits(&mut hooks, &k1), waits(&mut hooks, &k2)), (None, None));
+        let holds = |betas: &[usize], i: usize| betas.iter().any(|j| *j <= i && ts[i] - ts[*j] >= 5);
+        let expected: BTreeMap<(Valuation, usize), usize> = [(&k1, &[1][..]), (&k2, &[2, 3][..])]
+            .into_iter()
+            .flat_map(|(k, betas)| (0..8).filter(move |i| holds(betas, *i)).map(move |i| ((k.clone(), i), 1)))
+            .collect();
+        assert_eq!(hooks.put.0, expected);
+    }
+}

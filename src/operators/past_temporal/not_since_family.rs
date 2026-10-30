@@ -511,3 +511,74 @@ impl DueVisits<NotSinceState> for NotSinceDue {
         Vec::new()
     }
 }
+
+#[cfg(test)]
+mod waiting_keys_tests {
+    use super::*;
+    use crate::core::projection::OutOfRange;
+    use crate::operators::framework::hooks::Hooks;
+    use crate::parser::formula_syntax_tree::Constant::Int;
+    use crate::progress::time_message::TimeMessage;
+    use crate::timeunits::TS;
+    use std::collections::BTreeMap;
+
+    // (NOT A) SINCE [4,*) B over B(x, y) keyed by x, ts = tp, no A, every
+    // time point settled on every input once its timestamp came. Key 1's
+    // beta (1,10) at 0 opens its window at timestamp 4: the resolve finds
+    // nothing at 0 and at 1, and the second visit takes the key out of the
+    // agenda, waiting for 4. A beta (1,11) at 2 brings it back at once; it
+    // leaves again after two more visits, and the timestamp 4 brings it back
+    // for the resolve that emits. Each position is put once, where the betas
+    // make the formula hold in the whole trace.
+    #[test]
+    fn a_key_whose_window_cannot_open_yet_leaves_the_agenda() {
+        let interval = TimeInterval::new(4, TS::INFINITY);
+        let family = NotSince::new(interval, Projection::new(vec![0], 2, OutOfRange::Skip));
+        let mut hooks = Hooks::new(family, NotSinceDue::swept(interval));
+        let key = vec![Int(1)];
+        let (b10, b11) = (vec![Int(1), Int(10)], vec![Int(1), Int(11)]);
+        let step = |hooks: &mut Hooks<NotSince>, tp: usize| {
+            hooks.time(TimeMessage::point(tp, tp));
+            if tp == 0 {
+                hooks.fact(Port::Beta, &b10, 0);
+            }
+        };
+        let resolve = |hooks: &mut Hooks<NotSince>, settled: usize| {
+            let view = SettledView::scalar(settled);
+            hooks.resolve(&[view.clone(), view.clone()], view);
+        };
+        let waits = |hooks: &mut Hooks<NotSince>| {
+            let state = hooks.store.get_mut(&key).expect("the key is held");
+            assert_eq!(state.slot().is_none(), state.waits.is_some(), "a key leaves the agenda while it waits");
+            state.waits
+        };
+        step(&mut hooks, 0);
+        resolve(&mut hooks, 1);
+        assert_eq!(waits(&mut hooks), None, "one visit that finds nothing keeps the key");
+        step(&mut hooks, 1);
+        resolve(&mut hooks, 2);
+        assert_eq!(waits(&mut hooks), Some(4));
+        assert_eq!(hooks.store.lowest_slot(), None, "the agenda files no key");
+        step(&mut hooks, 2);
+        hooks.fact(Port::Beta, &b11, 2);
+        assert_eq!(waits(&mut hooks), None, "a beta brings its key back");
+        resolve(&mut hooks, 3);
+        step(&mut hooks, 3);
+        resolve(&mut hooks, 4);
+        assert_eq!(waits(&mut hooks), Some(4));
+        step(&mut hooks, 4);
+        assert_eq!(waits(&mut hooks), None, "the timestamp 4 brings the key back");
+        for tp in 4..7 {
+            if tp > 4 {
+                step(&mut hooks, tp);
+            }
+            resolve(&mut hooks, tp + 1);
+        }
+        let holds = |j: usize, i: usize| j <= i && i - j >= 4;
+        let expected: BTreeMap<(Valuation, usize), usize> = [(&b10, 0), (&b11, 2)]
+            .into_iter()
+            .flat_map(|(tuple, j)| (0..7).filter(move |i| holds(j, *i)).map(move |i| ((tuple.clone(), i), 1)))
+            .collect();
+        assert_eq!(hooks.put.0, expected);
+    }
+}
