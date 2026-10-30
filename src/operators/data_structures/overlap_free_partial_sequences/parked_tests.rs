@@ -561,11 +561,14 @@ fn since_clean_ups_equal_the_frozen_clean_ups() {
 
 /// The NOT SINCE activation, [a,b] and [a,*): the parked betas the alphas
 /// place leave the list below the scan end and go in ascending, under every
-/// settled cut.
+/// settled cut. [a,*) first drops the parked betas an earlier one dominates,
+/// a rule the frozen walk lacks: the frozen walk runs after the same drop
+/// (`drop_dominated`).
 #[test]
 fn not_since_activations_equal_the_frozen_walk() {
     for bounded in [true, false] {
         let mut tally = Tally::default();
+        let mut dominated = 0;
         for seed in 0..SEEDS {
             let mut rng = Lcg::new(seed);
             let case = Case::random(&mut rng, Side::Past);
@@ -590,6 +593,7 @@ fn not_since_activations_equal_the_frozen_walk() {
                 old.interval = case.unbounded();
                 let mut live = NegSinceAInf { satisfactions: case.alpha_points(), subscribers: one(live), interval: case.unbounded() };
                 let got = NegSinceSeq::compute_sats(&mut live, &cut, &mut case.obs());
+                dominated += drop_dominated(&mut old, &cut);
                 let want = frozen::neg_since::compute_beta_neg_a(
                     &mut old.subscribers,
                     &mut old.satisfactions,
@@ -607,7 +611,32 @@ fn not_since_activations_equal_the_frozen_walk() {
             tally.count(&case, &before, &after, before.len() - after.len());
         }
         tally.assert_moved(false);
+        assert!(bounded || dominated > 1000, "{dominated} dominated parked betas");
     }
+}
+
+/// The rule the frozen NOT SINCE [a,*) walk lacks: before the walk, a parked
+/// beta that an earlier beta of its subscriber dominates leaves (no alpha
+/// from the earlier one up to it, all of it settled under `cut`; see
+/// `past_neg_since::variant_a_inf`). Copies of one time point stay. How many
+/// left.
+fn drop_dominated(key: &mut Key<AntiPartialSequence, frozen::PastSatsA>, cut: &SettledCut) -> usize {
+    let Key { satisfactions: alphas, subscribers, .. } = key;
+    let reach = |j: usize| alphas.first_alpha_after(j).unwrap_or(usize::MAX).min(cut.bound_from(j + 1)) - 1;
+    let mut left = 0;
+    for s in subscribers.values_mut() {
+        let mut earlier: Vec<usize> = s.satisfactions.iter().map(|r| r.current_tp).collect();
+        let before = s.parked.len();
+        s.parked.retain(|p| {
+            let dominated = earlier.iter().any(|&j| j < p.tp && reach(j) >= p.tp);
+            if !dominated {
+                earlier.push(p.tp);
+            }
+            !dominated
+        });
+        left += before - s.parked.len();
+    }
+    left
 }
 
 /// The NOT SINCE clean-ups, [a,b] and [a,*), with and without a due window.

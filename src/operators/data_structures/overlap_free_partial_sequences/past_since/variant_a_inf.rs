@@ -122,54 +122,23 @@ pub fn insert_alpha_variant(
 }
 
 /// Drops the parked betas of a subscriber that an earlier beta of it
-/// dominates. A beta at j dominates a later one at k once the alphas after j
-/// reach k (all of (j, k] holds): wherever k holds, j holds too, since j's
-/// alphas cover k's run and ts(j) <= ts(k) opens j's window, unbounded above,
-/// no later. Alphas never leave while a beta below them is kept, so the
-/// domination is final. The earlier beta is a parked one that stays, or the
-/// last beta of a run, whose record emits all that beta derives. Without
-/// this, a key with a B at every time point parks one beta per time point
-/// while their window is closed, and every alpha probes them all: quadratic
-/// in the time points. A bounded window keeps every beta: there the earlier
-/// one leaves the window first.
+/// dominates (`PastSatsA::drop_dominated`). A beta at j dominates a later one
+/// at k once the alphas after j reach k (all of (j, k] holds): wherever k
+/// holds, j holds too, since j's alphas cover k's run and ts(j) <= ts(k)
+/// opens j's window, unbounded above, no later. Alphas never leave while a
+/// beta below them is kept, so the domination is final. Without this, a key
+/// with a B at every time point parks one beta per time point while their
+/// window is closed, and every alpha probes them all: quadratic in the time
+/// points. A bounded window keeps every beta: there the earlier one leaves
+/// the window first.
 pub(crate) fn drop_dominated_parked(alphas: &PartialSequence, sats: &mut PastSatsA) {
-    let PastSatsA { satisfactions, parked, .. } = sats;
-    if parked.is_empty() || (satisfactions.is_empty() && parked.len() < 2) {
-        return;
-    }
     let reach = |tp: usize| match insert_beta_relevant_sequence(alphas, tp) {
         Interval(_, end) => end,
         Literal(_) => tp,
     };
-    let mut runs = satisfactions.iter().peekable();
-    // The furthest reach of the betas below the member asked about, and of
-    // the kept members at the last time point asked about: copies of one
-    // time point do not dominate each other.
-    let mut below: Option<usize> = None;
-    let mut at: Option<(usize, usize)> = None;
-    parked.drop_dead(|rest, _bound| {
-        let tp = rest.lo;
-        if let Some((_, r)) = at.filter(|(t, _)| *t < tp) {
-            below = below.max(Some(r));
-            at = None;
-        }
-        while let Some(run) = runs.next_if(|run| run.current_tp < tp) {
-            below = below.max(Some(reach(run.current_tp)));
-        }
-        if let Some(r) = below.filter(|r| *r >= tp) {
-            return (rest.hi.min(r), Probe::<()>::Dead);
-        }
-        // The member at tp stays, and so does every member up to the first
-        // alpha above it: no alpha after them reaches the next one.
-        let last = if reach(tp) > tp {
-            tp
-        } else {
-            alphas.get_suffix(tp.saturating_add(1)).map_or(rest.hi, |run| rest.hi.min(run.minimum_of() - 1))
-        };
-        let r = reach(last);
-        at = Some((last, at.map_or(r, |(_, kept)| kept.max(r))));
-        (last, Probe::Waiting)
-    });
+    // Below the first alpha above tp, no member has an alpha right after it.
+    let own_until = |tp: usize| alphas.get_suffix(tp.saturating_add(1)).map_or(usize::MAX, |run| run.minimum_of() - 1);
+    sats.drop_dominated(reach, own_until);
 }
 
 fn insert_alpha_sats_update_sat(

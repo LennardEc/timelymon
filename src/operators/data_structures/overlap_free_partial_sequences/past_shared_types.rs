@@ -1,4 +1,4 @@
-use crate::operators::data_structures::runs::parked::{Parked, StretchBound};
+use crate::operators::data_structures::runs::parked::{Parked, Probe, StretchBound};
 use crate::operators::data_structures::runs::range_insert::SubscriberEntry;
 use crate::operators::data_structures::runs::record::{check_runs, Stretch};
 use crate::operators::data_structures::overlap_free_partial_sequences::types::{PastSat0, PastSatA};
@@ -103,6 +103,46 @@ impl PastSatsA {
             .into_iter()
             .chain(self.parked.first().map(|(tp, _)| tp))
             .min()
+    }
+
+    /// Drops the parked betas that an earlier beta of the subscriber
+    /// dominates, with a window [a,*): the earlier beta derives every
+    /// position the later one can. It is a parked beta that stays, or the
+    /// last beta of a run, whose record emits all that beta derives; it
+    /// dominates every later beta up to its `reach`, final, which the family
+    /// argues. `reach(tp)` is at least `tp`; `own_until(tp)`, for a member
+    /// whose reach is its own time point, is the last time point up to which
+    /// every member reaches only itself, so the members up to there stay
+    /// together. Copies of one time point do not dominate each other. The
+    /// parked list is answered a run of members at a time
+    /// (`Parked::drop_dead`).
+    pub(crate) fn drop_dominated(&mut self, mut reach: impl FnMut(usize) -> usize, mut own_until: impl FnMut(usize) -> usize) {
+        let PastSatsA { satisfactions, parked, .. } = self;
+        if parked.is_empty() || (satisfactions.is_empty() && parked.len() < 2) {
+            return;
+        }
+        let mut runs = satisfactions.iter().peekable();
+        // The furthest reach of the betas below the member asked about, and of
+        // the kept members at the last time point asked about.
+        let mut below: Option<usize> = None;
+        let mut at: Option<(usize, usize)> = None;
+        parked.drop_dead(|rest, _bound| {
+            let tp = rest.lo;
+            if let Some((_, r)) = at.filter(|(t, _)| *t < tp) {
+                below = below.max(Some(r));
+                at = None;
+            }
+            while let Some(run) = runs.next_if(|run| run.current_tp < tp) {
+                below = below.max(Some(reach(run.current_tp)));
+            }
+            if let Some(r) = below.filter(|r| *r >= tp) {
+                return (rest.hi.min(r), Probe::<()>::Dead);
+            }
+            let last = if reach(tp) > tp { tp } else { rest.hi.min(own_until(tp)) };
+            let r = reach(last);
+            at = Some((last, at.map_or(r, |(_, kept)| kept.max(r))));
+            (last, Probe::Waiting)
+        });
     }
 }
 
