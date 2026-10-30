@@ -66,3 +66,7 @@ path = "src/bin/walk_probe.rs"
 [[bin]]
 name = "step_latency"
 path = "src/bin/step_latency.rs"
+
+[[bin]]
+name = "range_diff"
+path = "src/bin/range_diff.rs"

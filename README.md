@@ -32,6 +32,15 @@ macOS does not enforce `ulimit -v` or `ulimit -d`, so a run whose memory grows w
 - Latencies are wall time, not scaled by the speed. Percentiles interpolate linearly between ranks.
 - `--tsv FILE` appends one row (`name monitor steps p50_ms p99_ms p99.9_ms max_ms`), under a header when the file is new. Exit code 2 on an error, for example an `.rx` file shorter than the log's input.
 
+### range_diff: two runs' verdicts as time-point sets
+`range_diff` compares two runs' verdicts per valuation as sets of time points, so runs that cut their verdicts into different ranges compare equal. Each run is TimelyMon's `-m 1`/`-m 2` output or MonPoly's `-verbose` output, plain or in a driver log, `.zst` or not:
+```sh
+./target/release/range_diff new/R6_block_evasion.log.zst monpoly_open_250x/R6_block_evasion.log.zst --ignore-quotes [--facts-in trace.csv] [--from N] [--to N] [--show 10]
+```
+- `SETTLED` and `#progress` lines are not verdicts. A MonPoly verdict is filed under its timestamp, which is TimelyMon's time point under `--tp-eq-ts`.
+- `--ignore-quotes` drops every `'`, `"` and `\` from the valuations: TimelyMon quotes strings with `'`, MonPoly with `"` and escapes with `\`.
+- Exit code 0 when the verdicts agree, 1 when they differ, 2 on an error.
+
 
 ## Download the Project
 ### Clone Repository

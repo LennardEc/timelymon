@@ -100,7 +100,7 @@ const SETTLED: &str = "SETTLED";
 const MAX_RANGE_WIDTH: usize = 10_000_000;
 
 /// One line of `-m 1` output, classified by canon.sh's rules.
-enum M1Line<'a> {
+pub enum M1Line<'a> {
     Verdict { valuation: &'a str, range: TransmissionRange },
     Settled,
     Other,
@@ -109,7 +109,7 @@ enum M1Line<'a> {
 impl<'a> M1Line<'a> {
     /// canon.sh's `match($0, /: Time point\(s\) [0-9]+(-[0-9]+)?$/)`: the last
     /// separator followed by `lo` or `lo-hi` up to the end of the line.
-    fn classify(line: &'a str) -> M1Line<'a> {
+    pub fn classify(line: &'a str) -> M1Line<'a> {
         let Some(at) = line.rfind(VERDICT_SEPARATOR) else {
             return M1Line::Other;
         };

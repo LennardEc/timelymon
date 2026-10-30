@@ -6,6 +6,7 @@ pub mod external_inputs;
 pub mod memcap;
 pub mod paths;
 pub mod prefixed;
+pub mod range_diff;
 pub mod scale;
 pub mod seed;
 pub mod shared_functions;
