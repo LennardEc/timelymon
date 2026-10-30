@@ -323,6 +323,42 @@ mod dead_parked_tests {
         assert!(s.subscribers.is_empty());
     }
 
+    // A late timestamp: A at 1 (ts 10) and B at 3 (ts 11) with a = 5, and no
+    // timestamp at 2 yet. The run starts at 2, whose timestamp lies between
+    // 10 and 11, past ts 6 whatever it is: the beta goes while ts(2) is still
+    // unknown.
+    #[test]
+    fn late_timestamp_bounded_past_the_reach_still_dead() {
+        let mut s = seq(5);
+        let mut obs = ObservationSequence::init();
+        obs.insert(0, 0);
+        obs.insert(1, 10);
+        obs.insert(3, 11);
+        s.insert_alpha(1, &mut obs);
+        s.insert_beta(&vec![Int(1), Int(1)], 3, &mut obs);
+        let late = view_of(&[(2, 2), open(4)]);
+        assert!(compute_beta(&mut s, &late.cut(4), &mut obs).is_empty());
+        assert_eq!(parked(&s), 0);
+        assert!(s.subscribers.is_empty());
+    }
+
+    // As above with ts(1) = 3: ts(2) lies between 3 and 11, so position 2
+    // may still lie 5 or more before the beta (ts 6 or less). The lower end
+    // decides, and the beta waits for ts(2).
+    #[test]
+    fn late_timestamp_that_can_lie_in_reach_keeps_the_beta() {
+        let mut s = seq(5);
+        let mut obs = ObservationSequence::init();
+        obs.insert(0, 0);
+        obs.insert(1, 3);
+        obs.insert(3, 11);
+        s.insert_alpha(1, &mut obs);
+        s.insert_beta(&vec![Int(1), Int(1)], 3, &mut obs);
+        let late = view_of(&[(2, 2), open(4)]);
+        assert!(compute_beta(&mut s, &late.cut(4), &mut obs).is_empty());
+        assert_eq!(parked(&s), 1, "position 2 may still be witnessed");
+    }
+
     // A beta at time point 0 can witness only its own position: it goes
     // although nothing lies below it to settle.
     #[test]
