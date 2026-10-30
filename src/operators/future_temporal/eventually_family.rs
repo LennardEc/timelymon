@@ -221,8 +221,10 @@ impl DueVisits<EventuallyState> for EventuallyDue {
     /// timestamps by time point cannot orphan it. [a,*): the history goes
     /// below what the keys of the agenda read (`reads_from`), and below what
     /// input still to come reads, read off the settled stretch from time
-    /// point 0; nothing goes once nothing is live. Under the identity lookup
-    /// (tp = ts) the history holds no timestamps, and the store no agenda.
+    /// point 0; nothing goes once nothing is live. The agenda files every key
+    /// that is not complete at the top slot, so the walk over it from slot 0
+    /// visits each of them. Under the identity lookup (tp = ts) the history
+    /// holds no timestamps, and the store no agenda.
     fn clean(
         &mut self,
         view: &TimedView,
@@ -237,7 +239,7 @@ impl DueVisits<EventuallyState> for EventuallyDue {
             EventuallyDue::Open(history) if obs.lookup() != TimestampLookup::Identity => {
                 if let Some(floor) = view.floor() {
                     let mut unread = usize::MAX;
-                    store.walk_through(usize::MAX, Stale::Abort, |_, state| unread = unread.min(state.reads_from()));
+                    store.walk_band(0, 0, Stale::Abort, "eventually", |_, state| unread = unread.min(state.reads_from()));
                     if let Some(bound) = history.bound_reading(unread, &view.cut(floor + 1), obs) {
                         obs.clean_up_tp(bound);
                     }
@@ -246,5 +248,129 @@ impl DueVisits<EventuallyState> for EventuallyDue {
             EventuallyDue::Open(_) | EventuallyDue::Unbounded => {}
         }
         Vec::new()
+    }
+}
+
+#[cfg(test)]
+mod open_history_tests {
+    use super::*;
+    use crate::building_blocks::state_cleaner_data_structures::due_test_support::{frontier, open};
+    use crate::operators::data_structures::observation_sequence::InfinityIntervals;
+    use crate::operators::framework::{Clocks, Verdicts};
+    use crate::parser::formula_syntax_tree::Constant::Int;
+    use crate::progress::output::OutputStage;
+    use crate::state::agenda::AgendaSlot;
+    use crate::timeunits::TS;
+    use crate::types::TransmissionRange::Single;
+    use std::collections::BTreeSet;
+
+    /// EVENTUALLY [a,*) through the family's hooks: the facts as the data
+    /// path takes them, the walk of a time message, the due visit, and every
+    /// verdict put, by key.
+    struct Hooks {
+        family: Eventually,
+        due: EventuallyDue,
+        store: KeyedStore<Valuation, EventuallyState>,
+        obs: ObservationSequence,
+        clocks: Clocks,
+        stage: OutputStage,
+        put: BTreeSet<(Valuation, usize)>,
+    }
+
+    impl Hooks {
+        fn new(a: usize) -> Self {
+            let family = Eventually::new(TimeInterval::new(a, TS::INFINITY), false);
+            Hooks {
+                due: family.due(),
+                family,
+                store: KeyedStore::new(true),
+                obs: ObservationSequence::init(),
+                clocks: Clocks::default(),
+                stage: OutputStage::default(),
+                put: BTreeSet::new(),
+            }
+        }
+
+        /// The beta of `key` at `tp`.
+        fn beta(&mut self, key: &Valuation, tp: usize) {
+            let Hooks { family, due, store, obs, clocks, stage, .. } = self;
+            let mut sink = Verdicts;
+            let mut cx = Cx::new(obs, due, clocks, &[], &mut sink, stage);
+            store.upsert(key, || family.new_state(), |state, entry| family.on_fact(Port::Alpha, key, key, state, entry, vec![Single(tp)], &mut cx));
+            self.take_puts();
+        }
+
+        /// The walk of the time message `m`, whose timestamp is named.
+        fn time(&mut self, m: TimeMessage) {
+            let Hooks { family, due, store, obs, clocks, stage, .. } = self;
+            let band = family.band(&m, obs).expect("[a,*), a > 0, sweeps its agenda");
+            let mut sink = Verdicts;
+            let mut cx = Cx::new(obs, due, clocks, &[], &mut sink, stage).swept();
+            store.walk_band(band.start, band.end, Stale::Abort, "eventually", |key, state| family.on_date(key, state, &m, band.clone(), &mut cx));
+            self.take_puts();
+        }
+
+        /// The due visit once every time point below `live` is settled.
+        fn clean(&mut self, live: usize) -> usize {
+            let f = frontier(&[open(live)]);
+            self.due.clean(&TimedView::read(&[f.borrow(), f.borrow()]), &mut self.store, &mut self.obs);
+            let EventuallyDue::Open(history) = &self.due else { unreachable!("[a,*), a > 0, cuts its history") };
+            history.pruned_below
+        }
+
+        fn take_puts(&mut self) {
+            for (tuple, ranges) in self.stage.drain() {
+                self.put.extend(ranges.iter().flat_map(|r| r.points()).map(|tp| (tuple.clone(), tp)));
+            }
+        }
+
+        fn reads_from(&mut self, key: &Valuation) -> usize {
+            self.store.get_mut(key).expect("the key is held").reads_from()
+        }
+    }
+
+    // EVENTUALLY [7,*), ts(tp) = tp + tp/3. Key 1 gets a beta at 100 while
+    // only 0..=50 and 120 have their timestamps, and covers what the lower
+    // bound of its timestamp reaches; key 2's beta at 10 is complete at once. The
+    // timestamps up to 299 then come without a sweep of key 1 (the time path
+    // would sweep it at each; the due visit must not rely on that): the cut
+    // stays below what key 1 still reads, though complete key 2 reads less.
+    // Key 1's sweep then reads the timestamps up to its beta's, less a, and
+    // completes; the next visit cuts the history up to what input still to
+    // come reads, from the end of the settled stretch, 293. A beta at 296
+    // reads only above the cut. Every key's verdicts are those of its betas
+    // in the whole trace.
+    #[test]
+    fn the_cut_keeps_what_the_open_keys_read_and_then_moves() {
+        let a = 7;
+        let ts = |tp: usize| tp + tp / 3;
+        let mut hooks = Hooks::new(a);
+        let (k1, k2, k3) = (vec![Int(1)], vec![Int(2)], vec![Int(3)]);
+        for tp in (0..=50).chain([120]) {
+            hooks.obs.name(&TimeMessage::point(tp, ts(tp)));
+        }
+        hooks.beta(&k1, 100);
+        hooks.beta(&k2, 10);
+        assert_eq!(hooks.store.get_mut(&k2).and_then(|s| s.slot()), None, "key 2 is complete");
+        let held = hooks.reads_from(&k1);
+        assert!((1..50).contains(&held), "key 1 reads from {held}");
+        for tp in (51..300).filter(|tp| *tp != 120) {
+            hooks.obs.name(&TimeMessage::point(tp, ts(tp)));
+        }
+        let pruned = hooks.clean(294);
+        assert!(pruned < held, "the history went below {pruned}, key 1 reads from {held}");
+        hooks.time(TimeMessage::point(299, ts(299)));
+        assert_eq!(hooks.store.lowest_slot(), None, "key 1 is complete");
+        let pruned = hooks.clean(294);
+        let input = (0..300).find(|tp| ts(*tp) >= ts(293) - a).unwrap();
+        assert_eq!(pruned, input - 1, "the cut lies below what input still to come reads");
+        assert!(matches!(hooks.obs.interval_at(0), InfinityIntervals::Literal(first, _) if first == pruned));
+        hooks.beta(&k3, 296);
+        let holds = |betas: &[usize], i: usize| betas.iter().any(|j| *j >= i && ts(*j) - ts(i) >= a);
+        let expected: BTreeSet<(Valuation, usize)> = [(&k1, [100]), (&k2, [10]), (&k3, [296])]
+            .into_iter()
+            .flat_map(|(k, betas)| (0..300).filter(move |i| holds(&betas, *i)).map(move |i| (k.clone(), i)))
+            .collect();
+        assert_eq!(hooks.put, expected);
     }
 }
