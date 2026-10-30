@@ -1330,12 +1330,13 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
 
     /// `r <- f t; g ((NOT A) SINCE_I C)` with g not empty as NOT SINCE's family
     /// read for where each valuation of C holds (`PastOperators::neg_since_agg`),
-    /// outside LETPAST definitions (so never on a cycle) and without
-    /// `--tp-eq-ts`, whose plain SINCE already skips its sweep; A's, t's and
-    /// g's variables are checked when the streams are built. Signature and
-    /// attributes are the plain aggregation's. None when the shape does not
-    /// apply; the streams built for the check are memoized, so the plain plan
-    /// reuses them.
+    /// outside LETPAST definitions (so never on a cycle), with or without
+    /// `--tp-eq-ts`: the plain NOT SINCE sends every live valuation of C again
+    /// at every settled time point, the family only where one starts or stops
+    /// holding; A's, t's and g's variables are checked when the streams are
+    /// built. Signature and attributes are the plain aggregation's. None when
+    /// the shape does not apply; the streams built for the check are memoized,
+    /// so the plain plan reuses them.
     fn neg_since_agg(
         &mut self,
         result_var: &String,
@@ -1347,7 +1348,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
         options: &OperatorOptions,
         let_map: &mut HashMap<(String, usize), (Vec<SigType>, MonitorStream<'scope, TDataTime>)>,
     ) -> Option<InternalReturn<'scope, TDataTime>> {
-        if !options.lazy_neg_since() || options.get_is_in_let_past() || options.tp_eq_ts() || group_by.is_empty() {
+        if !options.lazy_neg_since() || options.get_is_in_let_past() || group_by.is_empty() {
             return None;
         }
         let NegSince(alpha_plan, beta_plan, interval) = sub_f else {
@@ -1385,11 +1386,10 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
 
     /// `r <- f t; g ((NOT A) UNTIL_I C)` with g not empty as NOT UNTIL's family
     /// read for where each valuation of C holds
-    /// (`FutureOperators::neg_until_agg`), on the terms of
-    /// `neg_since_agg`: lazy, outside LETPAST definitions, without
-    /// `--tp-eq-ts`, A's, t's and g's variables among C's. None when the shape
-    /// does not apply; the streams built for the check are memoized, so the
-    /// plain plan reuses them.
+    /// (`FutureOperators::neg_until_agg`): lazy, outside LETPAST definitions,
+    /// without `--tp-eq-ts`, A's, t's and g's variables among C's. None when
+    /// the shape does not apply; the streams built for the check are memoized,
+    /// so the plain plan reuses them.
     fn neg_until_agg(
         &mut self,
         result_var: &String,
