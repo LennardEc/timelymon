@@ -205,6 +205,7 @@ mod dominance_tests {
     use super::*;
     use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::OverlapFreePartialSequencesPast;
     use crate::parser::formula_syntax_tree::Constant::Int;
+    use crate::building_blocks::state_cleaner_data_structures::due_test_support::{open, view_of};
     use crate::progress::settled::SettledView;
     use crate::progress::time_message::TimeMessage;
     use crate::types::TransmissionRange::{Multiple, Single};
@@ -225,8 +226,27 @@ mod dominance_tests {
 
     /// The activation once every time point below `settled` is settled.
     fn activate(seq: &mut NegativeBetaAlphaSequenceAInf, obs: &mut ObservationSequence, settled: usize, eos: usize) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        let view = SettledView::scalar(settled);
+        activate_on(seq, obs, &SettledView::scalar(settled), eos)
+    }
+
+    /// The activation with the settled set `view`.
+    fn activate_on(seq: &mut NegativeBetaAlphaSequenceAInf, obs: &mut ObservationSequence, view: &SettledView, eos: usize) -> Vec<(Valuation, Vec<Range<usize>>)> {
         seq.compute_sats(&view.cut(eos), obs)
+    }
+
+    /// The settled set whose time points below `settled.len()` are those
+    /// `settled` marks, live from `settled.len()` on.
+    fn view_marking(settled: &[bool]) -> SettledView {
+        let mut live = Vec::new();
+        for (tp, done) in settled.iter().enumerate() {
+            match live.last_mut() {
+                Some((_, hi)) if !*done && *hi + 1 == tp => *hi = tp,
+                _ if !*done => live.push((tp, tp)),
+                _ => {}
+            }
+        }
+        live.push(open(settled.len()));
+        view_of(&live)
     }
 
     /// A B at every time point (timestamp = time point), an A at `alphas`,
@@ -304,8 +324,9 @@ mod dominance_tests {
         Timestamp(usize),
         Alpha(usize, usize),
         Beta(usize, usize, usize),
-        /// Every time point below it is settled.
-        Settle(usize),
+        /// Every time point of `lo..hi` whose facts and timestamp have come is
+        /// settled.
+        Settle(usize, usize),
     }
 
     /// Where `subscriber`'s betas make (NOT A) SINCE [a,*) B hold, from the
@@ -316,25 +337,27 @@ mod dominance_tests {
             .collect()
     }
 
-    /// Whether a parked beta of `sats` below the settled `settled` is dominated:
-    /// an earlier parked beta, or the last beta of a run, whose settled
-    /// absence of alphas reaches it.
-    fn keeps_a_dominated_beta(alphas: &[bool], settled: usize, sats: &PastSatsA) -> bool {
-        let reach = |j: usize| (j + 1..settled).take_while(|t| !alphas[*t]).last().unwrap_or(j);
+    /// Whether a parked beta of `sats` is dominated: an earlier parked beta,
+    /// or the last beta of a run, whose settled absence of alphas reaches it.
+    /// `settled` marks the settled time points.
+    fn keeps_a_dominated_beta(alphas: &[bool], settled: &[bool], sats: &PastSatsA) -> bool {
+        let reach = |j: usize| (j + 1..settled.len()).take_while(|t| settled[*t] && !alphas[*t]).last().unwrap_or(j);
         let earlier: Vec<usize> = sats.satisfactions.iter().map(|r| r.current_tp).chain(sats.parked.members().map(|(tp, _)| tp)).collect();
         sats.parked.members().any(|(k, _)| earlier.iter().any(|&j| j < k && reach(j) >= k))
     }
 
     // Random keys with two subscribers, every fact and timestamp arriving in
-    // a random order and the settled prefix rising over time points that have
-    // their timestamps: each subscriber's verdicts are those of the whole
-    // trace, each position once, and after every activation no parked beta is
-    // dominated over a settled absence. The tally counts the betas that an
-    // earlier beta of their subscriber dominates in the whole trace.
+    // a random order, and stretches settling once their facts and timestamps
+    // have come, also above a live stretch: each subscriber's verdicts are
+    // those of the whole trace, each position once, and after every
+    // activation no parked beta is dominated over a settled absence. The
+    // tallies count the betas that an earlier beta of their subscriber
+    // dominates in the whole trace, and the activations whose settled set has
+    // a settled stretch above a live one.
     #[test]
     fn a_key_that_drops_dominated_betas_emits_every_verdict_once() {
         let mut rng = Lcg(0x5eed);
-        let mut dominated = 0;
+        let (mut dominated, mut above_live) = (0, 0);
         for case in 0..3000 {
             let n = 4 + rng.below(16);
             let a = 1 + rng.below(4);
@@ -364,8 +387,9 @@ mod dominance_tests {
             for (s, set) in betas.iter().enumerate() {
                 runs(set, &|lo, hi| Event::Beta(s, lo, hi), &mut events, &mut rng);
             }
-            for _ in 0..rng.below(4) {
-                events.push(Event::Settle(rng.below(n + 1)));
+            for _ in 0..rng.below(6) {
+                let lo = rng.below(n + 1);
+                events.push(Event::Settle(lo, lo + rng.below(n + 1 - lo)));
             }
             for i in (1..events.len()).rev() {
                 events.swap(i, rng.below(i + 1));
@@ -377,7 +401,7 @@ mod dominance_tests {
                 match *e {
                     Event::Timestamp(tp) => last_of[tp] = last_of[tp].max(i),
                     Event::Alpha(lo, hi) | Event::Beta(_, lo, hi) => (lo..=hi).for_each(|tp| last_of[tp] = last_of[tp].max(i)),
-                    Event::Settle(_) => {}
+                    Event::Settle(..) => {}
                 }
             }
             let mut seq = key(a);
@@ -393,7 +417,7 @@ mod dominance_tests {
                     }
                 }
             };
-            let mut settled = 0;
+            let mut settled = vec![false; n];
             for (i, e) in events.iter().enumerate() {
                 match *e {
                     Event::Timestamp(tp) => obs.name(&TimeMessage::point(tp, ts[tp])),
@@ -404,11 +428,14 @@ mod dominance_tests {
                         let out = seq.insert_betas(&tuple(s), &[range(lo, hi)], &mut obs);
                         count(vec![(tuple(s), out)], &mut emitted);
                     }
-                    Event::Settle(f) => settled = settled.max((0..f).take_while(|tp| last_of[*tp] < i).count()),
+                    Event::Settle(lo, hi) => (lo..hi).filter(|tp| last_of[*tp] < i).for_each(|tp| settled[tp] = true),
                 }
-                count(activate(&mut seq, &mut obs, settled, n), &mut emitted);
+                if settled.windows(2).any(|w| !w[0] && w[1]) {
+                    above_live += 1;
+                }
+                count(activate_on(&mut seq, &mut obs, &view_marking(&settled), n), &mut emitted);
                 for sats in seq.subscribers.values() {
-                    assert!(!keeps_a_dominated_beta(&alphas, settled, sats), "case {case}: after {e:?} {:?}", sats.parked);
+                    assert!(!keeps_a_dominated_beta(&alphas, &settled, sats), "case {case}: after {e:?} settled {settled:?} {:?}", sats.parked);
                 }
             }
             count(activate(&mut seq, &mut obs, n, n), &mut emitted);
@@ -421,5 +448,6 @@ mod dominance_tests {
             }
         }
         assert!(dominated > 1000, "the cases meet only {dominated} dominated betas");
+        assert!(above_live > 1000, "only {above_live} activations settle a stretch above a live one");
     }
 }
