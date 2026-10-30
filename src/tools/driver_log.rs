@@ -5,8 +5,8 @@
 //! In an open-loop log every line the monitor printed is `[Out] <ns> <line>`,
 //! `<ns>` wall nanoseconds since the run's start, and `[Sent] <n> <ns>` marks
 //! when input line `n` (1-based) was written: every 100,000th line and the
-//! last. A lockstep log has the monitor's lines without a prefix, between the
-//! driver's `[Processed] n` and `[Elapsed] ns` lines. Every line of the
+//! last. A lockstep log has the monitor's lines without a prefix, after an
+//! `[Output ]` line and before the round's `[Processed] n`. Every line of the
 //! driver's own starts with `[`; no monitor line does.
 
 use std::borrow::Cow;
