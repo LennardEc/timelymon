@@ -217,7 +217,9 @@ mod amortised_walk_tests {
     }
 
     // The walk visits records and intervals, and both pay for it: 512 new
-    // records of one interval each make it due, as 1,024 intervals do.
+    // records of one interval each make it due, as 1,024 intervals do, and
+    // the next walk is due once as many were added as the last one kept,
+    // records and intervals.
     #[test]
     fn records_and_intervals_pay_for_the_walk() {
         let mut store = DedupStore::with_policy(AmortisedWalk::default());
@@ -227,18 +229,26 @@ mod amortised_walk_tests {
         assert!(!store.walk_due());
         store.dedup(&vec![Int(511)], vec![Single(0)]);
         assert!(store.walk_due());
-        // the walk keeps 512 records of one interval: the next one is due
-        // once as many were added again
+        // the walk keeps 700 records of one interval: 1,400 records and
+        // intervals, above the least threshold of 1,024
+        for k in 512..700 {
+            store.dedup(&vec![Int(k)], vec![Single(0)]);
+        }
         store.walk(|_, _| true);
         assert!(!store.walk_due());
-        for k in 0..512 {
-            store.dedup(&vec![Int(k)], vec![Multiple(2, 3), Single(9)]);
+        for k in 0..700 {
+            store.dedup(&vec![Int(k)], vec![Single(2)]);
         }
-        assert!(store.walk_due());
+        for k in 0..699 {
+            store.dedup(&vec![Int(k)], vec![Multiple(4, 5)]);
+        }
+        assert!(!store.walk_due(), "1,399 intervals added");
+        store.dedup(&vec![Int(699)], vec![Single(4)]);
+        assert!(store.walk_due(), "1,400 intervals added");
         // a record whose every interval its rule refuses goes
         store.walk(|key, emitted| emitted.retain_ranges(|first, _| key[0] != Int(0) || first > 3));
-        assert_eq!(store.len(), 512);
+        assert_eq!(store.len(), 700);
         store.walk(|key, emitted| emitted.retain_ranges(|_, _| key[0] != Int(0)));
-        assert_eq!(store.len(), 511);
+        assert_eq!(store.len(), 699);
     }
 }
