@@ -1857,7 +1857,7 @@ mod test {
     // verdicts must equal those of the in-order run.
     #[test]
     fn once_unparked_beta_moves_its_key() {
-        use crate::operators::test_infrastructure::{run_unary_scripted, ScriptStep::*, ScriptedOperator};
+        use crate::operators::test_infrastructure::{run_scripted, ScriptStep::*, ScriptedOperator};
         let late = vec![
             (Time(0, 8), 8),
             (Complete(0), 8),
@@ -1884,8 +1884,8 @@ mod test {
         ];
         let op = ScriptedOperator::Once(TimeInterval::new(2, TS::FINITE(6)));
         let attrs: Vec<String> = vec!["x0".into(), "x1".into()];
-        let expected = run_unary_scripted(op, attrs.clone(), in_order, 1).unwrap();
-        let got = run_unary_scripted(op, attrs, late, 1).unwrap();
+        let expected = run_scripted(op, attrs.clone(), in_order, 1).unwrap();
+        let got = run_scripted(op, attrs, late, 1).unwrap();
         assert_eq!(expected, got);
     }
 
@@ -1905,7 +1905,7 @@ mod test {
     // 357's.
     #[test]
     fn once_a_timestamp_below_a_beta_without_one_places_it() {
-        use crate::operators::test_infrastructure::{came_by, run_unary_scripted_by_step, step_of, times, ScriptStep::*, ScriptedOperator};
+        use crate::operators::test_infrastructure::{came_by, run_scripted_by_step, step_of, times, ScriptStep::*, ScriptedOperator};
         let mut steps = times((0..357).map(|tp| (tp, tp)), 8);
         steps.extend([
             (Fact(358, vec![0, 2]), 8),
@@ -1921,7 +1921,7 @@ mod test {
         let by = step_of(&steps, &Time(357, 609));
         let op = ScriptedOperator::Once(TimeInterval::new(1, TS::FINITE(2)));
         let attrs: Vec<String> = vec!["x0".into(), "x1".into()];
-        let by_step = run_unary_scripted_by_step(op, attrs, steps, 1).unwrap();
+        let by_step = run_scripted_by_step(op, attrs, steps, 1).unwrap();
         let mut got: Vec<(usize, Vec<Constant>)> = by_step.iter().map(|(_, tp, val)| (*tp, val.clone())).collect();
         got.sort();
         let expected = vec![

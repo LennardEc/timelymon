@@ -1149,7 +1149,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         // Clean-up: every key filed under its due window, paced by one
         // timestamp, since the resolve walks every pending beta at every
         // activation.
-        let due = NotSinceDue::Windows(SinceDue::swept(interval));
+        let due = NotSinceDue::swept(interval);
         let family = NotSince::new(interval, rhs_key);
         // The owed hulls over all three inputs. A bounded window's verdict at
         // a time point without a timestamp waits for the next timestamp, which

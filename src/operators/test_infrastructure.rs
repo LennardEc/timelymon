@@ -583,7 +583,7 @@ mod scripted {
     use crate::parser::formula_syntax_tree::Constant::Int;
     use crate::timeunits::TimeInterval;
     use crate::types::DistributeOperator::Temporal;
-    use crate::types::DistributeSide::RHS;
+    use crate::types::DistributeSide::{LHS, RHS};
     use crate::types::TDataTime::TimePoint;
     use crate::types::{
         default_options, flatten_transmission_ranges, DistributeOperatorType, TDataTime, TransmissionRange,
@@ -597,23 +597,27 @@ mod scripted {
     use timely::dataflow::operators::vec::{Broadcast, UnorderedInput};
     use timely::dataflow::operators::Capture;
 
-    /// One step of a scripted run of a unary temporal operator (see
-    /// `run_unary_scripted`).
+    /// One step of a scripted run of a temporal operator (see
+    /// `run_scripted`).
     #[derive(Clone, Debug, PartialEq)]
     pub enum ScriptStep {
         /// A time point's timestamp.
         Time(usize, usize),
-        /// A fact at a time point.
+        /// A fact at a time point (the right operand of a binary operator).
         Fact(usize, Vec<i32>),
+        /// A fact of the left operand of a binary operator at a time point.
+        Left(usize, Vec<i32>),
         /// Every time point up to this one is complete.
         Complete(usize),
     }
 
-    /// The unary temporal operators a script can drive.
+    /// The temporal operators a script can drive: the unary ones, and NOT
+    /// SINCE, whose left operand has the attributes of its right one.
     #[derive(Clone, Copy, Debug)]
     pub enum ScriptedOperator {
         Once(TimeInterval),
         Eventually(TimeInterval),
+        NotSince(TimeInterval),
     }
 
     /// The timestamps of the time points `tps`, one step each, the last
@@ -631,7 +635,7 @@ mod scripted {
         steps.iter().position(|(s, _)| s == step).unwrap_or_else(|| panic!("{step:?} is no step of the script"))
     }
 
-    /// Each of `verdicts` came out (`run_unary_scripted_by_step`) no later
+    /// Each of `verdicts` came out (`run_scripted_by_step`) no later
     /// than step `by`.
     pub fn came_by(by_step: &[(usize, usize, Vec<Constant>)], verdicts: &[(usize, Vec<Constant>)], by: usize) {
         for (tp, val) in verdicts {
@@ -653,7 +657,7 @@ mod scripted {
                     timed.insert(*tp);
                     highest = highest.max(Some(*tp));
                 }
-                ScriptStep::Fact(tp, _) => highest = highest.max(Some(*tp)),
+                ScriptStep::Fact(tp, _) | ScriptStep::Left(tp, _) => highest = highest.max(Some(*tp)),
                 ScriptStep::Complete(tp) => {
                     if let Some(missing) = (0..=*tp).find(|t| !timed.contains(t)) {
                         return Some(format!("step {i} completes time point {missing} before its timestamp"));
@@ -692,22 +696,22 @@ mod scripted {
     /// point up to the highest one named gets one. Returns the sorted (tp,
     /// tuple) verdicts, or the error of a panicking worker (its message goes
     /// to stderr).
-    pub fn run_unary_scripted(
+    pub fn run_scripted(
         op: ScriptedOperator,
         attrs: Vec<String>,
         steps: Vec<(ScriptStep, usize)>,
         workers: usize,
     ) -> Result<Vec<(usize, Vec<Constant>)>, String> {
         let mut verdicts: Vec<(usize, Vec<Constant>)> =
-            run_unary_scripted_by_step(op, attrs, steps, workers)?.into_iter().map(|(_, tp, val)| (tp, val)).collect();
+            run_scripted_by_step(op, attrs, steps, workers)?.into_iter().map(|(_, tp, val)| (tp, val)).collect();
         verdicts.sort();
         Ok(verdicts)
     }
 
-    /// `run_unary_scripted`, each verdict with the step after whose input it
+    /// `run_scripted`, each verdict with the step after whose input it
     /// came out (the number of steps for those that came at the end of the
     /// script), in the order they came. Exact at one worker.
-    pub fn run_unary_scripted_by_step(
+    pub fn run_scripted_by_step(
         op: ScriptedOperator,
         attrs: Vec<String>,
         steps: Vec<(ScriptStep, usize)>,
@@ -722,22 +726,28 @@ mod scripted {
         let guards = timely::execute(timely::Config::process(workers), move |worker| {
             let tx = send.lock().unwrap().clone();
             let attrs = attrs.clone();
-            let ((mut fact_input, mut cap_fact), (mut time_input, mut cap_time)) =
+            let ((mut fact_input, mut cap_fact), (mut left_input, mut cap_left), (mut time_input, mut cap_time)) =
                 worker.dataflow::<TDataTime, _, _>(|scope| {
                     let (time_input, time_stream) = scope.new_unordered_input::<usize>();
                     let (fact_input, fact_stream) = scope.new_unordered_input::<TransmissionType>();
-                    let facts =
-                        fact_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &vec![], &attrs);
+                    let (left_input, left_stream) = scope.new_unordered_input::<TransmissionType>();
                     let out = match op {
                         ScriptedOperator::Once(interval) => {
+                            let facts = fact_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &vec![], &attrs);
                             facts.once(time_stream.broadcast(), &attrs, interval, default_options()).1
                         }
                         ScriptedOperator::Eventually(interval) => {
+                            let facts = fact_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &vec![], &attrs);
                             facts.eventually(time_stream.broadcast(), &attrs, interval, default_options()).1
+                        }
+                        ScriptedOperator::NotSince(interval) => {
+                            let left = left_stream.distribute(LHS, Temporal, DistributeOperatorType::Other, &attrs, &attrs);
+                            let right = fact_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &attrs, &attrs);
+                            left.neg_since(right, time_stream.broadcast(), &attrs, &attrs, interval, default_options()).1
                         }
                     };
                     out.sink_costume(default_options()).capture_into(AtStep { step: at.clone(), tx });
-                    (fact_input, time_input)
+                    (fact_input, left_input, time_input)
                 });
             for (i, (step, after)) in steps.iter().enumerate() {
                 if worker.index() == 0 {
@@ -754,9 +764,17 @@ mod scripted {
                             .session(&cap_fact.delayed(&TimePoint(*tp)))
                             .give((fact, vec![TransmissionRange::Single(*tp)]));
                     }
+                    ScriptStep::Left(tp, values) if worker.index() == 0 => {
+                        let fact: Vec<Constant> = values.iter().map(|v| Int(*v as i64)).collect();
+                        left_input
+                            .activate()
+                            .session(&cap_left.delayed(&TimePoint(*tp)))
+                            .give((fact, vec![TransmissionRange::Single(*tp)]));
+                    }
                     ScriptStep::Complete(tp) => {
                         cap_time.downgrade(&TDataTime::open(tp + 1));
                         cap_fact.downgrade(&TDataTime::open(tp + 1));
+                        cap_left.downgrade(&TDataTime::open(tp + 1));
                     }
                     _ => {}
                 }

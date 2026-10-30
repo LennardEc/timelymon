@@ -7,7 +7,7 @@ mod test {
     use crate::operators::future_temporal::future_operators::FutureOperators;
     use crate::operators::support::support_operators::SupportOperators;
     use crate::operators::test_infrastructure::{
-        ArrivalOrder, test_seeds, run_unary_scripted, run_unary_scripted_by_step, came_by, sampled_perms, step_of, times,
+        ArrivalOrder, test_seeds, run_scripted, run_scripted_by_step, came_by, sampled_perms, step_of, times,
         print_operator_result_t, sort_operator_result, ScriptedOperator, StreamData, NUMBER_OF_ROUNDS,
         NUM_WORKERS,
     };
@@ -1585,8 +1585,8 @@ mod test {
         };
         let op = ScriptedOperator::Eventually(TimeInterval::new(2, TS::FINITE(6)));
         let attrs: Vec<String> = vec!["x0".into(), "x1".into()];
-        let expected = run_unary_scripted(op, attrs.clone(), schedule(false), 1).unwrap();
-        let got = run_unary_scripted(op, attrs, schedule(true), 1).unwrap();
+        let expected = run_scripted(op, attrs.clone(), schedule(false), 1).unwrap();
+        let got = run_scripted(op, attrs, schedule(true), 1).unwrap();
         assert_eq!(expected, got);
     }
 
@@ -1629,7 +1629,7 @@ mod test {
         for incidental in [false, true] {
             let steps = schedule(incidental);
             let by = step_of(&steps, &Time(74, 129));
-            let by_step = run_unary_scripted_by_step(op, attrs.clone(), steps, 1).unwrap();
+            let by_step = run_scripted_by_step(op, attrs.clone(), steps, 1).unwrap();
             let mut got: Vec<(usize, Vec<Constant>)> = by_step.iter().map(|(_, tp, val)| (*tp, val.clone())).collect();
             got.sort();
             assert_eq!(got, expected, "with 70's timestamp: {incidental}");
@@ -1665,7 +1665,7 @@ mod test {
         let by = step_of(&steps, &Time(73, 104));
         let op = ScriptedOperator::Eventually(TimeInterval::new(0, TS::FINITE(2)));
         let attrs: Vec<String> = vec!["x0".into(), "x1".into()];
-        let by_step = run_unary_scripted_by_step(op, attrs, steps, 1).unwrap();
+        let by_step = run_scripted_by_step(op, attrs, steps, 1).unwrap();
         let mut got: Vec<(usize, Vec<Constant>)> = by_step.iter().map(|(_, tp, val)| (*tp, val.clone())).collect();
         got.sort();
         let extended: Vec<(usize, Vec<Constant>)> = [70, 71, 72].into_iter().map(|tp| (tp, vec![Int(1), Int(3)])).collect();
@@ -1703,7 +1703,7 @@ mod test {
         let by = step_of(&steps, &Time(31, 64));
         let op = ScriptedOperator::Eventually(TimeInterval::new(0, TS::FINITE(2)));
         let attrs: Vec<String> = vec!["x0".into(), "x1".into()];
-        let by_step = run_unary_scripted_by_step(op, attrs, steps, 1).unwrap();
+        let by_step = run_scripted_by_step(op, attrs, steps, 1).unwrap();
         let mut got: Vec<(usize, Vec<Constant>)> = by_step.iter().map(|(_, tp, val)| (*tp, val.clone())).collect();
         got.sort();
         let expected: Vec<(usize, Vec<Constant>)> =

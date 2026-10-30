@@ -19,6 +19,7 @@ use crate::types::{TransmissionRange, Valuation};
 use crate::building_blocks::fast_hash::FastMap as HashMap;
 use std::ops::Range;
 use crate::progress::settled::SettledCut;
+use crate::operators::past_temporal::past_operators::resolved_ts;
 use crate::state::agenda::AgendaSlot;
 use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::membership::{
     membership_0, membership_a, prune_0, prune_a, Membership,
@@ -101,6 +102,19 @@ pub trait OverlapFreePartialSequencesPast: AgendaSlot {
             alphas.shrink_to_fit();
         }
     }
+    /// A window [a,*): the timestamp the key's output can open at at the
+    /// earliest, while it has none running, every beta it holds is parked
+    /// and the earliest one's timestamp is known (the later ones open no
+    /// earlier). Until a timestamp reaches it, `compute_sats` places nothing.
+    /// `None`: no such timestamp is known.
+    fn opens_at(&self, _obs_seq: &mut ObservationSequence) -> Option<usize> {
+        None
+    }
+    /// Test, debug and checks builds: the key `key`, out of the agenda while
+    /// it waits for a timestamp (`opens_at`), emits nothing under `cut`, as a
+    /// copy of it shows.
+    #[cfg(any(test, debug_assertions, feature = "checks"))]
+    fn check_waiting(&self, _key: &Valuation, _cut: &SettledCut, _obs_seq: &mut ObservationSequence) {}
 }
 
 /// The alpha half of the clean-up rule at `cut`, after the betas were drained:
@@ -593,6 +607,28 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequenceAInf {
     fn prune_membership(&mut self, released: usize, obs_seq: &mut ObservationSequence) -> (CleanUp, Option<usize>) {
         let a = self.interval.get_start();
         prune_a(&mut self.subscribers, &mut self.satisfactions, a, None, released, obs_seq)
+    }
+
+    fn opens_at(&self, obs_seq: &mut ObservationSequence) -> Option<usize> {
+        let mut first: Option<usize> = None;
+        for sats in self.subscribers.values() {
+            if !sats.satisfactions.is_empty() {
+                return None;
+            }
+            first = first.into_iter().chain(sats.parked.first().map(|(tp, _)| tp)).min();
+        }
+        resolved_ts(obs_seq, first?)?.checked_add(self.interval.get_start())
+    }
+
+    #[cfg(any(test, debug_assertions, feature = "checks"))]
+    fn check_waiting(&self, key: &Valuation, cut: &SettledCut, obs_seq: &mut ObservationSequence) {
+        let mut copy = NegativeBetaAlphaSequenceAInf {
+            satisfactions: self.satisfactions.clone(),
+            subscribers: self.subscribers.clone(),
+            interval: self.interval,
+        };
+        let missed: Vec<_> = variant_a_inf::compute_beta(&mut copy, cut, obs_seq).into_iter().filter(|(_, v)| !v.is_empty()).collect();
+        assert!(missed.is_empty(), "NOT SINCE [a,*): the key {key:?}, waiting out of the agenda, has verdicts {missed:?}");
     }
 }
 

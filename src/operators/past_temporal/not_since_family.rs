@@ -11,6 +11,14 @@
 //! move its key's slot. [0,*) reads no timestamp: its time points stay
 //! unnamed.
 //!
+//! With a window [a,*), a > 0, a key whose betas all wait for their window
+//! (`OverlapFreePartialSequencesPast::opens_at`) leaves the agenda once two
+//! visits in a row found it so, and comes back when a timestamp reaches the
+//! opening (`WakeIndex`) or a beta arrives: until then the resolve would
+//! find nothing to place. A key whose window opens by the next timestamp, or
+//! that gets a beta at every time point, never leaves: filing and waking it
+//! would cost more than the visit.
+//!
 //! For a sink that reads membership (`Sink::reads_membership`)
 //! the same records answer where each subscriber holds instead, and nothing
 //! is extended (`past_neg_since::membership`). A key is told to the sink when
@@ -20,16 +28,16 @@
 //! clean-up is the sink's release: what stopped below it goes.
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
 
 use crate::core::projection::Projection;
-use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
+use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq, TimestampLookup};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::{
     init_overlap_free_partial_neg_since, OverlapFreePartialSequencesPast,
 };
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::due_clean::DueStates;
 use crate::operators::framework::{Cx, DueVisits, Emitted, Family, Sink};
+use crate::operators::past_temporal::past_operators::resolved_ts;
 use crate::operators::past_temporal::since_due::SinceDue;
 use crate::operators::skipped_sweep::SweepState;
 use crate::parser::formula_syntax_tree::Constant;
@@ -37,6 +45,7 @@ use crate::progress::frontiers::{InputSet, Port};
 use crate::progress::settled::{SettledView, TimedView};
 use crate::state::agenda::{AgendaSlot, Banded, Stale};
 use crate::state::store::{Entry, KeyedStore};
+use crate::state::wake::WakeIndex;
 use crate::timeunits::TimeInterval;
 use crate::types::{TDataTime, TransmissionRange, Valuation};
 
@@ -71,6 +80,18 @@ impl NotSince {
         NotSince { membership: true, asked: true, ..Self::new(interval, rhs_key) }
     }
 
+    /// Whether a key can wait out of the agenda for a timestamp to open its
+    /// window: a window [a,*), a > 0, outside the membership mode, under
+    /// timestamps that time messages bring. Under the identity every
+    /// timestamp is known before any message names it, and a window opens as
+    /// the alphas settle.
+    fn keys_wait(&self, obs: &ObservationSequence) -> bool {
+        self.interval.is_infinite()
+            && self.interval.get_start() > 0
+            && !self.membership
+            && obs.lookup() != TimestampLookup::Identity
+    }
+
     /// Tells the sink where the subscribers of `key` hold (`tuple`'s alone,
     /// or all), and files the key where a stop can next become known.
     fn tell<K: Sink>(&self, key: &Valuation, state: &mut NotSinceKey, tuple: Option<&Valuation>, cx: &mut Cx<'_, NotSinceDue, K>) {
@@ -90,7 +111,7 @@ impl NotSince {
         };
         if deadline != state.deadline {
             if let Some(d) = deadline {
-                cx.due.membership().deadlines.entry(d).or_default().push(key.clone());
+                cx.due.membership().deadlines.file(d, key.clone());
             }
             state.deadline = deadline;
         }
@@ -120,12 +141,20 @@ pub(crate) struct NotSinceKey {
     /// drop a record of the key (`Membership::first_stop`, as last told or
     /// pruned; a beta told since only makes it early).
     prunable: Option<usize>,
+    /// A window [a,*): the timestamp the key waits for, out of the agenda,
+    /// before its window can open (`OverlapFreePartialSequencesPast::opens_at`).
+    waits: Option<usize>,
+    /// A window [a,*): the last visit found the key waiting for a timestamp;
+    /// the next one that does takes it out of the agenda.
+    found_closed: bool,
 }
 
 impl AgendaSlot for NotSinceKey {
     fn slot(&self) -> Option<usize> {
         if self.membership {
             self.next_change
+        } else if self.waits.is_some() {
+            None
         } else {
             self.seq.slot()
         }
@@ -159,45 +188,65 @@ impl DueStates<Records> for KeyedStore<Vec<Constant>, NotSinceKey> {
     }
 }
 
-/// The due windows of NOT SINCE (`SinceDue`), or in the membership mode the
-/// deadlines that refile a key (`MembershipDue`).
+/// The due windows of NOT SINCE (`SinceDue`) with the keys that wait out of
+/// the agenda for a timestamp to open their window, or in the membership mode
+/// the deadlines that refile a key (`MembershipDue`).
 pub(crate) enum NotSinceDue {
-    Windows(SinceDue),
+    Windows { due: SinceDue, waiting: WakeIndex<Valuation> },
     Membership(MembershipDue),
 }
 
 impl NotSinceDue {
+    /// The due windows of `interval`, paced as the resolve walks every
+    /// pending beta at every activation (`SinceDue::swept`).
+    pub(crate) fn swept(interval: TimeInterval) -> Self {
+        NotSinceDue::Windows { due: SinceDue::swept(interval), waiting: WakeIndex::new() }
+    }
+
     fn windows(&mut self) -> &mut SinceDue {
         match self {
-            NotSinceDue::Windows(due) => due,
+            NotSinceDue::Windows { due, .. } => due,
             NotSinceDue::Membership(_) => unreachable!("a NOT SINCE in the membership mode has no due windows"),
+        }
+    }
+
+    fn waiting(&mut self) -> &mut WakeIndex<Valuation> {
+        match self {
+            NotSinceDue::Windows { waiting, .. } => waiting,
+            NotSinceDue::Membership(_) => unreachable!("a NOT SINCE in the membership mode keeps no key waiting"),
         }
     }
 
     fn membership(&mut self) -> &mut MembershipDue {
         match self {
             NotSinceDue::Membership(due) => due,
-            NotSinceDue::Windows(_) => unreachable!("a NOT SINCE with due windows reads no membership"),
+            NotSinceDue::Windows { .. } => unreachable!("a NOT SINCE with due windows reads no membership"),
         }
     }
 }
 
 /// The membership mode's schedule: the keys whose record waits for a time
-/// point dated beyond its deadline ts(tp) + b, by deadline (an entry whose
-/// record moved on only costs a visit), the keys a passed deadline asks
-/// again in the next resolve, and the work since the last sweep over every
-/// key with the keys that sweep left: the next one comes once the work
-/// reaches them, so a sweep costs what came since and what it kept, also
-/// where nearly every fact brings a key.
+/// point dated beyond its deadline ts(tp) + b, each under the deadline it was
+/// filed under last (one whose record moved on only costs a visit), the keys
+/// a passed deadline asks again in the next resolve, and the work since the
+/// last sweep over every key with the keys that sweep left: the next one
+/// comes once the work reaches them, so a sweep costs what came since and
+/// what it kept, also where nearly every fact brings a key.
 #[derive(Default)]
 pub(crate) struct MembershipDue {
-    deadlines: BTreeMap<usize, Vec<Valuation>>,
+    deadlines: WakeIndex<Valuation>,
     asked: Vec<Valuation>,
     work: usize,
     kept: usize,
 }
 
 type NotSinceState = NotSinceKey;
+
+/// Whether no timestamp known yet reaches `opening`: timestamps never
+/// decrease, so the last time point with a timestamp has the highest.
+fn opens_later(obs: &mut ObservationSequence, opening: usize) -> bool {
+    obs.highest_resolved_tp().and_then(|tp| resolved_ts(obs, tp)).map_or(true, |ts| ts < opening)
+}
 
 impl Family for NotSince {
     type State = NotSinceState;
@@ -211,7 +260,7 @@ impl Family for NotSince {
         if self.membership {
             seq.compact_alphas();
         }
-        NotSinceKey { seq, membership: self.membership, next_change: None, deadline: None, prunable: None }
+        NotSinceKey { seq, membership: self.membership, next_change: None, deadline: None, prunable: None, waits: None, found_closed: false }
     }
 
     fn reads_timestamps(&self) -> bool {
@@ -278,7 +327,13 @@ impl Family for NotSince {
             // A new subscriber can lower the key's earliest pending time point,
             // or give a key its first. A new key is filed; a beta moves an
             // existing key's window down by its own subscriber's items alone.
+            // A waiting key comes back to the agenda: the beta can open
+            // earlier.
             Port::Beta => {
+                state.found_closed = false;
+                if state.waits.take().is_some() {
+                    cx.due.waiting().unfile(key);
+                }
                 let verdicts = seq.insert_betas(tuple, &ranges, cx.obs);
                 match entry {
                     Entry::New => cx.due.windows().file(key.clone(), &seq.due_state(None), cx.obs),
@@ -367,9 +422,12 @@ impl Family for NotSince {
             &ports[0]
         };
         let cut = settled.cut(clocks.all.highest().unwrap_or(0) + 1);
+        let waits = self.keys_wait(cx.obs);
         store.walk_through(cut.scan_end(), Stale::Drop, |key, state| {
             let mut lowered = Vec::new();
+            let mut emitted = false;
             for (tuple, verdicts) in state.seq.compute_sats(&cut, cx.obs) {
+                emitted |= !verdicts.is_empty();
                 if !verdicts.is_empty() && self.lowers {
                     lowered.push(tuple.clone());
                 }
@@ -378,7 +436,28 @@ impl Family for NotSince {
             for tuple in lowered {
                 cx.due.windows().lower(key, &state.seq.due_state(Some(&tuple)), cx.obs);
             }
+            // A key that found nothing twice in a row and waits for a
+            // timestamp leaves the agenda (the walk refiles it nowhere) until
+            // one opens its window.
+            if waits {
+                let opening = if emitted { None } else { state.seq.opens_at(cx.obs).filter(|o| opens_later(cx.obs, *o)) };
+                match opening {
+                    Some(opening) if state.found_closed => {
+                        state.waits = Some(opening);
+                        cx.due.waiting().file(opening, key.clone());
+                    }
+                    found => state.found_closed = found.is_some(),
+                }
+            }
         });
+        #[cfg(any(test, debug_assertions, feature = "checks"))]
+        if waits {
+            for (key, state) in store.iter_mut() {
+                if state.waits.is_some() {
+                    state.seq.check_waiting(key, &cut, cx.obs);
+                }
+            }
+        }
     }
 
     /// Off the records of `tuple`'s key, where its subscriber holds: at a
@@ -395,7 +474,7 @@ impl Family for NotSince {
 
 impl DueVisits<NotSinceState> for NotSinceDue {
     fn register_time(&mut self, time: &TDataTime) {
-        if let NotSinceDue::Windows(due) = self {
+        if let NotSinceDue::Windows { due, .. } = self {
             due.register_time(time);
         }
     }
@@ -404,11 +483,23 @@ impl DueVisits<NotSinceState> for NotSinceDue {
     /// the keys whose record's deadline it passes, asked again in the resolve.
     fn dated(&mut self, ts: usize, store: &mut KeyedStore<Valuation, NotSinceState>, obs: &mut ObservationSequence) {
         match self {
-            NotSinceDue::Windows(due) => due.dated(ts, store, obs),
+            NotSinceDue::Windows { due, waiting } => {
+                due.dated(ts, store, obs);
+                // The keys whose window this timestamp can open come back to
+                // the agenda, at their earliest pending time point.
+                for key in waiting.wake(ts) {
+                    store.retain_key(&key, |state| {
+                        if state.waits.is_some_and(|opening| opening <= ts) {
+                            state.waits = None;
+                        }
+                        true
+                    });
+                }
+            }
             NotSinceDue::Membership(due) => {
-                let later = due.deadlines.split_off(&ts);
-                for (_, keys) in std::mem::replace(&mut due.deadlines, later) {
-                    due.asked.extend(keys);
+                if let Some(passed) = ts.checked_sub(1) {
+                    let woken = due.deadlines.wake(passed);
+                    due.asked.extend(woken);
                 }
             }
         }
@@ -421,7 +512,7 @@ impl DueVisits<NotSinceState> for NotSinceDue {
     /// the agenda. The membership mode cleans up in the resolve.
     fn clean(&mut self, view: &TimedView, store: &mut KeyedStore<Valuation, NotSinceState>, obs: &mut ObservationSequence)
         -> Emitted {
-        if let NotSinceDue::Windows(due) = self {
+        if let NotSinceDue::Windows { due, .. } = self {
             due.clean(view, store, obs);
         }
         Vec::new()

@@ -656,4 +656,62 @@ mod test {
         sort_operator_result(&mut expected_res);
         assert_eq!(expected_res, actual_res);
     }
+
+    /// NOT SINCE [a,*): a key whose betas all wait for their window leaves the
+    /// agenda once a visit found it so, and returns when a timestamp reaches
+    /// the opening (`state::wake`). A completion after each time point makes
+    /// the activations follow the input. Keys: (1,10) holds from 4 until the A
+    /// at 7; (2,20) is killed by the A at 3 before its window opens; (3,30)
+    /// holds from 4 on, (3,31) from 9 on; (4,40)'s window opens after the
+    /// trace. Late timestamps, facts before their timestamps and two workers
+    /// give the same verdicts. Test builds check after every activation that
+    /// a waiting key would place nothing (`check_waiting`).
+    #[test]
+    fn neg_since_a_inf_waiting_keys_return_when_their_window_opens() {
+        use crate::operators::test_infrastructure::{run_scripted, ScriptStep, ScriptStep::*, ScriptedOperator};
+        let facts = |tp: usize| -> Vec<ScriptStep> {
+            match tp {
+                0 => vec![Fact(0, vec![1, 10]), Fact(0, vec![2, 20]), Fact(0, vec![3, 30])],
+                3 => vec![Left(3, vec![2, 20])],
+                5 => vec![Fact(5, vec![3, 31])],
+                7 => vec![Left(7, vec![1, 10])],
+                8 => vec![Fact(8, vec![4, 40])],
+                _ => vec![],
+            }
+        };
+        let at = |tp: usize| [vec![Time(tp, tp)], facts(tp)].concat();
+        let in_order: Vec<(ScriptStep, usize)> =
+            (0..12).flat_map(|tp| [at(tp), vec![Complete(tp)]].concat()).map(|step| (step, 1)).collect();
+        let late: Vec<(ScriptStep, usize)> = [0, 1, 2]
+            .into_iter()
+            .flat_map(at)
+            .chain([Complete(2)])
+            .chain([4, 3].into_iter().flat_map(at))
+            .chain([Complete(4)])
+            .chain([6, 8, 5].into_iter().flat_map(at))
+            .chain([Complete(5), Complete(6)])
+            .chain([10, 7, 9, 11].into_iter().flat_map(at))
+            .chain([Complete(11)])
+            .map(|step| (step, 1))
+            .collect();
+        // every fact before its time point's timestamp
+        let facts_first: Vec<(ScriptStep, usize)> = (0..12)
+            .flat_map(|tp| [facts(tp), vec![Time(tp, tp), Complete(tp)]].concat())
+            .map(|step| (step, 1))
+            .collect();
+        let op = ScriptedOperator::NotSince(TimeInterval::new(4, TS::INFINITY));
+        let attrs: Vec<String> = vec!["x".into(), "y".into()];
+        let tuple = |x: i64, y: i64| vec![Int(x), Int(y)];
+        let mut expected: Vec<(usize, Vec<Constant>)> = (4..7)
+            .map(|tp| (tp, tuple(1, 10)))
+            .chain((4..12).map(|tp| (tp, tuple(3, 30))))
+            .chain((9..12).map(|tp| (tp, tuple(3, 31))))
+            .collect();
+        expected.sort();
+        assert_eq!(run_scripted(op, attrs.clone(), in_order, 1).unwrap(), expected, "in order");
+        for workers in [1, 2] {
+            assert_eq!(run_scripted(op, attrs.clone(), late.clone(), workers).unwrap(), expected, "late, {workers} workers");
+            assert_eq!(run_scripted(op, attrs.clone(), facts_first.clone(), workers).unwrap(), expected, "facts first, {workers} workers");
+        }
+    }
 }
