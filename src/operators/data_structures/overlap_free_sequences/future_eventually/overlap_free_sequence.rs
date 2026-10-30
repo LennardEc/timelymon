@@ -14,6 +14,7 @@ use crate::operators::data_structures::overlap_free_sequences::future_eventually
     alike_probes, probe, update_variant_a_b,
 };
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::variant_a_inf::{
+    complete_a_inf,
     insert_variant_a_inf, update_variant_a_inf,
 };
 use crate::operators::data_structures::overlap_free_sequences::future_next::variant_general::{
@@ -28,7 +29,7 @@ use crate::operators::data_structures::overlap_free_sequences::shared_logic::{
 };
 use crate::operators::data_structures::shared_functionalities::max_tp;
 use crate::operators::data_structures::types::CleanUp;
-use crate::state::agenda::{unbanded, AgendaSlot, Banded};
+use crate::state::agenda::{unbanded, AgendaSlot, Banded, UNBANDED_SLOT};
 use crate::timeunits::TimeInterval;
 use crate::types::{MultiTemporal, TransmissionRange};
 use std::ops::Range;
@@ -94,9 +95,21 @@ pub trait OverlapFreeSequencesFuture: Banded {
     }
     fn set_max_tp(self: &mut Self, max_tp: usize);
     fn min_max_len(self: &mut Self) -> (usize, usize, usize);
+    /// A window [a,*), a > 0: notes whether the key is complete, which takes
+    /// it out of the time path's agenda: no timestamp still to come can give
+    /// it another verdict, only a beta later than its latest can. It is once
+    /// its latest beta has its timestamp, and the time point after the last
+    /// it covers lies past that beta, or has a timestamp more than a before
+    /// the beta's (timestamps never decrease, so every later one does too).
+    fn note_complete(&mut self, _obs_seq: &mut ObservationSequence) {}
+    /// Test, debug and checks builds: the key `key`, left out of the walk as
+    /// complete (`note_complete`), emits nothing for the band `band`, as a
+    /// copy of it shows.
+    #[cfg(any(test, debug_assertions, feature = "checks"))]
+    fn check_complete(&self, _key: &crate::types::Valuation, _band: Range<usize>, _obs_seq: &mut ObservationSequence) {}
 }
 
-unbanded!(NextSatisfactionsGeneral, BetaSatisfaction0Inf, BetaSatisfactionAInf);
+unbanded!(NextSatisfactionsGeneral, BetaSatisfaction0Inf);
 
 /// Shared constructor body of `init_overlap_free_future_eventually{,_multi}`:
 /// the two public fns only differ in the trait object the boxes coerce to.
@@ -110,6 +123,7 @@ macro_rules! init_future_eventually_body {
                     min_tp: None,
                     max_tp: None,
                     interval: $interval,
+                    complete: false,
                 })
             } else {
                 Box::new(BetaSatisfactionA::new($interval))
@@ -274,6 +288,24 @@ pub struct BetaSatisfactionAInf {
     pub(crate) min_tp: Option<usize>,
     pub(crate) max_tp: Option<usize>,
     pub(crate) interval: TimeInterval,
+    /// Out of the agenda: no timestamp still to come gives the key a verdict
+    /// (`OverlapFreeSequencesFuture::note_complete`).
+    pub(crate) complete: bool,
+}
+
+/// A key of EVENTUALLY [a,*) has no band of its own: it is filed at the top
+/// slot and visited by every time message, unless it is complete, out of the
+/// agenda (`OverlapFreeSequencesFuture::note_complete`).
+impl AgendaSlot for BetaSatisfactionAInf {
+    fn slot(&self) -> Option<usize> {
+        (!self.complete).then_some(UNBANDED_SLOT)
+    }
+}
+
+impl Banded for BetaSatisfactionAInf {
+    fn band_reject(&self, _lower: usize, _upper: usize) -> bool {
+        self.complete
+    }
 }
 
 impl_multi_temporal_delegate!(BetaSatisfaction0);
@@ -550,6 +582,16 @@ impl OverlapFreeSequencesFuture for BetaSatisfactionAInf {
 
     fn min_max_len(self: &mut Self) -> (usize, usize, usize) {
         (self.min_tp.unwrap_or(0), self.max_tp.unwrap_or(0), 1)
+    }
+
+    fn note_complete(&mut self, obs_seq: &mut ObservationSequence) {
+        self.complete = complete_a_inf(self, obs_seq);
+    }
+
+    #[cfg(any(test, debug_assertions, feature = "checks"))]
+    fn check_complete(&self, key: &crate::types::Valuation, band: Range<usize>, obs_seq: &mut ObservationSequence) {
+        let missed = self.clone().update(obs_seq, band);
+        assert!(missed.is_empty(), "EVENTUALLY [a,*): the key {key:?}, complete and out of the agenda, has verdicts {missed:?}");
     }
 }
 

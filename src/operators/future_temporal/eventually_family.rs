@@ -8,12 +8,14 @@
 //! parks betas.
 //!
 //! A window without an end has no due windows and parks nothing. [a,*) with
-//! a > 0 sweeps every key at every time message (the band `0..0`); [0,*)
-//! neither sweeps nor, outside tp = ts, names its timestamps: its update is
-//! empty, and nothing reads them. The aggregation's form
-//! (`Eventually::aggregating`) names every timestamp, sweeps an unbounded
-//! window by the message selector (none from 0), and takes an unbounded
-//! window's record by its last beta.
+//! a > 0 sweeps the keys of its agenda at every time message (the band
+//! `0..0`): a key leaves it once it is complete, when no timestamp still to
+//! come can give it a verdict (`OverlapFreeSequencesFuture::note_complete`),
+//! and comes back with a beta later than its latest. [0,*) neither sweeps
+//! nor, outside tp = ts, names its timestamps: its update is empty, and
+//! nothing reads them. The aggregation's form (`Eventually::aggregating`)
+//! names every timestamp, sweeps an unbounded window by the message selector
+//! (none from 0), and takes an unbounded window's record by its last beta.
 
 use std::ops::Range;
 
@@ -55,6 +57,11 @@ impl Eventually {
     /// EVENTUALLY over `interval` under an aggregation.
     pub(crate) fn aggregating(interval: TimeInterval) -> Self {
         Eventually { interval, names: true, aggregates: true }
+    }
+
+    /// Whether a key leaves the agenda once complete: a window [a,*), a > 0.
+    fn completes(&self) -> bool {
+        self.interval.is_infinite() && self.interval.get_start() > 0
     }
 
     /// The due windows of a bounded EVENTUALLY; an unbounded one has none.
@@ -125,7 +132,16 @@ impl Family for Eventually {
         let marks = window_marks(state.as_ref());
         let verdicts = state.update(cx.obs, band);
         self.refile(key, state, false, marks, cx.due, cx.obs);
+        if self.completes() {
+            state.note_complete(cx.obs);
+        }
         cx.put(key.clone(), verdicts);
+    }
+
+    /// A complete key gives nothing for the band.
+    #[cfg(any(test, debug_assertions, feature = "checks"))]
+    fn check_left_out(&self, key: &Valuation, state: &mut Self::State, band: Range<usize>, obs: &mut ObservationSequence) {
+        state.check_complete(key, band, obs);
     }
 
     fn sweep(
@@ -157,6 +173,9 @@ impl Family for Eventually {
             state.insert_betas(&ranges, cx.obs)
         };
         self.refile(key, state, entry == Entry::New, marks, cx.due, cx.obs);
+        if self.completes() {
+            state.note_complete(cx.obs);
+        }
         cx.put(key.clone(), verdicts);
     }
 }

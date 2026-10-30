@@ -120,6 +120,12 @@ impl Family for Once {
         cx.put(key.clone(), verdicts);
     }
 
+    /// A key still waiting emits nothing, however far its clock goes.
+    #[cfg(any(test, debug_assertions, feature = "checks"))]
+    fn check_left_out(&self, key: &Valuation, state: &mut Self::State, _band: Range<usize>, obs: &mut ObservationSequence) {
+        state.check_waiting(key, obs);
+    }
+
     fn sweep(
         &self,
         state: &mut Self::State,
@@ -187,14 +193,6 @@ impl DueVisits<OnceState> for OnceKeys {
                         }
                         true
                     });
-                }
-                // Test, debug and checks builds: a key still waiting emits
-                // nothing, however far its clock goes.
-                #[cfg(any(test, debug_assertions, feature = "checks"))]
-                for (key, state) in store.iter_mut() {
-                    if state.waits().is_some() {
-                        state.check_waiting(key, obs);
-                    }
                 }
             }
             OnceKeys::Unbounded => {}

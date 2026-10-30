@@ -8,6 +8,7 @@ use crate::operators::data_structures::observation_sequence::InfinityIntervalsRe
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::{BetaSatisfactionAInf};
 use crate::operators::data_structures::overlap_free_sequences::types::{FutureSatAInf};
 use crate::operators::data_structures::shared_functionalities::{max_tp};
+use crate::operators::past_temporal::past_operators::resolved_ts;
 use crate::timeunits::TimeInterval;
 
 pub fn insert_variant_a_inf(
@@ -111,6 +112,31 @@ pub fn update_variant_a_inf(
         }
     }
     res
+}
+
+/// Whether no timestamp still to come can give `betas` another verdict
+/// (`OverlapFreeSequencesFuture::note_complete`). A key without a beta that
+/// can count (none yet, or only at time point 0) waits for nothing. Otherwise
+/// its latest beta must have its timestamp, and the next time point after
+/// those it covers must lie past that beta, or have a timestamp more than a
+/// before the beta's: then no later timestamp can bring a time point within a
+/// before it, since timestamps never decrease.
+pub(crate) fn complete_a_inf(betas: &BetaSatisfactionAInf, obs_seq: &mut ObservationSequence) -> bool {
+    if !betas.initialized {
+        return true;
+    }
+    let FutureSatAInf { tp: beta, highest, init } = &betas.satisfactions;
+    let (beta, next) = (*beta, if *init { highest + 1 } else { 0 });
+    if next > beta {
+        return true;
+    }
+    let Some(beta_ts) = resolved_ts(obs_seq, beta) else {
+        return false;
+    };
+    let Some(bound) = beta_ts.checked_sub(betas.interval.get_start()) else {
+        return true;
+    };
+    resolved_ts(obs_seq, next).is_some_and(|next_ts| next_ts > bound)
 }
 
 fn process_time_eventually_a_inf_in(

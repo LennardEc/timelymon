@@ -1909,4 +1909,62 @@ mod test {
             }
         }
     }
+
+    // [a,*): a time message visits only the keys of the agenda, which leaves
+    // out the complete ones (`WalkRule::Filed`); the aggregation does the same
+    // (SUM walks every key in the map's order, passing over the complete
+    // ones). Out of order: facts before their time points' timestamps, later
+    // timestamps first. The verdicts of EVENTUALLY and of its aggregations
+    // must equal those of the in-order run, at 1 and 2 workers. Test builds
+    // check at every sweep that a complete key gives nothing
+    // (`check_complete`).
+    #[test]
+    fn eventually_a_inf_sweeps_only_incomplete_keys() {
+        use crate::operators::test_infrastructure::{run_scripted, ScriptStep::*, ScriptedOperator};
+        use crate::parser::formula_syntax_tree::AggFunc::{Cnt, Sum};
+        let ts = |tp: usize| 2 * tp;
+        let facts = [(3, vec![1, 1]), (4, vec![2, 2]), (8, vec![2, 2]), (9, vec![3, 3]), (5, vec![3, 3])];
+        let mut in_order = Vec::new();
+        for tp in 0..12 {
+            in_order.push((Time(tp, ts(tp)), 8));
+            for (t, f) in facts.iter().filter(|(t, _)| *t == tp) {
+                in_order.push((Fact(*t, f.clone()), 8));
+            }
+            in_order.push((Complete(tp), 8));
+        }
+        let late = vec![
+            (Fact(4, vec![2, 2]), 8),
+            (Time(0, 0), 8),
+            (Time(9, 18), 8),
+            (Fact(9, vec![3, 3]), 8),
+            (Time(1, 2), 8),
+            (Time(3, 6), 8),
+            (Fact(3, vec![1, 1]), 8),
+            (Complete(1), 8),
+            (Time(2, 4), 8),
+            (Time(5, 10), 8),
+            (Fact(5, vec![3, 3]), 8),
+            (Time(4, 8), 8),
+            (Time(11, 22), 8),
+            (Time(6, 12), 8),
+            (Time(8, 16), 8),
+            (Fact(8, vec![2, 2]), 8),
+            (Time(7, 14), 8),
+            (Time(10, 20), 8),
+            (Complete(11), 8),
+        ];
+        let window = TimeInterval::new(5, TS::INFINITY);
+        let attrs: Vec<String> = vec!["x0".into(), "x1".into()];
+        for op in [
+            ScriptedOperator::Eventually(window),
+            ScriptedOperator::EventuallyAgg(window, Cnt),
+            ScriptedOperator::EventuallyAgg(window, Sum),
+        ] {
+            let expected = run_scripted(op, attrs.clone(), in_order.clone(), 1).unwrap();
+            assert!(!expected.is_empty(), "{op:?}: no verdicts");
+            for workers in [1, 2] {
+                assert_eq!(run_scripted(op, attrs.clone(), late.clone(), workers), Ok(expected.clone()), "{op:?} at {workers} workers");
+            }
+        }
+    }
 }

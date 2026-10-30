@@ -160,6 +160,12 @@ pub(crate) trait Family {
     ) {
     }
 
+    /// Test, debug and checks builds, under `WalkRule::Filed`: the key `key`,
+    /// which the agenda left out of the sweep over `band`, would have changed
+    /// nothing the sweep does. By default nothing is checked.
+    #[cfg(any(test, debug_assertions, feature = "checks"))]
+    fn check_left_out(&self, _key: &Valuation, _state: &mut Self::State, _band: Range<usize>, _obs: &mut ObservationSequence) {}
+
     /// The sweep alone, which the tp = ts check runs and expects to change
     /// nothing.
     fn sweep(

@@ -26,6 +26,7 @@ pub fn init_eventually_merged_connectives(
                 min_tp: None,
                 max_tp: None,
                 interval,
+                complete: false,
             })
         } else {
             Box::new(BetaSatisfactionA::new(interval))

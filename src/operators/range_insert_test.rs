@@ -1684,7 +1684,7 @@ impl Subject for EventuallyFrom {
     type Family = Future;
 
     fn fresh(interval: TimeInterval) -> Self {
-        EventuallyFrom { satisfactions: FutureSatAInf::new((0, 0, false)), initialized: false, min_tp: None, max_tp: None, interval }
+        EventuallyFrom { satisfactions: FutureSatAInf::new((0, 0, false)), initialized: false, min_tp: None, max_tp: None, interval, complete: false }
     }
 
     fn driven<T>(&mut self, _subscriber: u8, f: impl FnOnce(&mut dyn RangeInsert) -> T) -> T {

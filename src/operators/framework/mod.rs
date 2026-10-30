@@ -61,6 +61,13 @@ pub(crate) enum WalkRule {
     FullAtZero,
     /// Every key, at every time message.
     FullAlways,
+    /// The keys the agenda files in the band, also from 0: the agenda leaves
+    /// out the keys no time message can change for now (a window [a,*),
+    /// a > 0: the keys that wait for a timestamp, or that are complete). A
+    /// sink that takes the verdicts in order still visits the keys in the
+    /// map's order, passing over those the agenda leaves out. Test, debug and
+    /// checks builds check the keys left out (`Family::check_left_out`).
+    Filed,
 }
 
 /// The time path's values.

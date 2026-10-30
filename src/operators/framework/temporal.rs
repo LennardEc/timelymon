@@ -112,21 +112,32 @@ impl<F: Family, K: Sink, P: Progress> TemporalOp<F, K, P> {
             check_skipped_sweep(name, m, store.iter_mut(), |state| family.sweep(state, m, band.clone(), obs));
             return;
         }
-        // A band from 0, a store without an agenda, or a sink that takes the
+        // A band from 0 (unless the agenda files only the keys a message can
+        // change), a store without an agenda, or a sink that takes the
         // verdicts in order visits every key in the map's order; otherwise the
         // keys the agenda files at the band's start or above. Both pass over
         // the keys whose state rejects the band, which a sweep leaves as it is.
-        let every_key = band.start == 0 || !path.agenda || sink.order_sensitive();
+        let every_key = (band.start == 0 && path.walk != WalkRule::Filed) || !path.agenda || sink.order_sensitive();
         {
             let mut cx = Cx::new(obs, due, clocks, ports, sink, stage).swept();
             let visit = |key: &Valuation, state: &mut F::State| family.on_date(key, state, m, band.clone(), &mut cx);
             match path.walk {
-                WalkRule::FullAtZero if every_key => store.walk_all(band.start, band.end, visit),
-                WalkRule::FullAtZero => store.walk_band(band.start, band.end, Stale::Abort, name, visit),
+                WalkRule::FullAtZero | WalkRule::Filed if every_key => store.walk_all(band.start, band.end, visit),
+                WalkRule::FullAtZero | WalkRule::Filed => store.walk_band(band.start, band.end, Stale::Abort, name, visit),
                 WalkRule::FullAlways => store.for_each_mut(visit),
             }
         }
         sink.end_walk();
+        // Test, debug and checks builds: a key the agenda leaves out would
+        // have changed nothing the walk does.
+        #[cfg(any(test, debug_assertions, feature = "checks"))]
+        if path.walk == WalkRule::Filed {
+            for (key, state) in store.iter_mut() {
+                if crate::state::agenda::Banded::band_reject(state, band.start, band.end) {
+                    family.check_left_out(key, state, band.clone(), obs);
+                }
+            }
+        }
     }
 
     /// The data path: the facts of a message on `port` go into their keys.

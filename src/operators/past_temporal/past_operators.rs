@@ -53,7 +53,7 @@ use crate::state::store::KeyedStore;
 /// (`OnceKeys::Waiting`); [0,*) keeps no agenda.
 fn once_unbounded_path(interval: TimeInterval) -> TimePath {
     let waits = interval.get_start() > 0;
-    let walk = if waits { WalkRule::FullAtZero } else { WalkRule::FullAlways };
+    let walk = if waits { WalkRule::Filed } else { WalkRule::FullAlways };
     TimePath { dated: DatedOrder::BeforeWalk, sweep: SweepMode::Sweep, walk, agenda: waits }
 }
 
