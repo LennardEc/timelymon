@@ -102,6 +102,14 @@ pub trait OverlapFreeSequencesFuture: Banded {
     /// it covers lies past that beta, or has a timestamp more than a before
     /// the beta's (timestamps never decrease, so every later one does too).
     fn note_complete(&mut self, _obs_seq: &mut ObservationSequence) {}
+    /// A window [a,*), a > 0: the first time point whose timestamp the key
+    /// still reads while it is not complete (`note_complete`): its latest
+    /// beta's, and those from the last time point it covers on; a key that
+    /// covers nothing yet can read any. A complete key reads none until a
+    /// later beta comes.
+    fn reads_from(&self) -> usize {
+        0
+    }
     /// Test, debug and checks builds: the key `key`, left out of the walk as
     /// complete (`note_complete`), emits nothing for the band `band`, as a
     /// copy of it shows.
@@ -586,6 +594,15 @@ impl OverlapFreeSequencesFuture for BetaSatisfactionAInf {
 
     fn note_complete(&mut self, obs_seq: &mut ObservationSequence) {
         self.complete = complete_a_inf(self, obs_seq);
+    }
+
+    fn reads_from(&self) -> usize {
+        let FutureSatAInf { tp, highest, init } = &self.satisfactions;
+        if *init {
+            (*tp).min(*highest)
+        } else {
+            0
+        }
     }
 
     #[cfg(any(test, debug_assertions, feature = "checks"))]

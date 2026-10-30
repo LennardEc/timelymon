@@ -325,8 +325,9 @@ pub(crate) fn dated_at_or_below(obs_seq: &ObservationSequence, tp: usize) -> Opt
 
 /// Timestamp-history pruning of the future families after a pass: bounded
 /// EVENTUALLY, UNTIL and NOT UNTIL with a bounded window or [0,*), and their
-/// aggregations (an [a,*) window with a > 0 reads a stored beta's timestamp
-/// back without bound and keeps its history).
+/// aggregations. UNTIL and NOT UNTIL [a,*) with a > 0 read a stored beta's
+/// timestamp back without bound and keep their history; EVENTUALLY [a,*)
+/// prunes below what its open keys read (`reaching_back`).
 ///
 /// The observation sequence can only be cut from below, so this is the
 /// fallback of the due windows' interval check: the history goes below the
@@ -387,6 +388,23 @@ impl HistoryCut {
     /// window start holds nothing back here.
     pub(crate) fn bound_open(&mut self, cut: &SettledCut, obs_seq: &mut ObservationSequence) -> Option<usize> {
         self.bound_below(usize::MAX, cut, obs_seq)
+    }
+
+    /// EVENTUALLY [a,*), a > 0, which has no due windows: a beta still to
+    /// come lies at a live time point, whose timestamp is at least that of
+    /// the last time point of the settled stretch from time point 0, and it
+    /// reads the timestamps of its own time point and around a below it, as
+    /// a bounded window reads b below. The keys held read from what
+    /// `bound_reading` is told. Pruned once the bound moved by a stride.
+    pub(crate) fn reaching_back(a: usize) -> Self {
+        Self { window_end: a, pace: 0, pruned_to: None, pruned_below: 0 }
+    }
+
+    /// The bound below `unread`, the first time point whose timestamp a key
+    /// held still reads, and what input still to come reads, when it moved
+    /// (`reaching_back`).
+    pub(crate) fn bound_reading(&mut self, unread: usize, cut: &SettledCut, obs_seq: &mut ObservationSequence) -> Option<usize> {
+        self.bound_below(unread, cut, obs_seq)
     }
 
     /// The bound below `unread` and what input still to come reads, when it moved.

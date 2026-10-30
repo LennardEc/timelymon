@@ -11,15 +11,17 @@
 //! a > 0 sweeps the keys of its agenda at every time message (the band
 //! `0..0`): a key leaves it once it is complete, when no timestamp still to
 //! come can give it a verdict (`OverlapFreeSequencesFuture::note_complete`),
-//! and comes back with a beta later than its latest. [0,*) neither sweeps
-//! nor, outside tp = ts, names its timestamps: its update is empty, and
-//! nothing reads them. The aggregation's form (`Eventually::aggregating`)
-//! names every timestamp, sweeps an unbounded window by the message selector
-//! (none from 0), and takes an unbounded window's record by its last beta.
+//! and comes back with a beta later than its latest. Its timestamp history
+//! goes below what the keys of the agenda and input still to come read
+//! (`EventuallyDue::Open`). [0,*) neither sweeps nor, outside tp = ts, names
+//! its timestamps: its update is empty, and nothing reads them. The
+//! aggregation's form (`Eventually::aggregating`) names every timestamp,
+//! sweeps an unbounded window by the message selector (none from 0), and
+//! takes an unbounded window's record by its last beta.
 
 use std::ops::Range;
 
-use crate::operators::data_structures::observation_sequence::ObservationSequence;
+use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq, TimestampLookup};
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::{
     init_overlap_free_future_eventually, OverlapFreeSequencesFuture,
 };
@@ -31,6 +33,7 @@ use crate::operators::future_temporal::future_shared_functionalities::eventually
 use crate::progress::frontiers::{InputSet, Port};
 use crate::progress::settled::TimedView;
 use crate::progress::time_message::TimeMessage;
+use crate::state::agenda::Stale;
 use crate::state::store::{Entry, KeyedStore};
 use crate::timeunits::TimeInterval;
 use crate::types::{get_last_elem, TDataTime, TransmissionRange, Valuation};
@@ -64,10 +67,16 @@ impl Eventually {
         self.interval.is_infinite() && self.interval.get_start() > 0
     }
 
-    /// The due windows of a bounded EVENTUALLY; an unbounded one has none.
-    pub(crate) fn due(&self) -> Option<DueWindows<OpenHistory>> {
-        (!self.interval.is_infinite())
-            .then(|| DueWindows::new(DueClean::new(self.interval), OpenHistory::new(HistoryCut::new(self.interval))))
+    /// The due windows of a bounded EVENTUALLY, the history cut of [a,*),
+    /// a > 0, or nothing ([0,*)).
+    pub(crate) fn due(&self) -> EventuallyDue {
+        if !self.interval.is_infinite() {
+            EventuallyDue::Windows(DueWindows::new(DueClean::new(self.interval), OpenHistory::new(HistoryCut::new(self.interval))))
+        } else if self.completes() {
+            EventuallyDue::Open(HistoryCut::reaching_back(self.interval.get_start()))
+        } else {
+            EventuallyDue::Unbounded
+        }
     }
 
     /// After an insert or an update of `key`'s state, whose window marks were
@@ -79,10 +88,10 @@ impl Eventually {
         state: &EventuallyState,
         is_new: bool,
         marks: Option<usize>,
-        due: &mut Option<DueWindows<OpenHistory>>,
+        due: &mut EventuallyDue,
         obs: &mut ObservationSequence,
     ) {
-        let Some(due) = due else {
+        let EventuallyDue::Windows(due) = due else {
             return;
         };
         if is_new || window_marks(state.as_ref()) != marks {
@@ -93,9 +102,21 @@ impl Eventually {
 
 type EventuallyState = Box<dyn OverlapFreeSequencesFuture>;
 
+/// What an EVENTUALLY keeps besides its keys: a bounded window's due windows
+/// and history, the history cut of a window [a,*), a > 0, or nothing.
+pub(crate) enum EventuallyDue {
+    Windows(DueWindows<OpenHistory>),
+    /// The history goes below what the keys of the agenda (those not
+    /// complete) read, and what input still to come reads
+    /// (`HistoryCut::reaching_back`); a complete key reads nothing until a
+    /// later beta, which input still to come brings.
+    Open(HistoryCut),
+    Unbounded,
+}
+
 impl Family for Eventually {
     type State = EventuallyState;
-    type Due = Option<DueWindows<OpenHistory>>;
+    type Due = EventuallyDue;
     type Swept = Range<usize>;
     /// The settled set of the time input and the data input.
     const INPUTS: InputSet = InputSet::ALPHA;
@@ -180,32 +201,49 @@ impl Family for Eventually {
     }
 }
 
-/// A bounded EVENTUALLY's due windows; an unbounded one has none.
-impl DueVisits<EventuallyState> for Option<DueWindows<OpenHistory>> {
+/// A bounded EVENTUALLY's due windows; [a,*), a > 0, prunes its history after
+/// every activation; [0,*) has nothing.
+impl DueVisits<EventuallyState> for EventuallyDue {
     fn register_time(&mut self, time: &TDataTime) {
-        if let Some(due) = self {
+        if let EventuallyDue::Windows(due) = self {
             due.register_time(time);
         }
     }
 
     /// A window end waiting for this timestamp can be known now.
     fn dated(&mut self, ts: usize, store: &mut KeyedStore<Valuation, EventuallyState>, obs: &mut ObservationSequence) {
-        if let Some(due) = self {
+        if let EventuallyDue::Windows(due) = self {
             due.dated(ts, store, obs);
         }
     }
 
     /// A slot is a time point, never a timestamp, so the truncation of the
-    /// timestamps by time point cannot orphan it.
+    /// timestamps by time point cannot orphan it. [a,*): the history goes
+    /// below what the keys of the agenda read (`reads_from`), and below what
+    /// input still to come reads, read off the settled stretch from time
+    /// point 0; nothing goes once nothing is live. Under the identity lookup
+    /// (tp = ts) the history holds no timestamps, and the store no agenda.
     fn clean(
         &mut self,
         view: &TimedView,
         store: &mut KeyedStore<Valuation, EventuallyState>,
         obs: &mut ObservationSequence,
     ) -> Emitted {
-        if let Some(due) = self {
-            due.clean(view, store, obs);
-            debug_assert_eq!(due.len(), store.len(), "due windows: key count desync");
+        match self {
+            EventuallyDue::Windows(due) => {
+                due.clean(view, store, obs);
+                debug_assert_eq!(due.len(), store.len(), "due windows: key count desync");
+            }
+            EventuallyDue::Open(history) if obs.lookup() != TimestampLookup::Identity => {
+                if let Some(floor) = view.floor() {
+                    let mut unread = usize::MAX;
+                    store.walk_through(usize::MAX, Stale::Abort, |_, state| unread = unread.min(state.reads_from()));
+                    if let Some(bound) = history.bound_reading(unread, &view.cut(floor + 1), obs) {
+                        obs.clean_up_tp(bound);
+                    }
+                }
+            }
+            EventuallyDue::Open(_) | EventuallyDue::Unbounded => {}
         }
         Vec::new()
     }

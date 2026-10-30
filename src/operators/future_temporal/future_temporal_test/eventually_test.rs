@@ -1967,4 +1967,61 @@ mod test {
             }
         }
     }
+
+    // [a,*): the timestamp history goes below what the open keys and input
+    // still to come read (`EventuallyDue::Open`), in strides of time points.
+    // A long trace whose facts arrive six time points after their
+    // timestamps, right above the settled stretch from time point 0: a beta
+    // there reads timestamps a below its own, below that stretch's end. The
+    // verdicts of EVENTUALLY and of CNT over it are those of the whole trace,
+    // each once, at 1 and 2 workers.
+    #[test]
+    fn eventually_a_inf_history_cut_keeps_what_is_read() {
+        use crate::operators::test_infrastructure::{run_scripted, ScriptStep, ScriptStep::*, ScriptedOperator};
+        use crate::parser::formula_syntax_tree::AggFunc::Cnt;
+        let (n, a, lag) = (300usize, 7usize, 6usize);
+        let ts = |tp: usize| tp + tp / 3;
+        // keys of one group (x1 = 9): keys 1 to 4 have one beta each, right
+        // above the end of the settled stretch just after the cut moved (the
+        // cut moves in strides of 64 time points, from the settled stretch's
+        // end), and key 5 a beta every nine time points
+        let mut betas: Vec<(usize, i32)> = (1..=4).map(|k| (64 * k as usize + 4, k)).collect();
+        betas.extend((0..n).step_by(9).map(|tp| (tp, 5)));
+        betas.sort();
+        let keys = [1, 2, 3, 4, 5];
+        let mut steps: Vec<(ScriptStep, usize)> = Vec::new();
+        for tp in 0..n + lag {
+            if tp >= lag {
+                let late = tp - lag;
+                for (_, x0) in betas.iter().filter(|(t, _)| *t == late) {
+                    steps.push((Fact(late, vec![*x0, 9]), 1));
+                }
+            }
+            if tp < n {
+                steps.push((Time(tp, ts(tp)), 1));
+            }
+            if tp > lag {
+                steps.push((Complete(tp - lag - 1), 1));
+            }
+        }
+        steps.push((Complete(n - 1), 1));
+        let holds = |x0: i32, i: usize| betas.iter().any(|(j, k)| *k == x0 && *j >= i && ts(*j) - ts(i) >= a);
+        let mut expected: Vec<(usize, Vec<Constant>)> = (0..n)
+            .flat_map(|i| keys.into_iter().filter(move |x0| holds(*x0, i)).map(move |x0| (i, vec![Int(x0 as i64), Int(9)])))
+            .collect();
+        expected.sort();
+        let mut counts: Vec<(usize, Vec<Constant>)> = (0..n)
+            .filter_map(|i| {
+                let c = keys.into_iter().filter(|x0| holds(*x0, i)).count();
+                (c > 0).then(|| (i, vec![Int(c as i64), Int(9)]))
+            })
+            .collect();
+        counts.sort();
+        let window = TimeInterval::new(a, TS::INFINITY);
+        let attrs: Vec<String> = vec!["x0".into(), "x1".into()];
+        for workers in [1, 2] {
+            assert_eq!(run_scripted(ScriptedOperator::Eventually(window), attrs.clone(), steps.clone(), workers), Ok(expected.clone()), "EVENTUALLY at {workers} workers");
+            assert_eq!(run_scripted(ScriptedOperator::EventuallyAgg(window, Cnt), attrs.clone(), steps.clone(), workers), Ok(counts.clone()), "CNT at {workers} workers");
+        }
+    }
 }
