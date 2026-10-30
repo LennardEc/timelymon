@@ -188,6 +188,13 @@ impl DedupStore<AmortisedWalk> {
         self.policy.walk_at = (self.stash.len() + intervals).max(1024);
         self.policy.added = 0;
     }
+
+    /// Makes the next walk due, for the tests that drive an operator's visits
+    /// on a few records.
+    #[cfg(test)]
+    pub(crate) fn make_walk_due(&mut self) {
+        self.policy.added = self.policy.walk_at;
+    }
 }
 
 #[cfg(test)]

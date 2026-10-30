@@ -332,9 +332,13 @@ impl DueVisits<NotUntilState> for NotUntilDue {
 #[cfg(test)]
 mod dedup_record_tests {
     use super::*;
-    use crate::building_blocks::state_cleaner_data_structures::due_test_support::{frontier, open};
+    use std::collections::BTreeMap;
+    use crate::building_blocks::state_cleaner_data_structures::due_test_support::{frontier, open, view_of};
     use crate::core::projection::OutOfRange;
+    use crate::operators::framework::Clocks;
+    use crate::operators::future_temporal::future_operators::name_record;
     use crate::parser::formula_syntax_tree::Constant::Int;
+    use crate::progress::output::OutputStage;
     use crate::progress::settled::TimedView;
     use crate::timeunits::TS;
 
@@ -390,5 +394,131 @@ mod dedup_record_tests {
         let mut due = family.due();
         assert!(due.dedup(&tuple(1), Vec::new()).is_empty());
         assert_eq!(due.emitted.len(), 0);
+    }
+
+    /// Every position the family puts, as it puts it: a position put twice
+    /// shows twice.
+    #[derive(Default)]
+    struct Puts(Vec<(Valuation, usize)>);
+
+    impl Sink for Puts {
+        fn put(&mut self, _: &mut OutputStage, _: &ObservationSequence, tuple: Valuation, verdicts: Vec<Range<usize>>) {
+            self.0.extend(verdicts.into_iter().flatten().map(|tp| (tuple.clone(), tp)));
+        }
+    }
+
+    /// (NOT A) UNTIL [a,*) B through the family's hooks, in an activation's
+    /// order (`TemporalOp`): the facts go into their keys, then the resolve
+    /// and then the due visit, whose dedup walk is made due at every visit.
+    /// The timestamps equal the time points.
+    struct Activations {
+        family: NotUntil,
+        due: NotUntilDue,
+        store: KeyedStore<Valuation, NotUntilState>,
+        obs: ObservationSequence,
+        clocks: Clocks,
+        sink: Puts,
+        stage: OutputStage,
+    }
+
+    impl Activations {
+        fn new(a: usize) -> Self {
+            let family = NotUntil::new(TimeInterval::new(a, TS::INFINITY), Projection::new(vec![0, 1], 2, OutOfRange::Skip));
+            let mut obs = ObservationSequence::init();
+            for tp in 0..30 {
+                obs.insert(tp, tp);
+            }
+            Activations {
+                due: family.due(),
+                family,
+                store: KeyedStore::new(true),
+                obs,
+                clocks: Clocks::default(),
+                sink: Puts::default(),
+                stage: OutputStage::default(),
+            }
+        }
+
+        /// The fact of `tuple` at `tp` on `port`, as the data path takes it.
+        fn fact(&mut self, port: Port, tuple: &Valuation, tp: usize) {
+            let ranges = vec![TransmissionRange::Single(tp)];
+            name_record(&mut self.clocks.data, &ranges);
+            let Activations { family, due, store, obs, clocks, sink, stage } = self;
+            let mut cx = Cx::new(obs, due, clocks, &[], sink, stage);
+            let key = family.store_key(port, tuple);
+            let insert = |state: &mut NotUntilState, entry| family.on_fact(port, &key, tuple, state, entry, ranges, &mut cx);
+            if family.moves_slot(port) {
+                store.upsert(&key, || family.new_state(), insert);
+            } else {
+                store.upsert_keeping_slot(&key, || family.new_state(), insert);
+            }
+        }
+
+        /// The end of an activation that left the time points `live` live
+        /// on every input.
+        fn end(&mut self, live: &[(usize, usize)]) {
+            let f = frontier(live);
+            let ports = [view_of(live), view_of(live)];
+            let Activations { family, due, store, obs, clocks, sink, stage } = self;
+            family.resolve(store, &mut Cx::new(obs, due, clocks, &ports, sink, stage));
+            due.emitted.make_walk_due();
+            let converted = due.clean(&TimedView::read(&[f.borrow(), f.borrow(), f.borrow()]), store, obs);
+            Cx::new(obs, due, clocks, &ports, sink, stage).put_all(converted);
+            store.check_coherent("NOT UNTIL");
+        }
+
+        /// The positions put for `tuple`, each with how often it was put.
+        fn puts(&self, tuple: &Valuation) -> BTreeMap<usize, usize> {
+            let mut puts = BTreeMap::new();
+            for (_, tp) in self.sink.0.iter().filter(|(t, _)| t == tuple) {
+                *puts.entry(*tp).or_default() += 1;
+            }
+            puts
+        }
+
+        /// The earliest beta or run `key` holds.
+        fn slot(&mut self, key: &Valuation) -> Option<usize> {
+            self.store.get_mut(key).and_then(|state| state.slot())
+        }
+    }
+
+    /// Each of `tps` once.
+    fn once(tps: impl IntoIterator<Item = usize>) -> BTreeMap<usize, usize> {
+        tps.into_iter().map(|tp| (tp, 1)).collect()
+    }
+
+    // [2,*), A at 0 and 12: the betas at 5, 8 and 12 derive [1,3], [1,6] and
+    // [1,10]. The run of each is final once placed and goes, so a later beta
+    // of the NOT-alpha run derives its positions again, and only the dedup
+    // record holds them back. The record's interval stays while a time point
+    // of its window [1,12] is live, the alpha's own included (the beta at 12
+    // still reads the run below it), and goes once the window is settled.
+    // The beta at 12 comes in the activation that settles the window: the
+    // resolve passes its positions through the record before the visit.
+    #[test]
+    fn a_record_holds_back_what_a_later_beta_of_its_run_derives_again() {
+        let (mut op, t) = (Activations::new(2), tuple(1));
+        op.fact(Port::Alpha, &t, 0);
+        op.fact(Port::Alpha, &t, 12);
+        op.fact(Port::Beta, &t, 5);
+        op.end(&[open(6)]);
+        assert_eq!(op.puts(&t), once(1..=3));
+        assert_eq!(op.slot(&t), None, "the run of 5 is final and gone");
+        // a live time point inside the window
+        op.end(&[(8, 8), open(12)]);
+        assert_eq!(op.due.emitted.len(), 1);
+        op.fact(Port::Beta, &t, 8);
+        // the window's end, the alpha, live
+        op.end(&[open(12)]);
+        assert_eq!(op.puts(&t), once(1..=6));
+        assert_eq!(op.due.emitted.len(), 1);
+        op.fact(Port::Beta, &t, 12);
+        op.end(&[open(13)]);
+        assert_eq!(op.puts(&t), once(1..=10));
+        assert_eq!(op.due.emitted.len(), 0, "the window [1,12] is settled");
+        // past the alpha a beta reaches back to 13 only
+        op.fact(Port::Beta, &t, 15);
+        op.end(&[open(16)]);
+        assert_eq!(op.puts(&t), once((1..=10).chain([13])));
     }
 }
