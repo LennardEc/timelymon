@@ -69,11 +69,6 @@ impl<K: Ord + Hash + Clone> WakeIndex<K> {
     pub fn len(&self) -> usize {
         self.at.len()
     }
-
-    /// Whether `key` is filed.
-    pub fn is_filed(&self, key: &K) -> bool {
-        self.at.contains_key(key)
-    }
 }
 
 #[cfg(test)]
@@ -91,7 +86,7 @@ mod tests {
         assert_eq!(index.len(), 3);
         assert!(index.wake(4).is_empty());
         assert_eq!(index.wake(10), vec!["b", "a"]);
-        assert!(index.is_filed(&"c") && !index.is_filed(&"a"));
+        assert_eq!(index.len(), 1);
         index.unfile(&"c");
         index.unfile(&"c");
         assert_eq!(index.len(), 0);

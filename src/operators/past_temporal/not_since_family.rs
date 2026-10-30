@@ -225,12 +225,12 @@ impl NotSinceDue {
 }
 
 /// The membership mode's schedule: the keys whose record waits for a time
-/// point dated beyond its deadline ts(tp) + b, each under the deadline it was
-/// filed under last (one whose record moved on only costs a visit), the keys
-/// a passed deadline asks again in the next resolve, and the work since the
-/// last sweep over every key with the keys that sweep left: the next one
-/// comes once the work reaches them, so a sweep costs what came since and
-/// what it kept, also where nearly every fact brings a key.
+/// point with a timestamp beyond its deadline ts(tp) + b, each under the
+/// deadline it was filed under last (one whose record moved on only costs a
+/// visit), the keys a passed deadline asks again in the next resolve, and the
+/// work since the last sweep over every key with the keys that sweep left:
+/// the next one comes once the work reaches them, so a sweep costs what came
+/// since and what it kept, also where nearly every fact brings a key.
 #[derive(Default)]
 pub(crate) struct MembershipDue {
     deadlines: WakeIndex<Valuation>,
