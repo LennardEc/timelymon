@@ -118,9 +118,9 @@ pub fn update_variant_a_inf(
 /// (`OverlapFreeSequencesFuture::note_complete`). A key without a beta that
 /// can count (none yet, or only at time point 0) waits for nothing. Otherwise
 /// its latest beta must have its timestamp, and the next time point after
-/// those it covers must lie past that beta, or have a timestamp more than a
-/// before the beta's: then no later timestamp can bring a time point within a
-/// before it, since timestamps never decrease.
+/// those it covers must lie past that beta, or have a timestamp above the
+/// beta's less a: then no later time point has a timestamp at least a below
+/// the beta's, since timestamps never decrease.
 pub(crate) fn complete_a_inf(betas: &BetaSatisfactionAInf, obs_seq: &mut ObservationSequence) -> bool {
     if !betas.initialized {
         return true;

@@ -1678,8 +1678,9 @@ impl Subject for EventuallyFromZero {
     }
 }
 
-/// `eventually_infinite` sweeps every key of a window from a above 0 on every
-/// message.
+/// A window from a above 0 is swept over the band `0..0` (no selector) on
+/// every message; the operator's agenda leaves out the complete keys, whose
+/// update changes nothing, and the sweep here updates the key either way.
 impl Subject for EventuallyFrom {
     type Family = Future;
 

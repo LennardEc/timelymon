@@ -169,7 +169,9 @@ sequence_family!(Eventually, OverlapFreeSequencesFuture, init_overlap_free_futur
     beta: |key, obs, tp, _highest, _interval| key.insert_beta(tp, obs),
     select: |m, interval, obs| {
         if interval.is_infinite() {
-            // EVENTUALLY [a,*) sweeps every key with no selector.
+            // EVENTUALLY [a,*) sweeps over the band 0..0, no selector. The
+            // operator's agenda leaves out the complete keys, whose update
+            // changes nothing; the sweep here updates every key.
             (interval.get_start() > 0).then_some(0..0)
         } else {
             eventually_message_selector(m, interval, obs)

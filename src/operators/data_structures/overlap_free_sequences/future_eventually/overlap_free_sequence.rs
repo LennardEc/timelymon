@@ -99,8 +99,8 @@ pub trait OverlapFreeSequencesFuture: Banded {
     /// it out of the time path's agenda: no timestamp still to come can give
     /// it another verdict, only a beta later than its latest can. It is once
     /// its latest beta has its timestamp, and the time point after the last
-    /// it covers lies past that beta, or has a timestamp more than a before
-    /// the beta's (timestamps never decrease, so every later one does too).
+    /// it covers lies past that beta, or has a timestamp above the beta's
+    /// less a (timestamps never decrease, so every later one does too).
     fn note_complete(&mut self, _obs_seq: &mut ObservationSequence) {}
     /// A window [a,*), a > 0: the first time point whose timestamp the key
     /// still reads while it is not complete (`note_complete`): its latest

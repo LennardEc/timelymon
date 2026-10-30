@@ -658,14 +658,14 @@ mod test {
     }
 
     /// NOT SINCE [a,*): a key whose betas all wait for their window leaves the
-    /// agenda once a visit found it so, and returns when a timestamp reaches
-    /// the opening (`state::wake`). A completion after each time point makes
-    /// the activations follow the input. Keys: (1,10) holds from 4 until the A
-    /// at 7; (2,20) is killed by the A at 3 before its window opens; (3,30)
-    /// holds from 4 on, (3,31) from 9 on; (4,40)'s window opens after the
-    /// trace. Late timestamps, facts before their timestamps and two workers
-    /// give the same verdicts. Test builds check after every activation that
-    /// a waiting key would place nothing (`check_waiting`).
+    /// agenda once two visits in a row found it so, and returns when a
+    /// timestamp reaches the opening (`state::wake`). A completion after each
+    /// time point makes the activations follow the input. Keys: (1,10) holds
+    /// from 4 until the A at 7; (2,20) is killed by the A at 3 before its
+    /// window opens; (3,30) holds from 4 on, (3,31) from 9 on; (4,40)'s window
+    /// opens after the trace. Late timestamps, facts before their timestamps
+    /// and two workers give the same verdicts. Test builds check after every
+    /// activation that a waiting key would place nothing (`check_waiting`).
     #[test]
     fn neg_since_a_inf_waiting_keys_return_when_their_window_opens() {
         use crate::operators::test_infrastructure::{run_scripted, ScriptStep, ScriptStep::*, ScriptedOperator};
