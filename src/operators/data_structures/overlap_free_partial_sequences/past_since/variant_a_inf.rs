@@ -51,6 +51,14 @@ impl SubscriberKey for BetaAlphaSequenceAInf {
     fn alike_until((alpha, interval): &Self::Shared<'_>, from: usize, to: usize, obs_seq: &mut ObservationSequence) -> usize {
         obs_seq.window_piece_end(from, to, &window_offsets(*interval, Past)).min(alpha.piece_end(from))
     }
+
+    /// A beta may park dominated, or dominate betas of its subscriber parked
+    /// before it.
+    fn after_insert(&mut self, tuple: &Valuation) {
+        if let Some(sats) = self.subscribers.get_mut(tuple) {
+            drop_dominated_parked(&self.satisfactions, sats);
+        }
+    }
 }
 
 fn insert_beta_compute_sat(
@@ -86,15 +94,16 @@ pub fn insert_alpha_variant(
         .filter_map(|range| beta_alpha.satisfactions.range_insert(range))
         .collect();
 
-    let interval = beta_alpha.interval;
+    let BetaAlphaSequenceAInf { satisfactions: alphas, subscribers, interval } = beta_alpha;
+    let (alphas, interval) = (&*alphas, *interval);
     insert_alpha_subscribers_generic(
-        &mut beta_alpha.subscribers,
+        subscribers,
         new_intervals,
         |sats, _new_interval| {
             (!(sats.satisfactions.is_empty() && sats.parked.is_empty())).then_some(())
         },
         |sats, (), new_interval| {
-            insert_alpha_sats_update_a_generic(
+            let emitted = insert_alpha_sats_update_a_generic(
                 sats,
                 new_interval,
                 interval,
@@ -103,9 +112,64 @@ pub fn insert_alpha_variant(
                 unpark_sats,
                 insert_unparked,
                 insert_alpha_sats_update_sat,
-            )
+            );
+            // The new alphas can join a parked beta's stretch to an earlier
+            // beta's.
+            drop_dominated_parked(alphas, sats);
+            emitted
         },
     )
+}
+
+/// Drops the parked betas of a subscriber that an earlier beta of it
+/// dominates. A beta at j dominates a later one at k once the alphas after j
+/// reach k (all of (j, k] holds): wherever k holds, j holds too, since j's
+/// alphas cover k's run and ts(j) <= ts(k) opens j's window, unbounded above,
+/// no later. Alphas never leave while a beta below them is kept, so the
+/// domination is final. The earlier beta is a parked one that stays, or the
+/// last beta of a run, whose record emits all that beta derives. Without
+/// this, a key with a B at every time point parks one beta per time point
+/// while their window is closed, and every alpha probes them all: quadratic
+/// in the time points. A bounded window keeps every beta: there the earlier
+/// one leaves the window first.
+pub(crate) fn drop_dominated_parked(alphas: &PartialSequence, sats: &mut PastSatsA) {
+    let PastSatsA { satisfactions, parked, .. } = sats;
+    if parked.is_empty() || (satisfactions.is_empty() && parked.len() < 2) {
+        return;
+    }
+    let reach = |tp: usize| match insert_beta_relevant_sequence(alphas, tp) {
+        Interval(_, end) => end,
+        Literal(_) => tp,
+    };
+    let mut runs = satisfactions.iter().peekable();
+    // The furthest reach of the betas below the member asked about, and of
+    // the kept members at the last time point asked about: copies of one
+    // time point do not dominate each other.
+    let mut below: Option<usize> = None;
+    let mut at: Option<(usize, usize)> = None;
+    parked.drop_dead(|rest, _bound| {
+        let tp = rest.lo;
+        if let Some((_, r)) = at.filter(|(t, _)| *t < tp) {
+            below = below.max(Some(r));
+            at = None;
+        }
+        while let Some(run) = runs.next_if(|run| run.current_tp < tp) {
+            below = below.max(Some(reach(run.current_tp)));
+        }
+        if let Some(r) = below.filter(|r| *r >= tp) {
+            return (rest.hi.min(r), Probe::<()>::Dead);
+        }
+        // The member at tp stays, and so does every member up to the first
+        // alpha above it: no alpha after them reaches the next one.
+        let last = if reach(tp) > tp {
+            tp
+        } else {
+            alphas.get_suffix(tp.saturating_add(1)).map_or(rest.hi, |run| rest.hi.min(run.minimum_of() - 1))
+        };
+        let r = reach(last);
+        at = Some((last, at.map_or(r, |(_, kept)| kept.max(r))));
+        (last, Probe::Waiting)
+    });
 }
 
 fn insert_alpha_sats_update_sat(
@@ -408,4 +472,214 @@ pub fn clean_up(
             Keep
         },
     )
+}
+
+#[cfg(test)]
+mod dominance_tests {
+    use super::*;
+    use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::OverlapFreePartialSequencesPast;
+    use crate::operators::past_temporal::past_shared_functionalities::since_message_selector;
+    use crate::parser::formula_syntax_tree::Constant::Int;
+    use crate::progress::time_message::TimeMessage;
+    use crate::types::TransmissionRange::{Multiple, Single};
+    use crate::TS;
+    use std::collections::BTreeMap;
+
+    fn key(a: usize) -> BetaAlphaSequenceAInf {
+        BetaAlphaSequenceAInf {
+            satisfactions: PartialSequence::empty(),
+            subscribers: HashMap::default(),
+            interval: TimeInterval::new(a, TS::INFINITY),
+        }
+    }
+
+    fn parked(seq: &BetaAlphaSequenceAInf) -> usize {
+        seq.subscribers.values().map(|s| s.parked.len()).sum()
+    }
+
+    /// The time message of `tp` at `ts`, swept over the key as the operator
+    /// sweeps it.
+    fn timestamp(seq: &mut BetaAlphaSequenceAInf, obs: &mut ObservationSequence, tp: usize, ts: usize) -> Vec<(Valuation, Vec<Range<usize>>)> {
+        let m = TimeMessage::point(tp, ts);
+        obs.name(&m);
+        match since_message_selector(&m, seq.interval, obs) {
+            Some(band) => seq.insert_time_message(obs, band, &m),
+            None => Vec::new(),
+        }
+    }
+
+    /// A B and an A at every time point, timestamp = time point.
+    fn every_time_point(a: usize, tps: usize) -> (Vec<usize>, usize) {
+        let mut seq = key(a);
+        let mut obs = ObservationSequence::init();
+        let beta = vec![Int(1)];
+        let mut verdicts = Vec::new();
+        let mut max_parked = 0;
+        for tp in 0..tps {
+            for (_, rs) in timestamp(&mut seq, &mut obs, tp, tp) {
+                verdicts.extend(rs.into_iter().flatten());
+            }
+            verdicts.extend(seq.insert_betas(&beta, &[Single(tp)], &mut obs).into_iter().flatten());
+            for (_, rs) in seq.insert_alpha(vec![Single(tp)], &mut obs) {
+                verdicts.extend(rs.into_iter().flatten());
+            }
+            max_parked = max_parked.max(parked(&seq));
+        }
+        verdicts.sort();
+        (verdicts, max_parked)
+    }
+
+    // The B at 0 dominates every later one, so at most one beta waits for
+    // its window at any time, and the verdicts are those of the B at 0 alone:
+    // A SINCE [3,*) B holds from timestamp 3 on, each time point once.
+    #[test]
+    fn a_key_with_a_beta_at_every_time_point_parks_one() {
+        let (closed, parked) = every_time_point(100, 50);
+        assert_eq!(closed, Vec::<usize>::new());
+        assert!(parked <= 2, "parked {parked} betas");
+        let (open, parked) = every_time_point(3, 50);
+        assert_eq!(open, (3..50).collect::<Vec<_>>());
+        assert!(parked <= 2, "parked {parked} betas");
+    }
+
+    // A hole in the alphas ends a domination; a copy of a time point does not
+    // dominate the other copy; a late earlier beta drops later ones parked
+    // before it came.
+    #[test]
+    fn a_beta_dominates_the_later_ones_its_alphas_reach() {
+        let mut seq = key(100);
+        let mut obs = ObservationSequence::init();
+        let beta = vec![Int(1)];
+        for tp in 0..10 {
+            timestamp(&mut seq, &mut obs, tp, tp);
+        }
+        for tp in [1, 2, 3, 5, 6] {
+            seq.insert_alpha(vec![Single(tp)], &mut obs);
+        }
+        // 2 and 3 lie in the alphas after 1; 4 has no alpha, so 5 stays; 6
+        // lies in the alphas after 5
+        seq.insert_betas(&beta, &[Multiple(2, 3), Single(5), Single(6)], &mut obs);
+        seq.insert_betas(&beta, &[Single(5)], &mut obs);
+        let members = |seq: &BetaAlphaSequenceAInf| seq.subscribers[&beta].parked.members().map(|(tp, _)| tp).collect::<Vec<_>>();
+        assert_eq!(members(&seq), vec![2, 5, 5]);
+        seq.insert_betas(&beta, &[Single(1)], &mut obs);
+        assert_eq!(members(&seq), vec![1, 5, 5]);
+        // the alpha at 4 joins 5's stretch to 1's
+        seq.insert_alpha(vec![Single(4)], &mut obs);
+        assert_eq!(members(&seq), vec![1]);
+    }
+
+    struct Lcg(u64);
+
+    impl Lcg {
+        fn below(&mut self, n: usize) -> usize {
+            self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((self.0 >> 33) as usize) % n
+        }
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum Event {
+        Timestamp(usize),
+        Alpha(usize, usize),
+        Beta(usize, usize, usize),
+    }
+
+    /// Where `subscriber`'s betas make A SINCE [a,*) B hold, from the whole
+    /// trace: a beta at j and alphas on all of (j, i] with ts(i) - ts(j) >= a.
+    fn holds(ts: &[usize], alphas: &[bool], betas: &[bool], a: usize) -> Vec<usize> {
+        (0..ts.len())
+            .filter(|&i| (0..=i).rev().take_while(|&j| j == i || alphas[j + 1]).any(|j| betas[j] && ts[i] - ts[j] >= a))
+            .collect()
+    }
+
+    /// Whether a parked beta of `sats` is dominated: an earlier parked beta,
+    /// or the last beta of a run, whose alphas reach it.
+    fn keeps_a_dominated_beta(alphas: &PartialSequence, sats: &PastSatsA) -> bool {
+        let reach = |tp: usize| match insert_beta_relevant_sequence(alphas, tp) {
+            Interval(_, end) => end,
+            Literal(_) => tp,
+        };
+        let earlier: Vec<usize> = sats.satisfactions.iter().map(|r| r.current_tp).chain(sats.parked.members().map(|(tp, _)| tp)).collect();
+        sats.parked.members().any(|(k, _)| earlier.iter().any(|&j| j < k && reach(j) >= k))
+    }
+
+    // Random keys with two subscribers, every fact and timestamp arriving in
+    // a random order (betas and alphas in ranges): each subscriber's verdicts
+    // are those of the whole trace, each position once, and after every
+    // event no parked beta is dominated. The tally counts the betas that an
+    // earlier beta of their subscriber dominates in the whole trace: the
+    // cases meet the domination.
+    #[test]
+    fn a_key_that_drops_dominated_betas_emits_every_verdict_once() {
+        let mut rng = Lcg(0x5eed);
+        let mut dominated = 0;
+        for case in 0..3000 {
+            let n = 4 + rng.below(16);
+            let a = 1 + rng.below(4);
+            let mut ts = Vec::with_capacity(n);
+            for tp in 0..n {
+                ts.push(if tp == 0 { rng.below(2) } else { ts[tp - 1] + rng.below(3) });
+            }
+            let alphas: Vec<bool> = (0..n).map(|_| rng.below(4) != 0).collect();
+            let betas: Vec<Vec<bool>> = (0..2).map(|_| (0..n).map(|_| rng.below(3) == 0).collect()).collect();
+            let mut events: Vec<Event> = (0..n).map(Event::Timestamp).collect();
+            let runs = |set: &[bool], event: &dyn Fn(usize, usize) -> Event, events: &mut Vec<Event>, rng: &mut Lcg| {
+                let mut tp = 0;
+                while tp < n {
+                    if !set[tp] {
+                        tp += 1;
+                        continue;
+                    }
+                    let mut hi = tp;
+                    while hi + 1 < n && set[hi + 1] && rng.below(3) != 0 {
+                        hi += 1;
+                    }
+                    events.push(event(tp, hi));
+                    tp = hi + 1;
+                }
+            };
+            runs(&alphas, &|lo, hi| Event::Alpha(lo, hi), &mut events, &mut rng);
+            for (s, set) in betas.iter().enumerate() {
+                runs(set, &|lo, hi| Event::Beta(s, lo, hi), &mut events, &mut rng);
+            }
+            for i in (1..events.len()).rev() {
+                events.swap(i, rng.below(i + 1));
+            }
+            let mut seq = key(a);
+            let mut obs = ObservationSequence::init();
+            let tuple = |s: usize| vec![Int(1), Int(s as i64)];
+            let range = |lo: usize, hi: usize| if lo == hi { Single(lo) } else { Multiple(lo, hi) };
+            let mut emitted: Vec<BTreeMap<usize, usize>> = vec![BTreeMap::new(); 2];
+            let count = |out: Vec<(Valuation, Vec<Range<usize>>)>, emitted: &mut Vec<BTreeMap<usize, usize>>| {
+                for (v, rs) in out {
+                    let s = if v == tuple(0) { 0 } else { 1 };
+                    for tp in rs.into_iter().flatten() {
+                        *emitted[s].entry(tp).or_default() += 1;
+                    }
+                }
+            };
+            for e in &events {
+                match *e {
+                    Event::Timestamp(tp) => count(timestamp(&mut seq, &mut obs, tp, ts[tp]), &mut emitted),
+                    Event::Alpha(lo, hi) => count(seq.insert_alpha(vec![range(lo, hi)], &mut obs), &mut emitted),
+                    Event::Beta(s, lo, hi) => {
+                        let out = seq.insert_betas(&tuple(s), &[range(lo, hi)], &mut obs);
+                        count(vec![(tuple(s), out)], &mut emitted);
+                    }
+                }
+                for sats in seq.subscribers.values() {
+                    assert!(!keeps_a_dominated_beta(&seq.satisfactions, sats), "case {case}: after {e:?} {:?}", sats.parked);
+                }
+            }
+            for s in 0..2 {
+                let want: BTreeMap<usize, usize> = holds(&ts, &alphas, &betas[s], a).into_iter().map(|tp| (tp, 1)).collect();
+                assert_eq!(emitted[s], want, "case {case}, subscriber {s}: ts {ts:?} alphas {alphas:?} betas {:?} a {a} events {events:?}", betas[s]);
+            }
+            for set in &betas {
+                dominated += (0..n).filter(|&k| set[k] && (0..k).any(|j| set[j] && (j + 1..=k).all(|t| alphas[t]))).count();
+            }
+        }
+        assert!(dominated > 1000, "the cases meet only {dominated} dominated betas");
+    }
 }

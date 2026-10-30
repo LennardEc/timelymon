@@ -524,25 +524,34 @@ pub(crate) trait SubscriberKey: Sized {
         from
     }
 
+    /// What the key does once betas of the subscriber `tuple` went in, after
+    /// each beta the per-point insert takes and each alike run; by default
+    /// nothing.
+    fn after_insert(&mut self, _tuple: &Valuation) {}
+
     /// The beta at `tp` of the subscriber `tuple`, as the per-point insert
-    /// takes it, through the subscriber's view. The first beta of a subscriber
-    /// goes into a new entry, which the subscriber keeps unless the beta
-    /// drops; its run list has room for the one record that the beta brings,
-    /// if it brings one.
+    /// takes it, through the subscriber's view, then `after_insert`. The
+    /// first beta of a subscriber goes into a new entry, which the subscriber
+    /// keeps unless the beta drops; its run list has room for the one record
+    /// that the beta brings, if it brings one.
     fn insert_subscriber_beta(&mut self, tuple: &Valuation, tp: usize, obs: &mut ObservationSequence) -> Vec<Range<usize>> {
-        {
-            let (key, subscribers) = self.split();
-            if let Some(entry) = subscribers.get_mut(tuple) {
-                return Subscriber::<Self> { key, entry }.insert_one(tp, obs);
+        let out = 'insert: {
+            {
+                let (key, subscribers) = self.split();
+                if let Some(entry) = subscribers.get_mut(tuple) {
+                    break 'insert Subscriber::<Self> { key, entry }.insert_one(tp, obs);
+                }
             }
-        }
-        let p = Self::place(&self.split().0, tp, obs);
-        let keeps = !matches!(p, Placement::Drops);
-        let mut entry = Self::Entry::with_room(usize::from(matches!(p, Placement::Places(_))));
-        let out = Subscriber::<Self> { key: self.split().0, entry: &mut entry }.insert_placed(tp, p);
-        if keeps {
-            self.split().1.insert(tuple.clone(), entry);
-        }
+            let p = Self::place(&self.split().0, tp, obs);
+            let keeps = !matches!(p, Placement::Drops);
+            let mut entry = Self::Entry::with_room(usize::from(matches!(p, Placement::Places(_))));
+            let out = Subscriber::<Self> { key: self.split().0, entry: &mut entry }.insert_placed(tp, p);
+            if keeps {
+                self.split().1.insert(tuple.clone(), entry);
+            }
+            out
+        };
+        self.after_insert(tuple);
         out
     }
 }
@@ -612,7 +621,9 @@ impl<K: SubscriberKey> RangeInsert for SubscriberBetas<'_, K> {
     fn insert_alike(&mut self, a: Alike, obs: &mut ObservationSequence) -> Vec<Range<usize>> {
         let (key, subscribers) = self.key.split();
         let entry = subscribers.get_mut(self.tuple).expect("an alike run of a subscriber with an entry");
-        Subscriber::<K> { key, entry }.insert_alike(a, obs)
+        let out = Subscriber::<K> { key, entry }.insert_alike(a, obs);
+        self.key.after_insert(self.tuple);
+        out
     }
 }
 
