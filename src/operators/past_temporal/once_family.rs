@@ -7,6 +7,17 @@
 //! ONCE aggregation), each key's clock is raised to the highest time point
 //! the time messages named before a record goes in (see the note above
 //! `once_infinite`).
+//!
+//! A window [a,*), a > 0: a key whose output has not started waits for the
+//! timestamp a above its earliest beta's (`OverlapFreeSequencesPast::opens_at`).
+//! Once a visit found that no timestamp known reaches it, the key leaves the
+//! agenda (`wait`) and is filed under it (`WakeIndex`); it comes back when a
+//! timestamp reaches it, before the sweep of that timestamp's message, or
+//! when a beta of it arrives. The sweeps it misses only raise its clock, and
+//! the message that brings it back names a time point above every one named
+//! before: timestamps never decrease, and every timestamp known was below the
+//! opening when the key left. So its own sweep raises the clock as far as
+//! the missed ones would have, and the key emits what it would have.
 
 use std::cmp::max;
 use std::ops::Range;
@@ -23,6 +34,7 @@ use crate::progress::frontiers::{InputSet, Port};
 use crate::progress::settled::TimedView;
 use crate::progress::time_message::TimeMessage;
 use crate::state::store::{Entry, KeyedStore};
+use crate::state::wake::WakeIndex;
 use crate::timeunits::TimeInterval;
 use crate::types::{get_last_elem, TDataTime, TransmissionRange, Valuation};
 
@@ -39,9 +51,30 @@ impl Once {
 
 type OnceState = Box<dyn OverlapFreeSequencesPast>;
 
+/// What a ONCE keeps besides its keys: a bounded window's due windows, the
+/// keys of a window [a,*), a > 0, that wait out of the agenda for a timestamp
+/// to open their window, or nothing ([0,*)).
+pub(crate) enum OnceKeys {
+    Windows(OnceDue),
+    Waiting(WakeIndex<Valuation>),
+    Unbounded,
+}
+
+impl OnceKeys {
+    pub(crate) fn of(interval: TimeInterval) -> Self {
+        if !interval.is_infinite() {
+            OnceKeys::Windows(OnceDue::new(interval))
+        } else if interval.get_start() > 0 {
+            OnceKeys::Waiting(WakeIndex::new())
+        } else {
+            OnceKeys::Unbounded
+        }
+    }
+}
+
 impl Family for Once {
     type State = OnceState;
-    type Due = Option<OnceDue>;
+    type Due = OnceKeys;
     type Swept = Range<usize>;
     /// The settled set of the time input and the data input.
     const INPUTS: InputSet = InputSet::ALPHA;
@@ -62,15 +95,28 @@ impl Family for Once {
         band: Range<usize>,
         cx: &mut Cx<'_, Self::Due, K>,
     ) {
-        let Some(due) = cx.due.as_mut() else {
-            let verdicts = state.update(cx.obs, band);
-            cx.put(key.clone(), verdicts);
-            return;
+        let verdicts = match cx.due {
+            OnceKeys::Windows(due) => {
+                let before = once_due::mark(state.as_ref());
+                let verdicts = state.update(cx.obs, band);
+                // Placing a parked beta can start a run ahead of the key's first.
+                due.touched(key, before, state.as_ref(), cx.obs);
+                verdicts
+            }
+            OnceKeys::Waiting(waiting) => {
+                let verdicts = state.update(cx.obs, band);
+                // A key that found nothing and waits for a timestamp leaves
+                // the agenda until one reaches its opening.
+                if verdicts.is_empty() {
+                    if let Some(opening) = state.opens_at(cx.obs).filter(|o| cx.obs.highest_timestamp().map_or(true, |ts| ts < *o)) {
+                        state.wait(Some(opening));
+                        waiting.file(opening, key.clone());
+                    }
+                }
+                verdicts
+            }
+            OnceKeys::Unbounded => state.update(cx.obs, band),
         };
-        let before = once_due::mark(state.as_ref());
-        let verdicts = state.update(cx.obs, band);
-        // Placing a parked beta can start a run ahead of the key's first.
-        due.touched(key, before, state.as_ref(), cx.obs);
         cx.put(key.clone(), verdicts);
     }
 
@@ -97,7 +143,14 @@ impl Family for Once {
         if self.clock_bump {
             state.set_max_tp(max(cx.clocks.time.highest().unwrap_or(0), get_last_elem(&ranges)));
         }
-        let Some(due) = cx.due.as_mut() else {
+        // A waiting key comes back to the agenda: the beta can open earlier.
+        if let OnceKeys::Waiting(waiting) = &mut *cx.due {
+            if state.waits().is_some() {
+                state.wait(None);
+                waiting.unfile(key);
+            }
+        }
+        let OnceKeys::Windows(due) = &mut *cx.due else {
             let verdicts = insert_once_record(state.as_mut(), self.interval, &ranges, cx.obs);
             cx.put(key.clone(), verdicts);
             return;
@@ -113,23 +166,44 @@ impl Family for Once {
     }
 }
 
-/// A bounded ONCE's due windows; an unbounded one has none.
-impl DueVisits<OnceState> for Option<OnceDue> {
+/// A bounded ONCE's due windows; an unbounded one has none. A window [a,*),
+/// a > 0: a timestamp brings the keys it opens back to the agenda, before the
+/// sweep of its message.
+impl DueVisits<OnceState> for OnceKeys {
     fn register_time(&mut self, time: &TDataTime) {
-        if let Some(due) = self {
+        if let OnceKeys::Windows(due) = self {
             due.register_time(time);
         }
     }
 
     fn dated(&mut self, ts: usize, store: &mut KeyedStore<Valuation, OnceState>, obs: &mut ObservationSequence) {
-        if let Some(due) = self {
-            due.dated(ts, store, obs);
+        match self {
+            OnceKeys::Windows(due) => due.dated(ts, store, obs),
+            OnceKeys::Waiting(waiting) => {
+                for key in waiting.wake(ts) {
+                    store.retain_key(&key, |state| {
+                        if state.waits().is_some_and(|opening| opening <= ts) {
+                            state.wait(None);
+                        }
+                        true
+                    });
+                }
+                // Test, debug and checks builds: a key still waiting emits
+                // nothing, however far its clock goes.
+                #[cfg(any(test, debug_assertions, feature = "checks"))]
+                for (key, state) in store.iter_mut() {
+                    if state.waits().is_some() {
+                        state.check_waiting(key, obs);
+                    }
+                }
+            }
+            OnceKeys::Unbounded => {}
         }
     }
 
     fn clean(&mut self, view: &TimedView, store: &mut KeyedStore<Valuation, OnceState>, obs: &mut ObservationSequence)
         -> Emitted {
-        if let Some(due) = self {
+        if let OnceKeys::Windows(due) = self {
             due.clean(view, store, obs);
         }
         Vec::new()

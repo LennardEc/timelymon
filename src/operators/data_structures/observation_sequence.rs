@@ -1252,6 +1252,16 @@ impl ObservationSequence {
         self.chunks.iter().flat_map(|c| c.iter().copied()).collect()
     }
 
+    /// The highest timestamp known: that of the highest time point whose
+    /// timestamp is resolved, since timestamps never decrease.
+    pub(crate) fn highest_timestamp(&mut self) -> Option<usize> {
+        let tp = self.highest_resolved_tp()?;
+        match self.interval_at(tp) {
+            InfinityIntervals::Literal(at, ts) if at == tp => Some(ts),
+            _ => None,
+        }
+    }
+
     /// Highest timepoint whose timestamp is already resolved. The sequence keeps a
     /// trailing unresolved sentinel, so the last `Literal` sits at (or next to) the end.
     pub(crate) fn highest_resolved_tp(&self) -> Option<usize> {

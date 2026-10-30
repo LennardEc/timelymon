@@ -32,7 +32,8 @@ use crate::operators::data_structures::overlap_free_sequences::shared_logic::{
 use crate::operators::data_structures::shared_functionalities::max_tp;
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::data_structures::types::CleanUp::Keep;
-use crate::state::agenda::{unbanded, AgendaSlot, Banded};
+use crate::operators::past_temporal::past_operators::resolved_ts;
+use crate::state::agenda::{unbanded, AgendaSlot, Banded, UNBANDED_SLOT};
 use crate::timeunits::TimeInterval;
 use crate::types::{MultiTemporal, TransmissionRange};
 use std::hash::Hash;
@@ -89,9 +90,29 @@ pub trait OverlapFreeSequencesPast: Banded {
     fn set_max_tp(self: &mut Self, max_tp: usize);
     fn min_tp(self: &mut Self) -> Option<usize>;
     fn min_max_len(self: &mut Self) -> (usize, usize, usize);
+    /// A window [a,*), a > 0: the timestamp from which the key's output can
+    /// start, while it has none and that timestamp is final: the key's
+    /// earliest beta has its timestamp (an earlier beta can only come as a
+    /// fact). Until a timestamp reaches it, `update` emits nothing and only
+    /// raises the key's highest time point. `None` otherwise.
+    fn opens_at(&self, _obs_seq: &mut ObservationSequence) -> Option<usize> {
+        None
+    }
+    /// The key waits out of the time path's agenda until a timestamp reaches
+    /// `opening` (`opens_at`), or no longer waits (`None`): its slot follows.
+    fn wait(&mut self, _opening: Option<usize>) {}
+    /// The timestamp the key waits for, out of the agenda (`wait`).
+    fn waits(&self) -> Option<usize> {
+        None
+    }
+    /// Test, debug and checks builds: the key `key`, waiting out of the
+    /// agenda (`wait`), emits nothing however far its clock goes, as a copy
+    /// of it shows.
+    #[cfg(any(test, debug_assertions, feature = "checks"))]
+    fn check_waiting(&self, _key: &crate::types::Valuation, _obs_seq: &mut ObservationSequence) {}
 }
 
-unbanded!(PrevSatisfactionsGeneral, BetaSatisfaction0Inf, BetaSatisfactionAInf);
+unbanded!(PrevSatisfactionsGeneral, BetaSatisfaction0Inf);
 
 /// Shared constructor body of `init_overlap_free_past_once{,_multi}`: the two
 /// public fns only differ in the trait object the boxes coerce to.
@@ -117,6 +138,7 @@ macro_rules! init_past_once_body {
                         min_tp: None,
                         max_tp: None,
                         interval: $interval,
+                        waits: None,
                     })
                 }
             } else {
@@ -234,6 +256,23 @@ pub struct BetaSatisfactionAInf {
     pub(crate) min_tp: Option<usize>,
     pub(crate) max_tp: Option<usize>,
     pub(crate) interval: TimeInterval,
+    /// The timestamp the key waits for, out of the agenda (`wait`).
+    pub(crate) waits: Option<usize>,
+}
+
+/// A key of ONCE [a,*) has no band of its own: it is filed at the top slot
+/// and visited by every time message, unless it waits for a timestamp to
+/// open its window, out of the agenda (`OverlapFreeSequencesPast::wait`).
+impl AgendaSlot for BetaSatisfactionAInf {
+    fn slot(&self) -> Option<usize> {
+        self.waits.is_none().then_some(UNBANDED_SLOT)
+    }
+}
+
+impl Banded for BetaSatisfactionAInf {
+    fn band_reject(&self, _lower: usize, _upper: usize) -> bool {
+        self.waits.is_some()
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -560,6 +599,27 @@ impl OverlapFreeSequencesPast for BetaSatisfactionAInf {
 
     fn min_max_len(self: &mut Self) -> (usize, usize, usize) {
         (self.min_tp.unwrap_or(0), self.max_tp.unwrap_or(0), 1)
+    }
+
+    fn opens_at(&self, obs_seq: &mut ObservationSequence) -> Option<usize> {
+        if !self.initialized || self.satisfactions.init {
+            return None;
+        }
+        resolved_ts(obs_seq, self.satisfactions.tp)?.checked_add(self.interval.get_start())
+    }
+
+    fn wait(&mut self, opening: Option<usize>) {
+        self.waits = opening;
+    }
+
+    fn waits(&self) -> Option<usize> {
+        self.waits
+    }
+
+    #[cfg(any(test, debug_assertions, feature = "checks"))]
+    fn check_waiting(&self, key: &crate::types::Valuation, obs_seq: &mut ObservationSequence) {
+        let missed = self.clone().update(obs_seq, 0..usize::MAX);
+        assert!(missed.is_empty(), "ONCE [a,*): the key {key:?}, waiting out of the agenda, has verdicts {missed:?}");
     }
 }
 

@@ -29,8 +29,7 @@ use crate::operators::operator_templates::past_operators_template::PastOperators
 use crate::operators::framework::{
     past_window_capability, Aggregate, AggregateWindow, DatedOrder, EndPath, EosGate, HoldingAggregate, HoldingProbe, HullsProgress, LetPastProgress, PastAggregationProgress, Progress, Sink, SweepMode, TailProgress, TemporalOp, TimePath, Verdicts, VisitOrder, WalkRule,
 };
-use crate::operators::past_temporal::once_due::OnceDue;
-use crate::operators::past_temporal::once_family::Once;
+use crate::operators::past_temporal::once_family::{Once, OnceKeys};
 use crate::operators::past_temporal::not_since_family::{MembershipDue, NotSince, NotSinceDue};
 use crate::operators::past_temporal::since_family::Since;
 use crate::operators::past_temporal::since_due::SinceDue;
@@ -45,6 +44,18 @@ use crate::progress::owed::OwedSet;
 use crate::progress::settled::{SettledView, TimedView, TopRule};
 use crate::progress::time_message::TimeMessage;
 use crate::state::store::KeyedStore;
+
+/// The time path of ONCE and of the ONCE aggregation with a window without an
+/// end. Every key whose output runs emits at every time message, so the sweep
+/// visits it. With [a,*), a > 0, a key whose window cannot open before a
+/// timestamp reaches its opening leaves the agenda, and a timestamp that
+/// reaches it brings it back before the sweep of its message
+/// (`OnceKeys::Waiting`); [0,*) keeps no agenda.
+fn once_unbounded_path(interval: TimeInterval) -> TimePath {
+    let waits = interval.get_start() > 0;
+    let walk = if waits { WalkRule::FullAtZero } else { WalkRule::FullAlways };
+    TimePath { dated: DatedOrder::BeforeWalk, sweep: SweepMode::Sweep, walk, agenda: waits }
+}
 
 /// The resolved timestamp of `tp`: Some(ts) iff the timestamp of `tp` has
 /// been delivered (an exact `Literal` segment). The tp-indexed queries are
@@ -891,9 +902,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         (attrs.clone(), output)
     }
 
-    // EXPIRY AGENDA FOR AN UNBOUNDED WINDOW: PERMANENTLY EXCLUDED (Wave 3). Not deferred -- no skip
-    // predicate can ever help here, because the per-tp per-key work IS the
-    // output. The cost is emission/transmission-protocol-bound, not
+    // EXPIRY AGENDA FOR AN UNBOUNDED WINDOW: none for a key whose output
+    // runs. No skip predicate can help there, because the per-tp per-key work
+    // IS the output. The cost is emission/transmission-protocol-bound, not
     // selection-bound. Four reasons, in order of decisiveness:
     //
     // 1. Every live key legitimately emits, every tp. update_variant_0_inf
@@ -906,20 +917,23 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
     //    prefix is exactly what band_rejects factors out
     //    (past_once/shared_functionalities.rs).
     //
-    // 2. [a,inf) cannot even host a predicate. update_variant_a_inf's FIRST
-    //    statement is `betas.set_max_tp(relevant_tp.end)`, ahead of the
-    //    `if !betas.initialized { return res; }` bail. Every landed agenda
-    //    depends on a skipped key being byte-unchanged; here no predicate can
-    //    be positioned before an unconditional write. And `init` is a monotone
-    //    latch, so the non-emitting population shrinks to zero -- no
-    //    steady-state benefit even if it were safe.
+    // 2. The one exception is an [a,*) key whose output has not started. Its
+    //    update only raises its clock (`betas.set_max_tp(relevant_tp.end)`,
+    //    ahead of the `!betas.initialized` bail) until a timestamp reaches
+    //    its opening, its earliest beta's timestamp plus a. A key whose
+    //    opening lies beyond every timestamp known waits out of the agenda
+    //    (`OnceKeys::Waiting`), and the message that brings it back names a
+    //    time point above every one it missed, so its update raises the clock
+    //    as far as theirs would have. A key whose window opens stays in for
+    //    good: `init` is a monotone latch.
     //
     // 3. Structural corroboration. This operator constructs no state cleaner
     //    at all, its sweep is unconditional (`tp..tp`, no relevant_range
-    //    guard), the *Inf variants keep no band of their own (filed at
-    //    the top slot, they never reject: `unbanded`), and their
-    //    clean_up is an unconditional Keep. Nothing is ever expirable, so
-    //    there is no band to reject against and no GC cadence to preserve.
+    //    guard), the *Inf variants keep no band of their own (filed at the top
+    //    slot, they never reject: `unbanded`; an [a,*) key leaves only while
+    //    it waits), and their clean_up is an unconditional Keep. Nothing is
+    //    ever expirable, so there is no band to reject against and no GC
+    //    cadence to preserve.
     //
     // 4. The real fix is an EMISSION redesign, already realised elsewhere, and
     //    it does not transfer. BetaSatisfaction0InfLazyJoin (in
@@ -954,11 +968,13 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
     /// after the trace too; its consumer discards those, and the owed set, cut
     /// at the ceiling, holds no capability for them.
     ///
-    /// An unbounded window: every key emits at every time message, so every
-    /// key is swept, the store keeps no agenda, and nothing is ever expirable,
-    /// so there are no due windows (the note on the expiry agenda above). Its
-    /// state's clock moves with every time message (`Once`'s clock bump), and
-    /// it reads its timestamps in the trace.
+    /// An unbounded window: every key whose output runs emits at every time
+    /// message, so it is swept, and nothing is ever expirable, so there are no
+    /// due windows (the note on the expiry agenda above). [0,*) keeps no
+    /// agenda; [a,*), a > 0, keeps one that leaves out the keys waiting for a
+    /// timestamp to open their window (`once_unbounded_path`). Its state's
+    /// clock moves with every time message (`Once`'s clock bump), and it reads
+    /// its timestamps in the trace.
     fn once(
         self,
         time_stream: TimeStream<'scope, TDataTime>,
@@ -971,7 +987,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
             let sweep = if options.tp_eq_ts() { SweepMode::Identity { check: cfg!(test) } } else { SweepMode::Sweep };
             TimePath { dated: DatedOrder::BeforeWalk, sweep, walk: WalkRule::FullAtZero, agenda: !options.tp_eq_ts() }
         } else {
-            TimePath { dated: DatedOrder::BeforeWalk, sweep: SweepMode::Sweep, walk: WalkRule::FullAlways, agenda: false }
+            once_unbounded_path(interval)
         };
         let end = EndPath { cut_at_ceiling: bounded, visit: VisitOrder::AfterFlush, eos: EosGate::Never };
         let obs = ObservationSequence::new(if bounded { options.lookup() } else { options.lookup().in_trace() });
@@ -1005,8 +1021,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         let output_stream =
             self.past_binary_frontier(time_stream, Pipeline, Pipeline, "Once", summary, move |capability, _info| {
                 let progress = HullsProgress::new(past_window_capability(capability, interval), interval, cycle, &[Port::Alpha], PastHulls::default());
-                let due = bounded.then(|| OnceDue::new(interval));
-                let mut op = TemporalOp::new("once", Once::new(interval, !bounded), due, path, end, obs, Verdicts, progress);
+                let mut op = TemporalOp::new("once", Once::new(interval, !bounded), OnceKeys::of(interval), path, end, obs, Verdicts, progress);
                 move |(time_input, time_frontier), (data_input, data_frontier), output| {
                     time_input.for_each_time(|time, data| {
                         op.on_time(time.time(), TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))));
@@ -1025,15 +1040,19 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
     /// The ONCE aggregation, either window, off the LETPAST cycle or on it:
     /// on it when the operand reads the loop's feedback. Every key is swept
-    /// at every time message, and the store keeps no agenda (EXPIRY AGENDA:
-    /// EXCLUDED, Wave 3, by measurement: the operator bumps every receiving
-    /// key's ceiling to the GLOBAL highest time point, `Once`'s clock bump, so
-    /// the agenda's band predicate `lower > max_tp` is VACUOUS by construction;
+    /// at every time message, and a bounded window's store keeps no agenda
+    /// (by measurement: the operator bumps every receiving key's ceiling to
+    /// the GLOBAL highest time point, `Once`'s clock bump, so the agenda's
+    /// band predicate `lower > max_tp` is VACUOUS by construction;
     /// instrumented on Nokia 250K it skipped 0 keys out of 235,216,840
     /// key-visits, and the index maintenance alone made the operator 2.7x
-    /// SLOWER, 22.6s -> 61.8s; re-open only if that contract changes). A
-    /// bounded window's keys are cleaned through due windows; an unbounded
-    /// ONCE keeps its earliest satisfactions for good. The place decides:
+    /// SLOWER, 22.6s -> 61.8s; re-open only if that contract changes). An
+    /// unbounded window takes ONCE's time path (`once_unbounded_path`): with
+    /// [a,*), a > 0, a key waiting for a timestamp to open its window is left
+    /// out, and a sink that takes its terms in order (SUM, AVG) still sees the
+    /// others in the map's order. A bounded window's keys are cleaned through
+    /// due windows; an unbounded ONCE keeps its earliest satisfactions for
+    /// good. The place decides:
     /// - the progress: off the cycle the owed hulls, which describe what
     ///   pending input can still cause, with the lowest parked aggregate kept
     ///   owed, the data port in the open tail; on it the LETPAST progress
@@ -1060,7 +1079,11 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         group_by: Vec<String>,
     ) -> MonitorReturn<'scope, TDataTime> {
         let on_cycle = !options.cycle_ports().on_cycle().is_empty();
-        let path = TimePath { dated: DatedOrder::AfterWalk, sweep: SweepMode::Sweep, walk: WalkRule::FullAlways, agenda: false };
+        let path = if interval.is_infinite() {
+            once_unbounded_path(interval)
+        } else {
+            TimePath { dated: DatedOrder::AfterWalk, sweep: SweepMode::Sweep, walk: WalkRule::FullAlways, agenda: false }
+        };
         let end = EndPath { cut_at_ceiling: false, visit: VisitOrder::AfterFlush, eos: EosGate::Never };
         let obs = ObservationSequence::new(options.lookup().in_trace());
 
@@ -1080,7 +1103,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         };
         let sink = Aggregate::new(agg_f, group_key, term_index, window, !on_cycle, None);
         let family = Once::new(interval, true);
-        let due = (!interval.is_infinite()).then(|| OnceDue::new(interval));
+        let due = OnceKeys::of(interval);
         let starts_at_zero = interval.get_start() == 0;
 
         let output_stream = if on_cycle {

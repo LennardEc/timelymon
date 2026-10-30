@@ -2229,4 +2229,57 @@ mod test {
         let expected: BTreeSet<(usize, Vec<Constant>)> = (2..=5).map(|tp| (tp, vec![Int(2), Int(0)])).collect();
         assert_eq!(got, expected, "verdicts of ONCE [0,3] over the late beta");
     }
+
+    // [a,*): a key waits out of the agenda until a timestamp reaches its first
+    // A's timestamp plus a (`once_family::OnceKeys::Waiting`). Out of order:
+    // an A arrives before its own timestamp (its opening is not final until
+    // it does), a later timestamp arrives before the ones between, and an
+    // earlier A lowers a waiting key's opening. The verdicts of ONCE and of
+    // its aggregations (SUM walks every key in the map's order) must equal
+    // those of the in-order run, at 1 and 2 workers. Test builds check at
+    // every timestamp that a waiting key emits nothing (`check_waiting`).
+    #[test]
+    fn once_a_inf_waiting_keys_wake_when_their_window_opens() {
+        use crate::operators::test_infrastructure::{run_scripted, ScriptStep::*, ScriptedOperator};
+        use crate::parser::formula_syntax_tree::AggFunc::{Cnt, Sum};
+        let ts = |tp: usize| 2 * tp;
+        let facts = [(0, vec![1, 1]), (2, vec![2, 2]), (5, vec![2, 2]), (6, vec![3, 3]), (1, vec![3, 3])];
+        let mut in_order = Vec::new();
+        for tp in 0..10 {
+            in_order.push((Time(tp, ts(tp)), 8));
+            for (t, f) in facts.iter().filter(|(t, _)| *t == tp) {
+                in_order.push((Fact(*t, f.clone()), 8));
+            }
+            in_order.push((Complete(tp), 8));
+        }
+        let late = vec![
+            (Fact(2, vec![2, 2]), 8),
+            (Time(0, 0), 8),
+            (Fact(0, vec![1, 1]), 8),
+            (Time(6, 12), 8),
+            (Fact(6, vec![3, 3]), 8),
+            (Time(2, 4), 8),
+            (Complete(0), 8),
+            (Time(1, 2), 8),
+            (Fact(1, vec![3, 3]), 8),
+            (Time(5, 10), 8),
+            (Fact(5, vec![2, 2]), 8),
+            (Time(3, 6), 8),
+            (Time(4, 8), 8),
+            (Complete(6), 8),
+            (Time(9, 18), 8),
+            (Time(7, 14), 8),
+            (Time(8, 16), 8),
+            (Complete(9), 8),
+        ];
+        let window = TimeInterval::new(5, TS::INFINITY);
+        let attrs: Vec<String> = vec!["x0".into(), "x1".into()];
+        for op in [ScriptedOperator::Once(window), ScriptedOperator::OnceAgg(window, Cnt), ScriptedOperator::OnceAgg(window, Sum)] {
+            let expected = run_scripted(op, attrs.clone(), in_order.clone(), 1).unwrap();
+            assert!(!expected.is_empty(), "{op:?}: no verdicts");
+            for workers in [1, 2] {
+                assert_eq!(run_scripted(op, attrs.clone(), late.clone(), workers), Ok(expected.clone()), "{op:?} at {workers} workers");
+            }
+        }
+    }
 }

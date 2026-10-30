@@ -581,6 +581,7 @@ mod scripted {
     use crate::operators::support::support_operators::SupportOperators;
     use crate::parser::formula_syntax_tree::Constant;
     use crate::parser::formula_syntax_tree::Constant::Int;
+    use crate::parser::formula_syntax_tree::AggFunc;
     use crate::timeunits::TimeInterval;
     use crate::types::DistributeOperator::Temporal;
     use crate::types::DistributeSide::{LHS, RHS};
@@ -611,12 +612,15 @@ mod scripted {
         Complete(usize),
     }
 
-    /// The temporal operators a script can drive: the unary ones, and NOT
-    /// SINCE, whose left operand has the attributes of its right one.
+    /// The temporal operators a script can drive: the unary ones, their
+    /// aggregations (the first attribute the term, the others the group), and
+    /// NOT SINCE, whose left operand has the attributes of its right one.
     #[derive(Clone, Copy, Debug)]
     pub enum ScriptedOperator {
         Once(TimeInterval),
+        OnceAgg(TimeInterval, AggFunc),
         Eventually(TimeInterval),
+        EventuallyAgg(TimeInterval, AggFunc),
         NotSince(TimeInterval),
     }
 
@@ -731,14 +735,25 @@ mod scripted {
                     let (time_input, time_stream) = scope.new_unordered_input::<usize>();
                     let (fact_input, fact_stream) = scope.new_unordered_input::<TransmissionType>();
                     let (left_input, left_stream) = scope.new_unordered_input::<TransmissionType>();
+                    let (term, group_by) = (attrs[0].clone(), attrs[1..].to_vec());
                     let out = match op {
                         ScriptedOperator::Once(interval) => {
                             let facts = fact_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &vec![], &attrs);
                             facts.once(time_stream.broadcast(), &attrs, interval, default_options()).1
                         }
+                        ScriptedOperator::OnceAgg(interval, agg) => {
+                            let facts = fact_stream.distribute_agg(RHS, &vec![], &attrs, &group_by);
+                            let options = default_options();
+                            facts.once_agg(time_stream.broadcast(), &attrs, interval, options, agg, "r".into(), term, group_by).1
+                        }
                         ScriptedOperator::Eventually(interval) => {
                             let facts = fact_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &vec![], &attrs);
                             facts.eventually(time_stream.broadcast(), &attrs, interval, default_options()).1
+                        }
+                        ScriptedOperator::EventuallyAgg(interval, agg) => {
+                            let facts = fact_stream.distribute_agg(RHS, &vec![], &attrs, &group_by);
+                            let options = default_options();
+                            facts.eventually_agg(time_stream.broadcast(), &attrs, interval, options, agg, "r".into(), term, group_by).1
                         }
                         ScriptedOperator::NotSince(interval) => {
                             let left = left_stream.distribute(LHS, Temporal, DistributeOperatorType::Other, &attrs, &attrs);

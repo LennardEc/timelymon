@@ -37,7 +37,6 @@ use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::due_clean::DueStates;
 use crate::operators::framework::{Cx, DueVisits, Emitted, Family, Sink};
-use crate::operators::past_temporal::past_operators::resolved_ts;
 use crate::operators::past_temporal::since_due::SinceDue;
 use crate::operators::skipped_sweep::SweepState;
 use crate::parser::formula_syntax_tree::Constant;
@@ -242,12 +241,6 @@ pub(crate) struct MembershipDue {
 
 type NotSinceState = NotSinceKey;
 
-/// Whether no timestamp known yet reaches `opening`: timestamps never
-/// decrease, so the last time point with a timestamp has the highest.
-fn opens_later(obs: &mut ObservationSequence, opening: usize) -> bool {
-    obs.highest_resolved_tp().and_then(|tp| resolved_ts(obs, tp)).map_or(true, |ts| ts < opening)
-}
-
 impl Family for NotSince {
     type State = NotSinceState;
     type Due = NotSinceDue;
@@ -440,7 +433,7 @@ impl Family for NotSince {
             // timestamp leaves the agenda (the walk refiles it nowhere) until
             // one opens its window.
             if waits {
-                let opening = if emitted { None } else { state.seq.opens_at(cx.obs).filter(|o| opens_later(cx.obs, *o)) };
+                let opening = if emitted { None } else { state.seq.opens_at(cx.obs).filter(|o| cx.obs.highest_timestamp().map_or(true, |ts| ts < *o)) };
                 match opening {
                     Some(opening) if state.found_closed => {
                         state.waits = Some(opening);

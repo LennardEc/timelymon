@@ -46,6 +46,7 @@ pub fn init_once_merged_connectives(
                     min_tp: None,
                     max_tp: None,
                     interval,
+                    waits: None,
                 })
             }
         } else {
