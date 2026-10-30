@@ -44,9 +44,9 @@
 
 use crate::core::counted::CountedSet;
 use crate::core::high_water::{HighWater, RegisteredStamps};
-use crate::core::run::{Run, RunSet};
+use crate::core::run::RunSet;
 use crate::parser::formula_syntax_tree::Constant;
-use crate::progress::settled::{SettledCut, SettledView};
+use crate::progress::settled::{SettledCut, SettledStamp, SettledView};
 use crate::types::TDataTime;
 use std::collections::BTreeSet;
 use std::rc::Rc;
@@ -158,21 +158,18 @@ fn latest_live(cut: &SettledCut, start: usize, finish: usize) -> Option<usize> {
 /// none of them is a pass. Its buffer is reused.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 struct CutSnapshot {
-    live: Vec<Run>,
-    tail: Option<usize>,
+    set: SettledStamp,
     eos: usize,
 }
 
 impl CutSnapshot {
     /// Whether `view`, read against `eos`, is the settled set captured.
     fn matches(&self, view: &SettledView, eos: usize) -> bool {
-        self.eos == eos && self.tail == view.tail() && self.live.as_slice() == view.live_stretches().as_slice()
+        self.eos == eos && self.set.matches(view)
     }
 
     fn capture(&mut self, view: &SettledView, eos: usize) {
-        self.live.clear();
-        self.live.extend_from_slice(view.live_stretches().as_slice());
-        self.tail = view.tail();
+        self.set.capture(view);
         self.eos = eos;
     }
 }

@@ -20,7 +20,7 @@ use timely::progress::frontier::AntichainRef;
 
 use crate::building_blocks::fast_hash::FastMap;
 use crate::core::run::{Run, RunSet};
-use crate::progress::settled::SettledView;
+use crate::progress::settled::{SettledStamp, SettledView};
 use crate::progress::trace_domain::TraceDomain;
 use crate::types::{TDataTime, Valuation};
 
@@ -34,6 +34,14 @@ pub struct StartRule {
     held: FastMap<Valuation, RunSet>,
     /// The time input's settled set, reread at every `resolve`.
     time: SettledView,
+    /// The lowest known time point and the time input's settled set the last
+    /// `resolve` ran under, and whether a verdict was held since. With
+    /// neither changed and nothing new held, every held verdict lies below
+    /// the same start and is live in the same set, so `resolve` would change
+    /// nothing.
+    resolved_start: Option<usize>,
+    resolved_time: SettledStamp,
+    held_since: bool,
 }
 
 impl StartRule {
@@ -57,6 +65,7 @@ impl StartRule {
             let split = start.map_or(r.end, |lo| lo.clamp(r.start, r.end));
             if split > r.start {
                 self.held.entry(tuple.clone()).or_default().insert(Run::new(r.start, split - 1));
+                self.held_since = true;
             }
             if split < r.end {
                 out.push(split..r.end);
@@ -84,6 +93,12 @@ impl StartRule {
         }
         self.time.reread([time_frontier]);
         let start = trace.lowest();
+        if !self.held_since && self.resolved_start == start && self.resolved_time.matches(&self.time) {
+            return;
+        }
+        self.held_since = false;
+        self.resolved_start = start;
+        self.resolved_time.capture(&self.time);
         let time = &self.time;
         self.held.retain(|tuple, runs| {
             let mut joined = Vec::new();
@@ -242,6 +257,33 @@ mod tests {
         assert_eq!(resolved(&mut rule, &trace, &settled), vec![]);
         assert_eq!(lowest_held(&rule), None);
         assert_eq!(rule.admit(&v(3), vec![4..6], Some(&trace)), vec![4..6]);
+    }
+
+    /// A `resolve` under the start and settled set of the last one, with
+    /// nothing held since, finds nothing to do; a verdict held since, a lower
+    /// start or a newly settled time point each count.
+    #[test]
+    fn resolve_acts_on_every_change_since_the_last() {
+        let mut rule = StartRule::new();
+        let mut trace = TraceDomain::default();
+        trace.name(10);
+        let stretches = frontier(&[TDataTime::covering(2, 4), TDataTime::open(6)]);
+        assert_eq!(rule.admit(&v(1), vec![2..12], Some(&trace)), vec![10..12]);
+        assert_eq!(resolved(&mut rule, &trace, &stretches), vec![]);
+        assert_eq!(resolved(&mut rule, &trace, &stretches), vec![]);
+        assert_eq!(lowest_held(&rule), Some(2));
+        // held since, at the settled tp 5: dropped under the same start and set
+        assert_eq!(rule.admit(&v(2), vec![5..6], Some(&trace)), Vec::<Range<usize>>::new());
+        assert_eq!(resolved(&mut rule, &trace, &stretches), vec![]);
+        assert!(!rule.held.contains_key(&v(2)));
+        // a lower start
+        trace.name(3);
+        assert_eq!(resolved(&mut rule, &trace, &stretches), vec![(v(1), vec![3..5, 6..10])]);
+        assert_eq!(resolved(&mut rule, &trace, &stretches), vec![]);
+        assert_eq!(lowest_held(&rule), Some(2));
+        // tp 2 settled
+        assert_eq!(resolved(&mut rule, &trace, &frontier(&[TDataTime::open(6)])), vec![]);
+        assert_eq!(lowest_held(&rule), None);
     }
 
     /// Only the time points the time input settled are dropped: a live

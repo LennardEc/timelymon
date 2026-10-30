@@ -258,6 +258,29 @@ impl SettledView {
     }
 }
 
+/// A view's settled set as last read: its live stretches and its tail, which
+/// is all any reader of the view looks at. A reading that matches it settles
+/// the same time points, whatever frontier elements spelled it. Its buffer is
+/// reused.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct SettledStamp {
+    live: Vec<Run>,
+    tail: Option<usize>,
+}
+
+impl SettledStamp {
+    /// Whether `view` settles the set captured.
+    pub fn matches(&self, view: &SettledView) -> bool {
+        self.tail == view.tail() && self.live.as_slice() == view.live_stretches().as_slice()
+    }
+
+    pub fn capture(&mut self, view: &SettledView) {
+        self.live.clear();
+        self.live.extend_from_slice(view.live_stretches().as_slice());
+        self.tail = view.tail();
+    }
+}
+
 /// How a prefix reader reads an input at `{Top}`. The readers differ here and
 /// each keeps its own reading; with something live, all three give the
 /// floor, except `AsZero` when an input is at `{Top}`.
