@@ -98,7 +98,7 @@ impl Monitor {
             return parse_number(n).map(|n| (Monitor::TimelyMon, n as usize));
         }
         let k = text.strip_prefix(b"Current timepoint: ")?;
-        parse_number(k).map(|k| (Monitor::MonPoly, k as usize + 1))
+        parse_number(k).map(|k| (Monitor::MonPoly, (k as usize).saturating_add(1)))
     }
 }
 
@@ -119,8 +119,9 @@ pub struct Replay {
 }
 
 impl Replay {
-    /// Every answer must finish further input than the one before it, no
-    /// earlier than it, and all answers must be of one monitor.
+    /// Every answer must finish at least one input line and further input
+    /// than the one before it, no earlier than it, and all answers must be of
+    /// one monitor.
     pub fn read(lines: LogLines) -> Result<Replay, String> {
         let mut replay = Replay::default();
         lines.for_each(|line| replay.add(line))?;
@@ -134,6 +135,9 @@ impl Replay {
                 let Some((monitor, upto)) = Monitor::answer(text) else {
                     return Ok(());
                 };
+                if upto == 0 {
+                    return Err("an answer finishes no input line (`#progress 0`)".into());
+                }
                 if *self.monitor.get_or_insert(monitor) != monitor {
                     return Err(format!("a {} answer in a log of {} answers", monitor.name(), self.monitor.unwrap().name()));
                 }
@@ -326,6 +330,15 @@ mod tests {
         assert_eq!(latencies_ms(log, &[0, 1000, 2000, 3000], 1.0), vec![20.0, 490.0]);
     }
 
+    /// The same dues, but one answer finishes lines 3 and 4 at once.
+    #[test]
+    fn a_step_of_several_lines_starts_at_its_first_line_slot() {
+        let log = "[Sent] 1 10000000\n[Out] 1500000000 #progress 2\n[Out] 3500000000 #progress 4\n";
+        // Offset 0.010 s: the step starts at line 3's slot, 2.010 s, and takes
+        // 1.490 s (from line 4's slot, 3.010 s, it would take 0.490 s).
+        assert_eq!(latencies_ms(log, &[0, 1000, 2000, 3000], 1.0), vec![1490.0]);
+    }
+
     #[test]
     fn a_step_that_waits_for_the_previous_answer_starts_there() {
         // Line 2 is due at 0.1 s, but the answer to line 1 comes at 0.5 s.
@@ -343,6 +356,15 @@ mod tests {
         assert!((s.offset_s - 0.02).abs() < 1e-12, "{}", s.offset_s);
         // Line 2's slot is 0.120 s, the answer comes at 0.120 s.
         assert_eq!(latencies_ms(log, &[0, 100], 1.0), vec![0.0]);
+        // An answer bounds the clock by the last line it finishes: the answer
+        // at 3.020 s finishes line 4, due 3 s after line 1, so the clock is at
+        // most 20 ms behind, not 50 (bounded by line 3, it would allow 1.020 s).
+        let log = "[Sent] 1 50000000\n[Out] 1500000000 #progress 2\n[Out] 3020000000 #progress 4\n";
+        let dues = [0, 1000, 2000, 3000];
+        let s = StepLatency::of(&replay(log), &rx(&dues), 1.0).unwrap();
+        assert!((s.offset_s - 0.02).abs() < 1e-9, "{}", s.offset_s);
+        // Line 3's slot is 2.020 s, so the step takes 1 s.
+        assert_eq!(latencies_ms(log, &dues, 1.0), vec![1000.0]);
     }
 
     #[test]
@@ -390,7 +412,8 @@ mod tests {
         let mixed = "[Out] 1 #progress 1\n[Out] 2 Current timepoint: 1\n";
         let still = "[Out] 1 #progress 2\n[Out] 2 #progress 2\n";
         let back = "[Out] 5 #progress 1\n[Out] 4 #progress 2\n";
-        for log in [mixed, still, back] {
+        let nothing = "[Out] 1 #progress 0\n";
+        for log in [mixed, still, back, nothing] {
             assert!(Replay::read(lines_of(log)).is_err(), "{log}");
         }
         let dues = rx(&[0, 1]);
@@ -398,6 +421,8 @@ mod tests {
         assert!(StepLatency::of(&none, &dues, 1.0).is_err());
         let beyond = replay("[Out] 1 #progress 3\n");
         assert!(StepLatency::of(&beyond, &dues, 1.0).unwrap_err().contains("another run's .rx"));
+        let last_block = replay(&format!("[Out] 1 Current timepoint: {}\n", u64::MAX));
+        assert!(StepLatency::of(&last_block, &dues, 1.0).unwrap_err().contains("another run's .rx"));
         let sent_beyond = replay("[Sent] 9 0\n[Out] 1 #progress 1\n");
         assert!(StepLatency::of(&sent_beyond, &dues, 1.0).is_err());
         let fine = replay("[Out] 1 #progress 1\n");
