@@ -80,8 +80,8 @@ pub fn text(line: &[u8]) -> Cow<'_, str> {
     String::from_utf8_lossy(line)
 }
 
-/// The lines of a log file, read through `zstd -dc` when its name ends in
-/// `.zst`.
+/// The lines of a log file, read through `zstd -dcf` when its name ends in
+/// `.zst` (`-f`, or zstd skips a symbolic link).
 pub struct LogLines {
     reader: Box<dyn BufRead>,
     zstd: Option<Child>,
@@ -97,7 +97,7 @@ impl LogLines {
             return Ok(LogLines { reader: Box::new(BufReader::with_capacity(1 << 20, f)), zstd: None, name });
         }
         let mut child = Command::new("zstd")
-            .args(["-dc", "--"])
+            .args(["-dcf", "--"])
             .arg(path)
             .stdout(Stdio::piped())
             .spawn()
@@ -202,6 +202,32 @@ mod tests {
         assert_eq!(seen, ["a", "b", "", "c"]);
         let err = lines_of("a\nb\n").for_each(|l| if l == b"b" { Err("bad".into()) } else { Ok(()) });
         assert_eq!(err, Err("<memory> line 2: bad".to_string()));
+    }
+
+    #[test]
+    fn zst_logs_are_read_through_zstd_also_behind_a_link() {
+        if Command::new("zstd").arg("--version").output().is_err() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("timelymon_driver_log_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let plain = dir.join("run.log");
+        std::fs::write(&plain, "[Out] 1 #progress 1\n[Sent] 1 0\n").unwrap();
+        assert!(Command::new("zstd").args(["-q", "-f"]).arg(&plain).status().unwrap().success());
+        let link = dir.join("link.log.zst");
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(dir.join("run.log.zst"), &link).unwrap();
+        for path in [&plain, &dir.join("run.log.zst"), &link] {
+            let mut seen = Vec::new();
+            LogLines::open(path).unwrap().for_each(|l| {
+                seen.push(text(l).into_owned());
+                Ok(())
+            })
+            .unwrap();
+            assert_eq!(seen, ["[Out] 1 #progress 1", "[Sent] 1 0"], "{}", path.display());
+        }
+        assert!(LogLines::open(&dir.join("missing.log.zst")).unwrap().for_each(|_| Ok(())).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
