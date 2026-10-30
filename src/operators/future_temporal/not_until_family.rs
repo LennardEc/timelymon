@@ -521,4 +521,25 @@ mod dedup_record_tests {
         op.end(&[open(16)]);
         assert_eq!(op.puts(&t), once((1..=10).chain([13])));
     }
+
+    // [2,*), A at 15, betas at 4 and 10, time point 3 live. The beta at 10
+    // derives [4,8], down to the live stretch, and the record's window
+    // [4,15] is settled, so its interval goes while the beta at 4 still
+    // waits for 3. That beta can witness only positions at least 2 below its
+    // own, below the interval: once 3 is settled it gives [0,2], the run of
+    // 10 reaches down to 0, and every position comes once.
+    #[test]
+    fn a_beta_waiting_at_the_first_time_point_derives_only_below_it() {
+        let (mut op, t) = (Activations::new(2), tuple(1));
+        op.fact(Port::Alpha, &t, 15);
+        op.fact(Port::Beta, &t, 10);
+        op.fact(Port::Beta, &t, 4);
+        op.end(&[(3, 3), open(16)]);
+        assert_eq!(op.puts(&t), once(4..=8));
+        assert_eq!(op.slot(&t), Some(4), "the beta at 4 waits");
+        assert_eq!(op.due.emitted.len(), 0, "the window [4,15] is settled");
+        op.end(&[open(16)]);
+        assert_eq!(op.puts(&t), once(0..=8));
+        assert_eq!(op.slot(&t), None);
+    }
 }

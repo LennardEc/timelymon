@@ -538,10 +538,14 @@ pub(crate) fn dedup_window(obs_seq: &mut ObservationSequence, first: usize, last
 /// tuple's key: a beta derives a position of it again only while no alpha
 /// lies between them, so only a beta from `first` up to the first presence at
 /// or above `last` can, and none once that presence is known and the window
-/// settled. Every such beta has then arrived, and the operator's resolve,
-/// which runs before the visit, has placed or dropped each parked one and
-/// reached each record down and up through the window. `boxed` (a > 0) takes
-/// in the timestamp boxes of both ends.
+/// settled. Every such beta has then arrived. The operator's resolve runs
+/// before the visit, and below a beta inside the window everything down to
+/// `first` is settled, so the resolve has placed each one that can witness a
+/// position of the interval and reached each record down and up through the
+/// window. A beta it left parked can witness only positions below `first`:
+/// one at `first` waits for the stretch below it and, with a > 0, reaches
+/// only below its own time point; a [0,*) beta never parks. `boxed` (a > 0)
+/// takes in the timestamp boxes of both ends.
 pub(crate) fn unbounded_dedup_window(
     boxed_ends: bool,
     evidence: &AntiPartialSequence,
