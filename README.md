@@ -23,6 +23,15 @@ macOS does not enforce `ulimit -v` or `ulimit -d`, so a run whose memory grows w
 - Exit code: the command's own (128 + n when signal n ended it); 123 when a memory limit stopped the run, 124 when the time limit did, 128 + n when memcap received signal n; 2 for a usage error, 127 when the command cannot be started. The reason for a stop goes to stderr.
 - `--peak FILE` writes the highest footprints seen, of one process and of all together: `peak_process_mb=P peak_total_mb=T`.
 
+### step_latency: the step latency of an open-loop replay
+`step_latency` reads the OnlineExperimentDriver's log of an open-loop run (`--open-loop`, as `data/Wikimedia_stream/live/progress_free_week/run_online.py` keeps it, `.zst` or not) and the run's `.rx` file of due times, and prints the steps and their p50, p99, p99.9 and max latency in wall ms as JSON:
+```sh
+./target/release/step_latency R1_bot_like_editing.log.zst --rx recentchange.rx --speed 250 --name R1 [--json R1.json] [--tsv steps.tsv]
+```
+- A step is TimelyMon's input lines between two `#progress N` answers, or MonPoly's one block per `Current timepoint: k` answer. Its latency is the answer's time minus its start, the later of the previous answer and the slot of the step's first line; slot = offset + (due - first due) / speed. The offset is the smallest bound from the driver's `[Sent]` marks and from the answers, since nothing is answered before it is due. The first step (start-up) is left out.
+- Latencies are wall time, not scaled by the speed. Percentiles interpolate linearly between ranks.
+- `--tsv FILE` appends one row (`name monitor steps p50_ms p99_ms p99.9_ms max_ms`), under a header when the file is new. Exit code 2 on an error, for example an `.rx` file shorter than the log's input.
+
 
 ## Download the Project
 ### Clone Repository

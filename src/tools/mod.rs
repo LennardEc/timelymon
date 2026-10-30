@@ -1,6 +1,7 @@
 pub mod claims;
 pub mod count_ahead;
 pub mod deadline;
+pub mod driver_log;
 pub mod external_inputs;
 pub mod memcap;
 pub mod paths;
@@ -10,6 +11,7 @@ pub mod seed;
 pub mod shared_functions;
 pub mod shared_types;
 pub mod stable_hash;
+pub mod step_latency;
 pub mod verdicts;
 pub mod verify;
 pub mod verify_matrix;

@@ -62,3 +62,7 @@ path = "src/bin/memcap.rs"
 [[bin]]
 name = "walk_probe"
 path = "src/bin/walk_probe.rs"
+
+[[bin]]
+name = "step_latency"
+path = "src/bin/step_latency.rs"
