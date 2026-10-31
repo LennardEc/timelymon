@@ -1849,7 +1849,7 @@ mod tests {
             .map(|data| data.iter().map(|d| parse_formula_fact(d)).collect())
             .collect();
 
-        timely::execute(timely::Config::process(workers), move |worker| {
+        timely::execute(crate::progress::timely_config(workers), move |worker| {
             let send = send.lock().unwrap().clone();
             let (mut input, cap, mut time_input, time_cap) = worker
                 .dataflow::<TDataTime, _, _>(|scope| {
@@ -1977,7 +1977,7 @@ mod tests {
             .map(|data| data.into_iter().map(|d| parse_formula_fact(d)).collect())
             .collect();
 
-        timely::execute(timely::Config::process(workers), move |worker| {
+        timely::execute(crate::progress::timely_config(workers), move |worker| {
             let send = send.lock().unwrap().clone();
             let (mut input, cap, mut time_input, time_cap, _probe) = worker
                 .dataflow::<TDataTime, _, _>(|scope| {
@@ -2045,7 +2045,7 @@ mod tests {
             .map(|data| data.into_iter().map(|d| parse_formula_fact(d)).collect())
             .collect();
 
-        timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
+        timely::execute(crate::progress::timely_config(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
 
             let (mut input, mut time_input, probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
@@ -2206,7 +2206,7 @@ mod tests {
 
         let (done, finished) = std::sync::mpsc::channel();
         let run = std::thread::spawn(move || {
-            timely::execute(timely::Config::process(workers), move |worker| {
+            timely::execute(crate::progress::timely_config(workers), move |worker| {
                 let send = send.lock().unwrap().clone();
                 let (mut input, cap, mut time_input, time_cap, _probe) = worker
                     .dataflow::<TDataTime, _, _>(|scope| {
@@ -2419,7 +2419,7 @@ mod tests {
         let (send, recv) = std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 
-        timely::execute(timely::Config::process(1), move |worker| {
+        timely::execute(crate::progress::timely_config(1), move |worker| {
             let send = send.lock().unwrap().clone();
             let (mut input, mut cap, mut time_input, mut time_cap, _probe) = worker
                 .dataflow::<TDataTime, _, _>(|scope| {

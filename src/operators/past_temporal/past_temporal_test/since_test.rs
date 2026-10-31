@@ -235,7 +235,7 @@ mod test {
         let rhs = new_order_rhs.clone();
         let (send, recv) = std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
-        timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
+        timely::execute(crate::progress::timely_config(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
 
             let (
@@ -2407,7 +2407,7 @@ mod test {
     ) {
         let (send, recv) = std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
-        timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
+        timely::execute(crate::progress::timely_config(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
 
             let (

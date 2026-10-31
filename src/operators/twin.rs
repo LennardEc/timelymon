@@ -174,7 +174,7 @@ pub(crate) fn run_twin(op: TwinOperator, script: &[(TwinStep, usize)], workers: 
     let (send, recv) = std::sync::mpsc::channel();
     let send = std::sync::Arc::new(std::sync::Mutex::new(send));
     let script = script.to_vec();
-    let guards = timely::execute(timely::Config::process(workers), move |worker| {
+    let guards = timely::execute(crate::progress::timely_config(workers), move |worker| {
         let send = send.lock().unwrap().clone();
         let attrs = vec!["x".to_string()];
         let log: Rc<RefCell<Vec<(TDataTime, Vec<TransmissionType>)>>> = Rc::new(RefCell::new(Vec::new()));

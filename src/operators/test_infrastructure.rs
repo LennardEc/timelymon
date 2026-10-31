@@ -727,7 +727,7 @@ mod scripted {
         let at = Arc::new(AtomicUsize::new(0));
         let (send, recv) = std::sync::mpsc::channel();
         let send = Arc::new(Mutex::new(send));
-        let guards = timely::execute(timely::Config::process(workers), move |worker| {
+        let guards = timely::execute(crate::progress::timely_config(workers), move |worker| {
             let tx = send.lock().unwrap().clone();
             let attrs = attrs.clone();
             let ((mut fact_input, mut cap_fact), (mut left_input, mut cap_left), (mut time_input, mut cap_time)) =

@@ -129,7 +129,7 @@ mod tests {
         }
         let rounds_owned = rounds.to_vec();
 
-        timely::execute(timely::Config::process(workers), move |worker| {
+        timely::execute(crate::progress::timely_config(workers), move |worker| {
             let send = send.lock().unwrap().clone();
             let rounds = &rounds_owned;
             let parsed: Vec<Vec<Formula>> = rounds
@@ -807,7 +807,7 @@ mod tests {
         let lines_owned = lines.to_vec();
         let below_trace = if tp_eq_ts { 0 } else { trace_bounds(lines).0 };
 
-        timely::execute(timely::Config::process(1), move |worker| {
+        timely::execute(crate::progress::timely_config(1), move |worker| {
             let send = send.lock().unwrap().clone();
             let (input, cap, time_input, time_cap, _probe) = worker
                 .dataflow::<TDataTime, _, _>(|scope| {

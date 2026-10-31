@@ -39,7 +39,7 @@ mod test {
     fn run(held: Held) -> Vec<Event<TDataTime, Vec<TransmissionType>>> {
         let (send, recv) = std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
-        timely::execute(timely::Config::process(1), move |worker| {
+        timely::execute(crate::progress::timely_config(1), move |worker| {
             let send = send.lock().unwrap().clone();
             let attrs: Vec<String> = vec!["x".into(), "y".into()];
             let group: Vec<String> = vec!["y".into()];

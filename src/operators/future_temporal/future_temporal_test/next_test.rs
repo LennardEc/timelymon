@@ -352,7 +352,7 @@ mod test {
     ) {
         let (send, recv) = std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
-        timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
+        timely::execute(crate::progress::timely_config(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
 
             let ((mut lhs_input, cap_lhs), (mut time_input, cap_time), _probe) = worker
@@ -480,7 +480,7 @@ mod test {
     ) {
         let (send, recv) = std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
-        timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
+        timely::execute(crate::progress::timely_config(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
 
             let ((mut lhs_input, cap_lhs), (mut time_input, cap_time), _probe) = worker

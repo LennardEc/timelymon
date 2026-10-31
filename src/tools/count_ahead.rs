@@ -145,7 +145,7 @@ fn run_and_evaluate_timely(
         let (send, recv) = std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 
-        timely::execute(timely::Config::process(workers), move |worker| {
+        timely::execute(crate::progress::timely_config(workers), move |worker| {
             let mut threshold = 0;
             let send = send.lock().unwrap().clone();
             let (mut input, mut cap, mut time_input, mut time_cap, _probe) = worker

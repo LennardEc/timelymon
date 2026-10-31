@@ -86,7 +86,7 @@ mod test {
         let (send, recv) = std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 
-        timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
+        timely::execute(crate::progress::timely_config(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
 
             let (mut input, probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
@@ -255,7 +255,7 @@ mod test {
         let (send, recv) = std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
         let straggler_w = straggler.clone();
-        timely::execute(timely::Config::process(1), move |worker| {
+        timely::execute(crate::progress::timely_config(1), move |worker| {
             let send = send.lock().unwrap().clone();
             let (mut input, cap) = worker.dataflow::<TDataTime, _, _>(|scope| {
                 let (input, stream) = scope.new_unordered_input::<TransmissionType>();

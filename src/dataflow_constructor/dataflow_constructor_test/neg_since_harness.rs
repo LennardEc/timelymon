@@ -179,7 +179,7 @@ pub(super) fn run(policy: &str, rounds: &[Round], workers: usize, feed: Feed, la
     }
     let rounds_owned = rounds.to_vec();
 
-    timely::execute(timely::Config::process(workers), move |worker| {
+    timely::execute(crate::progress::timely_config(workers), move |worker| {
         let send = send.lock().unwrap().clone();
         let rounds = &rounds_owned;
         let parsed: Vec<Vec<Formula>> = rounds

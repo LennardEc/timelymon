@@ -50,7 +50,7 @@ mod test {
         let (timestamps, lhs, rhs) = (timestamps.to_vec(), lhs.clone(), rhs.clone());
         let (send, recv) = std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
-        timely::execute(timely::Config::process(workers), move |worker| {
+        timely::execute(crate::progress::timely_config(workers), move |worker| {
             let send = send.lock().unwrap().clone();
             let (lhs_attrs, rhs_attrs) = (attrs.clone(), attrs.clone());
             let ((mut lhs_input, cap_lhs), (mut rhs_input, cap_rhs), (mut time_input, cap_time)) =

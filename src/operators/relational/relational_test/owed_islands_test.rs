@@ -85,7 +85,7 @@ mod owed_islands_test {
         }
         let release = release.to_vec();
         let steps = steps.to_vec();
-        timely::execute(timely::Config::process(1), move |worker| {
+        timely::execute(crate::progress::timely_config(1), move |worker| {
             let send = send.lock().unwrap().clone();
             let ((mut lhs_in, lhs_cap), (mut rhs_in, rhs_cap)) =
                 worker.dataflow::<TDataTime, _, _>(|scope| {

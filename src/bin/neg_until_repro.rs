@@ -115,7 +115,7 @@ fn run_once(
     let (send, recv) = std::sync::mpsc::channel();
     let send = Arc::new(Mutex::new(send));
 
-    timely::execute(timely::Config::process(workers), move |worker| {
+    timely::execute(ooomonitor::progress::timely_config(workers), move |worker| {
         let send = send.lock().unwrap().clone();
         let lhs = lhs.clone();
         let rhs = rhs.clone();

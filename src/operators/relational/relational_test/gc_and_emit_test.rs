@@ -23,7 +23,7 @@ mod gc_and_emit_test {
         let (send, recv) = std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 
-        timely::execute(timely::Config::process(1), move |worker| {
+        timely::execute(crate::progress::timely_config(1), move |worker| {
             let send = send.lock().unwrap().clone();
             let (mut lhs_input, mut rhs_input) = worker.dataflow::<TDataTime, _, _>(|scope| {
                 let (lhs_input, lhs_stream) = crate::operators::test_infrastructure::new_test_input::<TransmissionType>(&scope);
@@ -96,7 +96,7 @@ mod gc_and_emit_test {
         let (send, recv) = std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 
-        timely::execute(timely::Config::process(1), move |worker| {
+        timely::execute(crate::progress::timely_config(1), move |worker| {
             let send = send.lock().unwrap().clone();
             let (mut lhs_input, mut rhs_input) = worker.dataflow::<TDataTime, _, _>(|scope| {
                 let (lhs_input, lhs_stream) = crate::operators::test_infrastructure::new_test_input::<TransmissionType>(&scope);

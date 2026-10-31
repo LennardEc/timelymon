@@ -162,7 +162,7 @@ pub fn run_in_process(
     let tp_eq_ts = flags.tp_eq_ts;
     let cadence = *cadence;
     let started = Instant::now();
-    let guards = timely::execute(timely::Config::process(workers), move |worker| {
+    let guards = timely::execute(crate::progress::timely_config(workers), move |worker| {
         let index = worker.index();
         let tx = tx.lock().unwrap().clone();
         let (data, data_cap, time, time_cap, _probe) = worker.dataflow::<TDataTime, _, _>(|scope| {

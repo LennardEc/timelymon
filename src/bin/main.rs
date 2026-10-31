@@ -476,7 +476,7 @@ fn execute_with_latency_markers(
         .unwrap_or_default();
 
     let x = timely::execute(
-        timely::Config::process(options.get_workers()),
+        ooomonitor::progress::timely_config(options.get_workers()),
         move |worker| {
             let mut event_count = 0usize;
             let send = send.lock().unwrap().clone();
@@ -652,7 +652,7 @@ fn execute_from_stdin(
         .unwrap_or_default();
 
     let x = timely::execute(
-        timely::Config::process(options.get_workers()),
+        ooomonitor::progress::timely_config(options.get_workers()),
         move |worker| {
             let mut threshold = 0;
             let send = send.lock().unwrap().clone();
@@ -864,7 +864,7 @@ fn execute_from_file(
     let tp_eq_ts = options.tp_eq_ts();
 
     let x = timely::execute(
-        timely::Config::process(options.get_workers()),
+        ooomonitor::progress::timely_config(options.get_workers()),
         move |worker| {
             let mut threshold = 0;
             let send = send.lock().unwrap().clone();
