@@ -151,7 +151,7 @@ impl Family for Eventually {
         if self.completes() {
             state.note_complete(cx.obs);
         }
-        cx.put(key.clone(), verdicts);
+        cx.put(key, verdicts);
     }
 
     /// A complete key gives nothing for the band.
@@ -192,7 +192,7 @@ impl Family for Eventually {
         if self.completes() {
             state.note_complete(cx.obs);
         }
-        cx.put(key.clone(), verdicts);
+        cx.put(key, verdicts);
     }
 }
 

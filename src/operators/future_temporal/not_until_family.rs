@@ -192,7 +192,7 @@ impl Family for NotUntil {
                     cx.due.windows.lower(key, window);
                 }
                 let verdicts = cx.due.dedup(tuple, verdicts);
-                cx.put(tuple.clone(), verdicts);
+                cx.put(tuple, verdicts);
             }
         }
     }

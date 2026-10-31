@@ -14,6 +14,7 @@ use crate::core::run::Run;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::skipped_sweep::SweepState;
 use crate::operators::start_rule::StartRule;
+use crate::parser::formula_syntax_tree::Constant;
 use crate::progress::frontiers::{InputSet, Port};
 use crate::progress::output::OutputStage;
 use crate::progress::settled::{SettledView, TimedView};
@@ -72,10 +73,12 @@ impl<'a, D, K: Sink> Cx<'a, D, K> {
     }
 
     /// The verdicts of `tuple` go to the sink; an empty list stages nothing.
-    pub(crate) fn put(&mut self, tuple: Valuation, verdicts: Vec<Range<usize>>) {
+    /// A borrowed tuple is copied only when there is a verdict to stage.
+    pub(crate) fn put<'t>(&mut self, tuple: impl Into<Cow<'t, [Constant]>>, verdicts: Vec<Range<usize>>) {
         if verdicts.is_empty() {
             return;
         }
+        let tuple = tuple.into().into_owned();
         if self.swept {
             self.sink.put_swept(self.stage, self.obs, tuple, verdicts);
         } else {

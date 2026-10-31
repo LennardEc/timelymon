@@ -114,7 +114,7 @@ impl Family for Once {
             }
             OnceKeys::Unbounded => state.update(cx.obs, band),
         };
-        cx.put(key.clone(), verdicts);
+        cx.put(key, verdicts);
     }
 
     /// A key still waiting emits nothing, however far its clock goes.
@@ -155,7 +155,7 @@ impl Family for Once {
         }
         let OnceKeys::Windows(due) = &mut *cx.due else {
             let verdicts = insert_once_record(state.as_mut(), self.interval, &ranges, cx.obs);
-            cx.put(key.clone(), verdicts);
+            cx.put(key, verdicts);
             return;
         };
         let before = once_due::mark(state.as_ref());
@@ -165,7 +165,7 @@ impl Family for Once {
             // An older beta can arrive after the key was filed.
             Entry::Existing => due.touched(key, before, state.as_ref(), cx.obs),
         }
-        cx.put(key.clone(), verdicts);
+        cx.put(key, verdicts);
     }
 }
 

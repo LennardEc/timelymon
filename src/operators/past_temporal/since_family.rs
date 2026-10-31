@@ -143,7 +143,7 @@ impl Family for Since {
                     Entry::New => cx.due.file(key.clone(), &state.due_state(None), cx.obs),
                     Entry::Existing => cx.due.lower(key, &state.due_state(Some(tuple)), cx.obs),
                 }
-                cx.put(tuple.clone(), verdicts);
+                cx.put(tuple, verdicts);
             }
         }
     }

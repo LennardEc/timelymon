@@ -141,7 +141,7 @@ impl Family for Until {
             Port::Beta => {
                 let verdicts = state.insert_betas(tuple, &ranges, cx.obs);
                 file_or_lower_beta(agenda, key, tuple, state.as_ref(), entry == Entry::New, cx.obs);
-                cx.put(tuple.clone(), verdicts);
+                cx.put(tuple, verdicts);
             }
         }
     }

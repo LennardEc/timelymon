@@ -332,7 +332,7 @@ impl Family for NotSince {
                     Entry::New => cx.due.windows().file(key.clone(), &seq.due_state(None), cx.obs),
                     Entry::Existing => cx.due.windows().lower(key, &seq.due_state(Some(tuple)), cx.obs),
                 }
-                cx.put(tuple.clone(), verdicts);
+                cx.put(tuple, verdicts);
             }
         }
     }
