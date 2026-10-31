@@ -651,11 +651,15 @@ pub struct OperatorOptions {
     /// arithmetic, which also answers for time points after the trace. Read
     /// and cleared on entry to every plan node.
     domain_cut: bool,
-    /// `B AND ((NOT A) SINCE C)` with B free of temporal operators: each fact
-    /// of B asks the negated SINCE at its own time point instead of joining
-    /// with every verdict of it (operators::past_temporal::lazy_neg_since_join).
-    /// On by default; `--eager-neg-since` turns it off.
-    lazy_neg_since: bool,
+    /// The asked joins: `B AND ((NOT A) SINCE C)` and `A AND NOT ONCE B`, with
+    /// B (A) free of temporal operators. Each fact of that operand asks the
+    /// past formula's family at its own time point instead of joining with
+    /// every verdict of it (`DataflowConstructor::asked_join`,
+    /// `framework::HoldingProbe`); likewise a grouped aggregation over a
+    /// negated SINCE or UNTIL reads its family for membership. On by default;
+    /// `--eager-asked-joins` (or its old name `--eager-neg-since`) turns them
+    /// off.
+    asked_joins: bool,
     /// The highest time point the input named, which the run's source hands
     /// to its output sinks when the input ends. Every clone shares it, so the
     /// source and every worker's sink of one run see the same.
@@ -687,7 +691,7 @@ impl OperatorOptions {
             samples: None,
             lookup: TimestampLookup::Given,
             domain_cut: false,
-            lazy_neg_since: true,
+            asked_joins: true,
             highest_named: HighestNamed::default(),
         }
     }
@@ -715,7 +719,7 @@ impl OperatorOptions {
             samples: self.samples.clone(),
             lookup: self.lookup,
             domain_cut: self.domain_cut,
-            lazy_neg_since: self.lazy_neg_since,
+            asked_joins: self.asked_joins,
             highest_named: self.highest_named.clone(),
         }
     }
@@ -854,11 +858,11 @@ impl OperatorOptions {
         options.domain_cut = domain_cut;
         options
     }
-    pub fn lazy_neg_since(&self) -> bool {
-        self.lazy_neg_since
+    pub fn asked_joins(&self) -> bool {
+        self.asked_joins
     }
-    pub fn set_lazy_neg_since(&mut self, lazy_neg_since: bool) {
-        self.lazy_neg_since = lazy_neg_since;
+    pub fn set_asked_joins(&mut self, asked_joins: bool) {
+        self.asked_joins = asked_joins;
     }
     /// Where the run's source hands the highest time point the input named
     /// ([`InputFeeder::new`](crate::progress::InputFeeder::new)) and its

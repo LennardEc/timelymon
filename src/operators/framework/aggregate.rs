@@ -6,45 +6,22 @@ use std::ops::Range;
 use timely::dataflow::operators::CapabilitySet;
 use timely::progress::frontier::AntichainRef;
 
+use super::final_rule::{FinalRule, PendingWindow};
 use super::{Clocks, Sink};
-use crate::building_blocks::progress_data_structures::frontiered_notificator_with_state::NotificatorWithMemory;
 use crate::core::projection::Projection;
 use crate::core::run::Run;
-use crate::operators::aggregation::table::{AggregationTable, Erosion};
+use crate::operators::aggregation::table::AggregationTable;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
-use crate::operators::future_temporal::future_shared_functionalities::safe_cut_off;
 use crate::operators::start_rule::StartRule;
 use crate::parser::formula_syntax_tree::AggFunc;
 use crate::progress::output::OutputStage;
-use crate::progress::settled::{TimedView, TopRule};
+use crate::progress::settled::TimedView;
 use crate::types::{TDataTime, Valuation};
 
-/// Where an aggregate's window lies, which decides when it is final.
-#[derive(Clone, Copy)]
-pub(crate) enum AggregateWindow {
-    /// A past window: final once its positions are settled, by the prefix,
-    /// and above a live time point by `erosion` (a bounded window only, which
-    /// does not reach back forever). The erosion's cut ends at the time
-    /// input's end of stream.
-    Past { erosion: Option<Erosion> },
-    /// A bounded future window ending at `b`: final once the whole window is
-    /// settled. The erosion's cut ends at the time input's end of stream, and
-    /// the prefix pass releases strictly below `safe_cut_off(tp, b)` (a later
-    /// beta with a tied timestamp still reaches its window's edge).
-    Future { b: usize },
-    /// A future window without an end: a beta at any later time point can
-    /// still reach any position, so nothing is final before the end of the
-    /// stream.
-    Unbounded,
-    /// A past window on the LETPAST cycle: the progress decides what is final
-    /// (`LetPastProgress`), and the sink releases nothing of its own.
-    Cycle,
-}
-
 /// A verdict of tuple `t` at a time point puts `t`'s term into the aggregate of
-/// `t`'s group there. Before the flush, what is final goes out: the erosion
-/// over the settled stretches above a live time point, then the prefix pass
-/// up to the highest time point the time input named.
+/// `t`'s group there. Before the flush, what is final (`FinalRule`) goes out:
+/// the erosion over the settled stretches above a live time point, then the
+/// prefix up to the highest time point the time input named.
 pub(crate) struct Aggregate {
     table: AggregationTable,
     /// The group of a tuple: its group-by columns, in their order.
@@ -53,15 +30,16 @@ pub(crate) struct Aggregate {
     term_index: usize,
     /// SUM and AVG fold their terms in the order they come.
     order_sensitive: bool,
-    window: AggregateWindow,
+    /// When an aggregate is final.
+    rule: FinalRule,
     /// A sweep's terms go in unmerged and each touched group is merged once
     /// at the walk's end (ONCE's, whose walk reaches many keys of a group).
     batched: bool,
     /// tp = ts, a future window: a verdict lies at or before its beta, so a
     /// term below the trace's lowest known time point waits (`StartRule`).
     start: Option<StartRule>,
-    scalar: NotificatorWithMemory,
-    /// The stretches the erosion released in this activation.
+    /// The stretches the erosion of a future window released in this
+    /// activation.
     released: Vec<Run>,
 }
 
@@ -70,7 +48,7 @@ impl Aggregate {
         agg_f: AggFunc,
         group_key: Projection,
         term_index: usize,
-        window: AggregateWindow,
+        window: PendingWindow,
         batched: bool,
         start: Option<StartRule>,
     ) -> Self {
@@ -79,10 +57,9 @@ impl Aggregate {
             group_key,
             term_index,
             order_sensitive: matches!(agg_f, AggFunc::Sum | AggFunc::Avg),
-            window,
+            rule: FinalRule::new(window),
             batched,
             start,
-            scalar: NotificatorWithMemory::init(),
             released: Vec::new(),
         }
     }
@@ -143,34 +120,16 @@ impl Sink for Aggregate {
                 self.insert(&tuple, verdicts);
             }
         }
-        if let AggregateWindow::Unbounded | AggregateWindow::Cycle = self.window {
-            return;
-        }
-        match self.window {
-            AggregateWindow::Past { erosion: Some(erosion) } => {
-                self.table.release_eroded(view.cut(clocks.time.eos()).settled_stretches(), erosion, obs, stage, |_| {});
+        let Aggregate { table, rule, released, .. } = self;
+        let future = matches!(rule.window(), PendingWindow::Future { .. });
+        let prefix = rule.step(obs, view, clocks, |run| {
+            table.release_range(run.lo, run.hi, stage);
+            if future {
+                released.push(run);
             }
-            AggregateWindow::Past { erosion: None } | AggregateWindow::Unbounded | AggregateWindow::Cycle => {}
-            AggregateWindow::Future { b } => {
-                let released = &mut self.released;
-                let stretches = view.cut(clocks.time.eos()).settled_stretches();
-                self.table.release_eroded(stretches, Erosion::Future { b }, obs, stage, |run| released.push(run));
-            }
-        }
-        if let Some(highest) = clocks.time.highest() {
-            self.scalar.register_time_point(highest);
-        }
-        let Some(tp) = self.scalar.highest_tp(view.prefix(TopRule::Block)) else {
-            return;
-        };
-        match self.window {
-            AggregateWindow::Past { .. } => self.table.release(tp, stage),
-            AggregateWindow::Unbounded | AggregateWindow::Cycle => {}
-            AggregateWindow::Future { b } => {
-                if let Some(a) = safe_cut_off(tp, b, obs).filter(|a| *a > 0) {
-                    self.table.release(a - 1, stage);
-                }
-            }
+        });
+        if let Some(tp) = prefix {
+            table.release(tp, stage);
         }
     }
 

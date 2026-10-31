@@ -455,13 +455,14 @@ impl Family for NotSince {
 
     /// Off the records of `tuple`'s key, where its subscriber holds: at a
     /// settled time point that is what the timestamps will ever say.
-    fn holds(&self, store: &mut KeyedStore<Valuation, Self::State>, tuple: &Valuation, tp: usize, obs: &mut ObservationSequence) -> bool {
+    fn holds(&self, store: &mut KeyedStore<Valuation, Self::State>, tuple: &Valuation, tp: usize, obs: &mut ObservationSequence) -> Option<bool> {
         let Some(state) = store.get_mut(&self.rhs_key.gather(tuple)) else {
-            return false;
+            return Some(false);
         };
-        state.seq.membership(Some(tuple), obs).holding.iter().any(|(_, stretches)| {
+        let holding = state.seq.membership(Some(tuple), obs).holding.iter().any(|(_, stretches)| {
             stretches.iter().any(|&(start, stop)| start <= tp && stop.map_or(true, |stop| tp < stop))
-        })
+        });
+        Some(holding)
     }
 }
 

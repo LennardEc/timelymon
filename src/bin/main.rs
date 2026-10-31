@@ -189,11 +189,13 @@ pub struct ProgArgs {
     /// with --merged-connectives
     #[structopt(long = "tp-eq-ts")]
     tp_eq_ts: bool,
-    /// Evaluate `B AND ((NOT A) SINCE C)` as a negated SINCE joined with B
-    /// (every verdict of the SINCE is computed) instead of the default lazy
-    /// join, where each fact of B asks the SINCE at its own time point. For
-    /// comparing the two; verdicts are the same
-    #[structopt(long = "eager-neg-since")]
+    /// Evaluate `B AND ((NOT A) SINCE C)` and `A AND NOT ONCE B` as the past
+    /// formula joined with the other operand (every verdict of the past
+    /// formula is computed) instead of the default asked join, where each
+    /// fact of B (A) asks the past formula at its own time point; likewise
+    /// the aggregations over a negated SINCE or UNTIL. For comparing the two;
+    /// verdicts are the same. Its old name --eager-neg-since still works
+    #[structopt(long = "eager-asked-joins", alias = "eager-neg-since")]
     eager_neg_since: bool,
 
 }
@@ -312,7 +314,7 @@ fn main() {
     }
     options.set_merged_connectives(args.merged_connectives);
     options.set_tp_eq_ts(args.tp_eq_ts);
-    options.set_lazy_neg_since(!args.eager_neg_since);
+    options.set_asked_joins(!args.eager_neg_since);
 
     let out_put_mode = match args.mode_out_put {
         // 3 (disregard output) is documented in the README and legal.

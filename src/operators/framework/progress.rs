@@ -600,7 +600,7 @@ impl Progress for RuleFloorProgress {
 /// reads the loop's feedback. A feedback input's frontier holds this
 /// operator's own capability coming back, so it is no evidence that anything
 /// is settled: an aggregate is final once emitted, and the sink releases
-/// nothing of its own (`AggregateWindow::Cycle`). The lowest parked position
+/// nothing of its own (`PendingWindow::Cycle`). The lowest parked position
 /// goes out alone once the deadlock-safe inputs are drained and nothing still
 /// to come on the cycle lies at a time point it reads
 /// (`CycleInputs::release_gate`), under the single cover of the owed set. The

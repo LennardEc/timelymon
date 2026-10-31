@@ -241,10 +241,12 @@ pub(crate) trait Family {
         Some(tp)
     }
 
-    /// For a sink that asks (`Sink::asks`): whether `tuple` holds at `tp`,
-    /// a settled time point.
-    fn holds(&self, _store: &mut KeyedStore<Valuation, Self::State>, _tuple: &Valuation, _tp: usize, _obs: &mut ObservationSequence) -> bool {
-        false
+    /// For a sink that asks (`Sink::asks`): whether `tuple` holds at `tp`, a
+    /// time point the sink's rule found final; `None` while the family cannot
+    /// tell (a timestamp it reads is missing). A family that cannot answer
+    /// leaves every question open, which can make verdicts late, never wrong.
+    fn holds(&self, _store: &mut KeyedStore<Valuation, Self::State>, _tuple: &Valuation, _tp: usize, _obs: &mut ObservationSequence) -> Option<bool> {
+        None
     }
 }
 
@@ -339,16 +341,15 @@ pub(crate) trait Sink {
     /// A fact of the input the sink asks with (`TemporalOp::on_probe`), at
     /// the time points of `ranges`.
     fn put_probe(&mut self, _tuple: Valuation, _ranges: Vec<TransmissionRange>) {}
-    /// Before the release: the floor of the input the sink asks with, `None`
-    /// once it is closed.
-    fn bound_probe(&mut self, _floor: Option<usize>) {}
+    /// Before the release: the frontier of the input the sink asks with.
+    fn bound_probe(&mut self, _frontier: AntichainRef<'_, TDataTime>) {}
     /// Whether the sink asks the family where a tuple holds (`answer`).
     fn asks(&self) -> bool {
         false
     }
     /// After the release: the questions it let go, answered by `holds`
-    /// (`Family::holds`).
-    fn answer(&mut self, _stage: &mut OutputStage, _holds: &mut dyn FnMut(&Valuation, usize) -> bool) {}
+    /// (`Family::holds`), which gives `None` while it cannot tell.
+    fn answer(&mut self, _stage: &mut OutputStage, _holds: &mut dyn FnMut(&Valuation, usize) -> Option<bool>) {}
 }
 
 /// Where a tuple holds: stretches `[start, stop)`, a stop of `None` for one

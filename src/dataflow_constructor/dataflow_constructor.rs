@@ -49,6 +49,8 @@ use crate::operators::merged_operators::merged_relational_operators::merged_anti
 use crate::operators::merged_operators::merged_relational_operators::merged_join::MergedJoinOperator;
 use crate::operators::merged_operators::merged_relational_operators::merged_union::MergedUnionOperator;
 use crate::operators::non_temporal_shared_functions::{get_wanted_indices, split_keys};
+use crate::operators::framework::holding_probe::Keep;
+use crate::operators::merged_operators::merged_relational_operators::shared_types::OperatorTyp;
 use crate::operators::past_temporal::past_operators::PastOperators;
 use crate::operators::quantifiers::quantifier_operator::QuantifierOperators;
 use crate::operators::relational::relational_operators::RelationalOperators;
@@ -671,7 +673,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                 }
             }
             Join(e1, e2) => {
-                if let Some(out) = self.lazy_neg_since_join(&e1, &e2, &operands, &options, let_map) {
+                if let Some(out) = self.asked_join(&plan, &operands, &options, let_map) {
                     return self.memoized(plan, heads, out, cut, let_map);
                 }
                 // Per INPUT, not per side: either operand can carry the LETPAST
@@ -807,6 +809,9 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                 (sig, at, stream)
             }
             Antijoin(e1, e2) => {
+                if let Some(out) = self.asked_join(&plan, &operands, &options, let_map) {
+                    return self.memoized(plan, heads, out, cut, let_map);
+                }
                 // The set-shaped release gate is sound only when every producer
                 // on the negated side's stream is COVERING. Since the
                 // covering-stamp flip that is every subtree EXCEPT those
@@ -1278,6 +1283,11 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                 (new_sig, new_attrs, new_stream)
             }
             TemporalConnectiveAntiJoin(lhs_op, rhs_op, lhs, rhs) => {
+                // The fused form of `lhs AND NOT ONCE_I rhs` answers what the
+                // plain plan's node answers, by the same operator.
+                if let Some(out) = self.asked_join(&plan, &operands, &options, let_map) {
+                    return self.memoized(plan, heads, out, cut, let_map);
+                }
                 let (sig, at, lhs_stream) =
                     self.create_stream_from_evaluation_plan(*lhs, &operands[0], options.clone(), let_map);
                 let (sig1, at1, rhs_stream) =
@@ -1348,7 +1358,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
         options: &OperatorOptions,
         let_map: &mut HashMap<(String, usize), (Vec<SigType>, MonitorStream<'scope, TDataTime>)>,
     ) -> Option<InternalReturn<'scope, TDataTime>> {
-        if !options.lazy_neg_since() || options.get_is_in_let_past() || group_by.is_empty() {
+        if !options.asked_joins() || options.get_is_in_let_past() || group_by.is_empty() {
             return None;
         }
         let NegSince(alpha_plan, beta_plan, interval) = sub_f else {
@@ -1401,7 +1411,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
         options: &OperatorOptions,
         let_map: &mut HashMap<(String, usize), (Vec<SigType>, MonitorStream<'scope, TDataTime>)>,
     ) -> Option<InternalReturn<'scope, TDataTime>> {
-        if !options.lazy_neg_since() || options.get_is_in_let_past() || options.tp_eq_ts() || group_by.is_empty() {
+        if !options.asked_joins() || options.get_is_in_let_past() || options.tp_eq_ts() || group_by.is_empty() {
             return None;
         }
         let NegUntil(alpha_plan, beta_plan, interval) = sub_f else {
@@ -1437,77 +1447,112 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
         Some((sig, attrs, stream))
     }
 
-    /// `B AND ((NOT A) SINCE_I C)`, in either order, as NOT SINCE's family asked
-    /// by B's facts (`PastOperators::neg_since_join`): B free of
-    /// temporal operators and LET-bound predicates, C's variables among B's
-    /// and A's among C's, outside LETPAST definitions (so never on a cycle).
-    /// Signature and attribute order are the join's. None when the shape does
-    /// not apply; the streams built for the check are memoized, so the plain
-    /// join reuses them.
-    fn lazy_neg_since_join(
+    /// A join or an anti-join of an operand free of temporal operators (the
+    /// asker) with a past formula, as the past formula's family asked by the
+    /// asker's facts at their own time points (`asked_shape`):
+    /// `B AND ((NOT A) SINCE_I C)` in either order (`neg_since_join`), and
+    /// `A AND NOT ONCE_I B`, also fused under `--merged-connectives`
+    /// (`once_join`). Outside LETPAST definitions (so never on a cycle), the
+    /// asker free of LET-bound predicates, the asked formula's variables
+    /// among the asker's (and A's among C's). A bounded ONCE erodes only over
+    /// a covering operand, the anti-join's own gate. Signature and attribute
+    /// order are the join's, the anti-join's the asker's. None when the shape
+    /// does not apply; the streams built for the check are memoized, so the
+    /// plain plan reuses them.
+    fn asked_join(
         &mut self,
-        e1: &Expr,
-        e2: &Expr,
+        plan: &Expr,
         operands: &[LetPastHeads],
         options: &OperatorOptions,
         let_map: &mut HashMap<(String, usize), (Vec<SigType>, MonitorStream<'scope, TDataTime>)>,
     ) -> Option<InternalReturn<'scope, TDataTime>> {
-        if !options.lazy_neg_since() || options.get_is_in_let_past() {
+        if !options.asked_joins() || options.get_is_in_let_past() {
             return None;
         }
-        let (b_plan, alpha_plan, beta_plan, interval, b_first) = lazy_neg_since_shape(e1, e2)?;
-        if mentions_let_bound_fact(b_plan, let_map) {
+        let AskedShape { asker, asker_first, asked, keep } = asked_shape(plan)?;
+        if mentions_let_bound_fact(asker, let_map) {
             return None;
         }
-        let (b_heads, neg_since, neg_since_heads) = if b_first {
-            (&operands[0], e2, &operands[1])
-        } else {
-            (&operands[1], e1, &operands[0])
+        // The asker's settled set is read per stretch: it is covering, as
+        // every subtree free of temporal operators and LET-bound predicates.
+        #[cfg(any(test, debug_assertions, feature = "checks"))]
+        {
+            let cm = &self.covering_map;
+            assert!(subtree_is_covering(asker, &|n, a| cm.get(&(n.to_string(), a)).copied()), "an asker that is not covering: {asker:?}");
+        }
+        let (asker_heads, asked_heads) = if asker_first { (&operands[0], &operands[1]) } else { (&operands[1], &operands[0]) };
+        // The asked formula's operands: those of the asked node, or, in the
+        // fused node, the node's own second operand.
+        let asked_operands = match plan {
+            TemporalConnectiveAntiJoin(..) => vec![asked_heads.clone()],
+            Join(e1, e2) | Antijoin(e1, e2) => asked_heads.of_operands(if asker_first { e2 } else { e1 }),
+            _ => unreachable!("asked_shape reads joins and anti-joins only"),
         };
-        let neg_since_operands = neg_since_heads.of_operands(neg_since);
-        let (b_sig, b_attrs, b_stream) =
-            self.create_stream_from_evaluation_plan(b_plan.clone(), b_heads, options.clone(), let_map);
-        let (_, alpha_attrs, alpha_stream) = self.create_stream_from_evaluation_plan(
-            alpha_plan.clone(),
-            &neg_since_operands[0],
-            options.clone(),
-            let_map,
-        );
-        let (beta_sig, beta_attrs, beta_stream) = self.create_stream_from_evaluation_plan(
-            beta_plan.clone(),
-            &neg_since_operands[1],
-            options.clone(),
-            let_map,
-        );
+        let (asker_sig, asker_attrs, asker_stream) =
+            self.create_stream_from_evaluation_plan(asker.clone(), asker_heads, options.clone(), let_map);
         let among = |inner: &Vec<String>, outer: &Vec<String>| inner.iter().all(|v| outer.contains(v));
-        if !among(&beta_attrs, &b_attrs) || !among(&alpha_attrs, &beta_attrs) {
-            return None;
+        match asked {
+            AskedPast::NegSince { alpha, beta, interval } => {
+                let (_, alpha_attrs, alpha_stream) =
+                    self.create_stream_from_evaluation_plan(alpha.clone(), &asked_operands[0], options.clone(), let_map);
+                let (beta_sig, beta_attrs, beta_stream) =
+                    self.create_stream_from_evaluation_plan(beta.clone(), &asked_operands[1], options.clone(), let_map);
+                if !among(&beta_attrs, &asker_attrs) || !among(&alpha_attrs, &beta_attrs) {
+                    return None;
+                }
+                let ((at, sig), (at1, sig1)) = if asker_first {
+                    ((asker_attrs.clone(), asker_sig), (beta_attrs.clone(), beta_sig))
+                } else {
+                    ((beta_attrs.clone(), beta_sig), (asker_attrs.clone(), asker_sig))
+                };
+                let out_sig = merge_signature(at.clone(), sig, at1.clone(), sig1);
+                let out_attrs = merge_variables_string(at, at1);
+                // tp = ts: the window is arithmetic. It measures between B's time
+                // point (the question) and C's (the witness), and both are time
+                // points of the trace, whose timestamp is its number: B holds only
+                // where facts are, and no C holds below the trace's start (TRUE and
+                // `x = c` hold from there on, see `range_leaf`; an operator that
+                // puts verdicts before its operand holds them back below it, see
+                // `operators::start_rule`).
+                let stream = alpha_stream.neg_since_join(
+                    beta_stream,
+                    asker_stream,
+                    self.broadcast_time_stream(),
+                    &alpha_attrs,
+                    &beta_attrs,
+                    &asker_attrs,
+                    &out_attrs,
+                    interval,
+                    options.clone(),
+                );
+                Some((out_sig, out_attrs, stream))
+            }
+            AskedPast::Once { beta, interval } => {
+                let (_, beta_attrs, beta_stream) =
+                    self.create_stream_from_evaluation_plan(beta.clone(), &asked_operands[0], options.clone(), let_map);
+                if !among(&beta_attrs, &asker_attrs) {
+                    return None;
+                }
+                // The anti-join's gate: a bounded ONCE erodes only over an
+                // operand whose stamps cover their payloads.
+                let mut once_options = options.clone();
+                let cm = &self.covering_map;
+                once_options.set_rhs_is_covering(subtree_is_covering(beta, &|n, a| cm.get(&(n.to_string(), a)).copied()));
+                // tp = ts: the window is arithmetic, as for the NOT SINCE join
+                // above: the question is a fact's time point.
+                let stream = beta_stream.once_join(
+                    asker_stream,
+                    self.broadcast_time_stream(),
+                    &beta_attrs,
+                    &asker_attrs,
+                    &asker_attrs,
+                    interval,
+                    keep,
+                    once_options,
+                );
+                Some((asker_sig, asker_attrs, stream))
+            }
         }
-        let ((at, sig), (at1, sig1)) = if b_first {
-            ((b_attrs.clone(), b_sig), (beta_attrs.clone(), beta_sig))
-        } else {
-            ((beta_attrs.clone(), beta_sig), (b_attrs.clone(), b_sig))
-        };
-        let out_sig = merge_signature(at.clone(), sig, at1.clone(), sig1);
-        let out_attrs = merge_variables_string(at, at1);
-        // tp = ts: the window is arithmetic. It measures between B's time point
-        // (the question) and C's (the witness), and both are time points of the
-        // trace, whose timestamp is its number: B holds only where facts are,
-        // and no C holds below the trace's start (TRUE and `x = c` hold from
-        // there on, see `range_leaf`; an operator that puts verdicts before its
-        // operand holds them back below it, see `operators::start_rule`).
-        let stream = alpha_stream.neg_since_join(
-            beta_stream,
-            b_stream,
-            self.broadcast_time_stream(),
-            &alpha_attrs,
-            &beta_attrs,
-            &b_attrs,
-            &out_attrs,
-            interval,
-            options.clone(),
-        );
-        Some((out_sig, out_attrs, stream))
     }
 
     fn stream_exists(&self, plan: Expr, heads: &LetPastHeads) -> bool {
@@ -1727,22 +1772,51 @@ fn reaches_window(e: &Expr) -> bool {
     }
 }
 
-/// The join of B with `(NOT A) SINCE_I C`, in either order, B free of temporal
-/// operators: (B, A, C, I, whether B is the left operand). The variables are
-/// checked when the streams are built (see DataflowConstructor::lazy_neg_since_join).
-pub(crate) fn lazy_neg_since_shape<'p>(
-    e1: &'p Expr,
-    e2: &'p Expr,
-) -> Option<(&'p Expr, &'p Expr, &'p Expr, TimeInterval, bool)> {
-    match (e1, e2) {
-        (b, NegSince(alpha, beta, interval)) if is_non_temporal(b) => {
-            Some((b, alpha, beta, *interval, true))
+/// The shape of a join or an anti-join that a past formula's family answers,
+/// asked by the other operand's facts (`DataflowConstructor::asked_join`).
+pub(crate) struct AskedShape<'p> {
+    /// The operand whose facts ask: free of temporal operators.
+    pub asker: &'p Expr,
+    /// Whether the asker is the left operand (the join's attribute order).
+    pub asker_first: bool,
+    pub asked: AskedPast<'p>,
+    /// What the join keeps of the asker's facts.
+    pub keep: Keep,
+}
+
+/// The past formula an asked join asks.
+pub(crate) enum AskedPast<'p> {
+    /// `(NOT alpha) SINCE_interval beta`.
+    NegSince { alpha: &'p Expr, beta: &'p Expr, interval: TimeInterval },
+    /// `ONCE_interval beta`.
+    Once { beta: &'p Expr, interval: TimeInterval },
+}
+
+/// The asked joins (`AskedShape`): `B AND ((NOT A) SINCE_I C)` in either order,
+/// `A AND NOT ONCE_I B`, and its fused form under `--merged-connectives`, the
+/// asker free of temporal operators. The variables are checked when the
+/// streams are built (`DataflowConstructor::asked_join`).
+pub(crate) fn asked_shape(plan: &Expr) -> Option<AskedShape<'_>> {
+    let (asker, asker_first, asked, keep) = match plan {
+        Join(l, r) => {
+            let (b, asker_first, other) = match (l.as_ref(), r.as_ref()) {
+                (b, other @ NegSince(..)) if is_non_temporal(b) => (b, true, other),
+                (other @ NegSince(..), b) if is_non_temporal(b) => (b, false, other),
+                _ => return None,
+            };
+            let NegSince(alpha, beta, interval) = other else { unreachable!("matched above") };
+            (b, asker_first, AskedPast::NegSince { alpha, beta, interval: *interval }, Keep::Holding)
         }
-        (NegSince(alpha, beta, interval), b) if is_non_temporal(b) => {
-            Some((b, alpha, beta, *interval, false))
+        Antijoin(a, other) if is_non_temporal(a) => {
+            let Once(beta, interval) = other.as_ref() else { return None };
+            (a.as_ref(), true, AskedPast::Once { beta, interval: *interval }, Keep::NotHolding)
         }
-        _ => None,
-    }
+        TemporalConnectiveAntiJoin(OperatorTyp::BaseOp, OperatorTyp::PastOp(interval), a, beta) if is_non_temporal(a) => {
+            (a.as_ref(), true, AskedPast::Once { beta, interval: *interval }, Keep::NotHolding)
+        }
+        _ => return None,
+    };
+    Some(AskedShape { asker, asker_first, asked, keep })
 }
 
 /// Whether every verdict of `plan` is at the time point of the facts it rests

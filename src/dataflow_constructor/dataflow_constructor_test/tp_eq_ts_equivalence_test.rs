@@ -143,7 +143,7 @@ mod tests {
                     let ((input, input_cap), stream) = scope.new_unordered_input::<Formula>();
                     let mut options = default_options();
                     options.set_tp_eq_ts(tp_eq_ts);
-                    options.set_lazy_neg_since(!eager_neg_since);
+                    options.set_asked_joins(!eager_neg_since);
                     let (_attrs, output) =
                         create_dataflow::<TDataTime>(parse_formula(&policy_owned), stream, time_stream, options);
                     let (probe, output) = output.probe();

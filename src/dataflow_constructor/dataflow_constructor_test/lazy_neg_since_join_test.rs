@@ -1,4 +1,4 @@
-//! The lazy negated SINCE join (operators::past_temporal::lazy_neg_since_join)
+//! The lazy negated SINCE join (`PastOperators::neg_since_join`)
 //! must answer `B AND ((NOT A) SINCE_I C)` exactly as the negated SINCE joined
 //! with B: on random traces (repeated timestamps, gaps), under every feed order,
 //! watermarked or settled time point by time point, with timestamps that come
@@ -7,12 +7,10 @@
 //! included.
 #[cfg(test)]
 mod tests {
-    use super::super::neg_since_harness::{run, trace, Feed, Late, Round, Verdicts};
-    use crate::dataflow_constructor::dataflow_constructor::lazy_neg_since_shape;
-    use crate::dataflow_constructor::evaluation_plan_generator::Expr::{self, *};
-    use crate::dataflow_constructor::evaluation_plan_generator::{
-        generate_evaluation_plan, optimize_evaluation_plan,
+    use super::super::neg_since_harness::{
+        asked_join_keeps_every_verdict_of_the_plain_plan, has_asked_shape, tp_eq_ts_keeps_the_verdicts_of, Asked,
     };
+    use crate::dataflow_constructor::evaluation_plan_generator::{generate_evaluation_plan, optimize_evaluation_plan};
     use crate::parse_formula;
 
     /// Bounded and unbounded windows with a = 0 and a > 0, either operand
@@ -39,92 +37,11 @@ mod tests {
         "B(x0,x1) AND ((NOT A(x0)) SINCE [0,3] (C(x0) AND NOT A(x0)))",
     ];
 
-    fn has_lazy_shape(plan: &Expr) -> bool {
-        let here = matches!(plan, Join(l, r) if lazy_neg_since_shape(l, r).is_some());
-        here || match plan {
-            Join(l, r) | UnionJoin(l, r) | Antijoin(l, r) | Since(l, r, _) | NegSince(l, r, _) => {
-                has_lazy_shape(l) || has_lazy_shape(r)
-            }
-            Once(e, _) | Eventually(e, _) | Not(e) | Project(_, e) | Aggregation(_, _, _, _, e) => {
-                has_lazy_shape(e)
-            }
-            _ => false,
-        }
-    }
-
     #[test]
     fn every_formula_takes_the_lazy_join() {
         for policy in FORMULAS {
             let plan = optimize_evaluation_plan(generate_evaluation_plan(&parse_formula(policy)));
-            assert!(has_lazy_shape(&plan), "`{policy}` is not routed to the lazy join: {plan:?}");
-        }
-    }
-
-    fn check(policy: &str, nonempty: &mut usize) {
-        for seed in 1..=3u64 {
-            for ts_is_tp in [false, true] {
-                let rounds = trace(seed, ts_is_tp);
-                let reference = run(policy, &rounds, 1, Feed::Together, false, false);
-                *nonempty += !reference.is_empty() as usize;
-                for workers in [1, 2] {
-                    for feed in [
-                        Feed::Together,
-                        Feed::DataThenTime,
-                        Feed::DataLeads,
-                        Feed::Shuffled(seed * 7),
-                        Feed::Elapsed(seed * 11),
-                    ] {
-                        let mut modes = vec![false];
-                        if ts_is_tp {
-                            modes.push(true);
-                        }
-                        for flag in modes {
-                            let lazy = run(policy, &rounds, workers, feed, true, flag);
-                            assert_eq!(
-                                reference, lazy,
-                                "`{policy}`, seed {seed}, ts = tp {ts_is_tp}, --tp-eq-ts {flag}, \
-                                 {workers} worker(s), {feed:?}: lazy misses {:?}, adds {:?}",
-                                reference.difference(&lazy).collect::<Vec<_>>(),
-                                lazy.difference(&reference).collect::<Vec<_>>()
-                            );
-                        }
-                    }
-                }
-                if !ts_is_tp {
-                    check_late_timestamps(policy, &rounds, seed, &reference);
-                }
-            }
-        }
-    }
-
-    /// Time points whose timestamps come late (their facts in place, their
-    /// timestamps after the time points above them), in order, with the
-    /// time points delayed, and settled time point by time point in a random
-    /// order, where the time points above a late one settle while it waits:
-    /// the lazy join and the plain plan, at one worker and at two, give what
-    /// the plain plan gives in order at one worker. While such a time point
-    /// waits for its timestamp, a bounded window there is answered only once
-    /// no nearer timestamp after it can still come.
-    fn check_late_timestamps(policy: &str, rounds: &[Round], seed: u64, reference: &Verdicts) {
-        let late = Late::Drawn(seed);
-        for feed in [
-            Feed::LateTimestamps(late),
-            Feed::LateTimestampsShuffled(late, seed * 7),
-            Feed::LateTimestampsShuffled(late, seed * 13),
-            Feed::LateTimestampsElapsed(late, seed * 11),
-        ] {
-            for workers in [1, 2] {
-                for lazy in [false, true] {
-                    let got = run(policy, rounds, workers, feed, lazy, false);
-                    assert_eq!(
-                        reference,
-                        &got,
-                        "`{policy}`, seed {seed}, {workers} worker(s), {feed:?}, lazy {lazy}: misses {:?}, adds {:?}",
-                        reference.difference(&got).collect::<Vec<_>>(),
-                        got.difference(reference).collect::<Vec<_>>()
-                    );
-                }
-            }
+            assert!(has_asked_shape(&plan, Asked::NegSince), "`{policy}` is not routed to the lazy join: {plan:?}");
         }
     }
 
@@ -132,7 +49,7 @@ mod tests {
     fn lazy_join_keeps_every_verdict_of_the_plain_plan() {
         let mut nonempty = 0;
         for policy in FORMULAS {
-            check(policy, &mut nonempty);
+            asked_join_keeps_every_verdict_of_the_plain_plan(policy, &mut nonempty, true);
         }
         // Not vacuous: most references hold verdicts.
         assert!(nonempty > FORMULAS.len() * 4, "only {nonempty} references had verdicts");
@@ -170,31 +87,8 @@ mod tests {
         let mut nonempty = 0;
         for policy in GAP_FORMULAS {
             let plan = optimize_evaluation_plan(generate_evaluation_plan(&parse_formula(policy)));
-            assert!(has_lazy_shape(&plan), "`{policy}` is not routed to the lazy join: {plan:?}");
-            for seed in 1..=4u64 {
-                let rounds = trace(seed, true);
-                assert!(rounds.iter().any(|(_, _, facts)| facts.is_empty()), "seed {seed}: no empty time point");
-                let lazy = run(policy, &rounds, 1, Feed::Together, true, false);
-                nonempty += !lazy.is_empty() as usize;
-                let plain = run(policy, &rounds, 1, Feed::Together, false, false);
-                assert_eq!(
-                    plain, lazy,
-                    "`{policy}`, seed {seed}: lazy misses {:?}, adds {:?}",
-                    plain.difference(&lazy).collect::<Vec<_>>(),
-                    lazy.difference(&plain).collect::<Vec<_>>()
-                );
-                for workers in [1, 2] {
-                    for feed in [Feed::Together, Feed::Shuffled(seed * 5), Feed::Elapsed(seed * 3)] {
-                        let eq = run(policy, &rounds, workers, feed, true, true);
-                        assert_eq!(
-                            lazy, eq,
-                            "`{policy}`, seed {seed}, {workers} worker(s), {feed:?}: --tp-eq-ts misses {:?}, adds {:?}",
-                            lazy.difference(&eq).collect::<Vec<_>>(),
-                            eq.difference(&lazy).collect::<Vec<_>>()
-                        );
-                    }
-                }
-            }
+            assert!(has_asked_shape(&plan, Asked::NegSince), "`{policy}` is not routed to the lazy join: {plan:?}");
+            nonempty += tp_eq_ts_keeps_the_verdicts_of(policy);
         }
         assert!(nonempty > GAP_FORMULAS.len() * 3, "only {nonempty} references had verdicts");
     }

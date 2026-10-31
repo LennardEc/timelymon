@@ -110,6 +110,14 @@ pub trait OverlapFreeSequencesPast: Banded {
     /// of it shows.
     #[cfg(any(test, debug_assertions, feature = "checks"))]
     fn check_waiting(&self, _key: &crate::types::Valuation, _obs_seq: &mut ObservationSequence) {}
+    /// For a ONCE a sink asks (`AskedBetas`): whether ONCE holds at `tp` off
+    /// the betas the key keeps, read off timestamps the observation sequence
+    /// holds exactly; `None` while one it reads is not known. The records
+    /// that keep runs are never asked and answer `None`: never an answer
+    /// they cannot give.
+    fn holds_at(&mut self, _tp: usize, _obs_seq: &mut ObservationSequence) -> Option<bool> {
+        None
+    }
 }
 
 unbanded!(PrevSatisfactionsGeneral, BetaSatisfaction0Inf);

@@ -35,10 +35,12 @@
 //!   finish_by_ts(hi(k - 1) + b)]`, future `[start_by_ts(lo(k + 1) - b),
 //!   finish_by_ts(hi(k) + b)]`.
 //! - A parked beta at j has emitted nothing: `[j, finish_by_ts(hi(j) + b)]`.
-//! - A pending output at i (an aggregate's release, a lazy join's probe):
-//!   past `[start_by_ts(lo(i) - b), finish_by_tp(i)]`, future
+//! - A pending output at i (an aggregate's release, an asked join's
+//!   question): past `[start_by_ts(lo(i) - b), finish_by_tp(i)]`, future
 //!   `[start_by_tp(i), finish_by_ts(hi(i) + b)]`: the end at i itself needs
-//!   i's timestamp fixed by dates.
+//!   i's timestamp fixed by dates. Both sinks decide when such an output is
+//!   final by one rule (`framework::FinalRule`); a family asked by a sink
+//!   counts as settled only what the sink released (`TemporalOp::visit`).
 //! - Breakers only shrink a window, and only SETTLED ones: an alpha hole of
 //!   the key for SINCE and UNTIL, an alpha presence for NOT SINCE and NOT
 //!   UNTIL. A trimmed position is not a hole. A window narrower than these

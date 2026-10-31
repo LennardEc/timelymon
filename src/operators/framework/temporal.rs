@@ -237,9 +237,7 @@ impl<F: Family, K: Sink, P: Progress> TemporalOp<F, K, P> {
 
     /// Before `end_activation`: the frontier of the input the sink asks with.
     pub(crate) fn probe_frontier(&mut self, frontier: AntichainRef<'_, TDataTime>) {
-        let mut view = SettledView::new();
-        view.reread([frontier]);
-        self.sink.bound_probe(view.floor());
+        self.sink.bound_probe(frontier);
     }
 
     /// The end of an activation: the keys the frontiers reach, what the sink
@@ -337,9 +335,19 @@ impl<F: Family, K: Sink, P: Progress> TemporalOp<F, K, P> {
 
     /// The due visit: the keys whose due window the settled set covers; the
     /// agenda follows each visited key's slot. The verdicts a visit converts
-    /// are staged.
+    /// are staged. A family whose sink asks keeps what a question can still
+    /// read: its due windows count as settled only what the sink released
+    /// (`Sink::released`, which never decreases), so a key goes only once
+    /// every question that can read it is answered.
     fn visit(&mut self) {
-        let converted = self.due.clean(&self.view, &mut self.store, &mut self.obs);
+        let capped;
+        let view = if self.sink.asks() {
+            capped = self.view.live_from(self.sink.released());
+            &capped
+        } else {
+            &self.view
+        };
+        let converted = self.due.clean(view, &mut self.store, &mut self.obs);
         let TemporalOp { obs, due, clocks, ports, sink, stage, .. } = self;
         Cx::new(obs, due, clocks, ports, sink, stage).put_all(converted);
     }

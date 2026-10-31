@@ -200,12 +200,18 @@ fn cases() -> Vec<Case> {
             input: Input::File(repo("data/Regression/letpast_cov.csv")),
             extra: &[],
         },
+        // The plain plan of ONCE and the anti-join, which both binaries
+        // build under the switch's old name: by default this binary asks
+        // ONCE's family at A's time points instead, whose SETTLED lines
+        // follow a prefix (tp 0 stays live to the end here), not the
+        // baseline's owed hulls. tests/once_anti_join_plans.rs compares the
+        // plans.
         Case {
             name: "anti-once pf_straggler (ELAPSED)",
             formula: "A(x0,x1) AND NOT (ONCE [0,3] B(x0,x1))".into(),
             sig: Some(repo("data/Regression/pf_straggler.sig")),
             input: Input::File(repo("data/Regression/pf_straggler.csv")),
-            extra: &[],
+            extra: &["--eager-neg-since"],
         },
         Case {
             name: "lazy neg-since soak_flake_168 (ELAPSED without facts)",

@@ -28,7 +28,7 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use crate::dataflow_constructor::dataflow_constructor::lazy_neg_since_shape;
+use crate::dataflow_constructor::dataflow_constructor::{asked_shape, AskedPast, AskedShape};
 use crate::dataflow_constructor::evaluation_plan_generator::{
     optimize_evaluation_plan, route_merged, variable_ordering, Expr,
 };
@@ -60,6 +60,7 @@ pub enum Builder {
     SinceAggLetPast,
     NegSince,
     LazyNegSinceJoin,
+    OnceJoin,
     NegSinceAgg,
     NegUntilAgg,
     UntilFinite,
@@ -95,6 +96,7 @@ impl Builder {
         Builder::SinceAggLetPast,
         Builder::NegSince,
         Builder::LazyNegSinceJoin,
+        Builder::OnceJoin,
         Builder::NegSinceAgg,
         Builder::NegUntilAgg,
         Builder::UntilFinite,
@@ -130,6 +132,7 @@ impl Builder {
             Builder::SinceAggLetPast => "since_agg_let_past",
             Builder::NegSince => "neg_since",
             Builder::LazyNegSinceJoin => "lazy_neg_since_join",
+            Builder::OnceJoin => "once_join",
             Builder::NegSinceAgg => "neg_since_agg",
             Builder::NegUntilAgg => "neg_until_agg",
             Builder::UntilFinite => "until_finite",
@@ -236,6 +239,7 @@ const PLAIN: &[MonitorFlags] = &[PLAIN_FLAGS];
 const WIKIMEDIA_FLAGS: &[MonitorFlags] = &[PLAIN_FLAGS, MonitorFlags { tp_eq_ts: true, ..PLAIN_FLAGS }];
 const EAGER: &[MonitorFlags] = &[MonitorFlags { eager_neg_since: true, ..PLAIN_FLAGS }];
 const MERGED: &[MonitorFlags] = &[MonitorFlags { merged_connectives: true, ..PLAIN_FLAGS }];
+const PLAIN_AND_MERGED: &[MonitorFlags] = &[PLAIN_FLAGS, MonitorFlags { merged_connectives: true, ..PLAIN_FLAGS }];
 /// verify's historical delay model.
 const NORMAL: DelayModel = DelayModel::Normal { mean: 2.0, std: 5.0 };
 /// The Nokia disorder (disorder.py).
@@ -316,14 +320,33 @@ use Builder::*;
 pub const MATRIX: &[MatrixEntry] = &[
     // ONCE, finite
     repo("once-1", &[OnceFinite, Join], "(ONCE [1,4] A(x0,x1)) AND B(x0,x1)", S, T11, "tests/tp_eq_ts_binary.rs:23"),
-    repo(
-        "once-2",
-        &[OnceFinite, AntiJoin],
-        "A(x0,x1) AND NOT (ONCE [0,3] B(x0,x1))",
-        LogRef::Repo("data/Regression/pf_straggler.sig"),
-        LogRef::Repo("data/Regression/pf_straggler.csv"),
-        "tests/tp_eq_ts_binary.rs:24; DECISIONS.md:24-26 (KI3)",
-    ),
+    // An anti-join with ONCE whose left operand is free of temporal operators
+    // is ONCE's family asked by its facts (`once_join`), also fused;
+    // once-2-eager keeps the plain plan verified.
+    MatrixEntry {
+        flag_sets: PLAIN_AND_MERGED,
+        ..repo(
+            "once-2",
+            &[OnceJoin],
+            "A(x0,x1) AND NOT (ONCE [0,3] B(x0,x1))",
+            LogRef::Repo("data/Regression/pf_straggler.sig"),
+            LogRef::Repo("data/Regression/pf_straggler.csv"),
+            "tests/tp_eq_ts_binary.rs:24; DECISIONS.md:24-26 (KI3)",
+        )
+    },
+    MatrixEntry {
+        flag_sets: EAGER,
+        ..repo(
+            "once-2-eager",
+            &[OnceFinite, AntiJoin],
+            "A(x0,x1) AND NOT (ONCE [0,3] B(x0,x1))",
+            LogRef::Repo("data/Regression/pf_straggler.sig"),
+            LogRef::Repo("data/Regression/pf_straggler.csv"),
+            "tests/tp_eq_ts_binary.rs:24; DECISIONS.md:24-26 (KI3)",
+        )
+    },
+    repo("oj-1", &[OnceJoin], "A(x0,x1) AND NOT (ONCE [1,3] B(x0,x1))", S, T11, "tp_eq_ts_equivalence_test.rs:873"),
+    repo("oj-2", &[OnceJoin, EventuallyFinite], "A(x0,x1) AND NOT (ONCE [0,3] (EVENTUALLY [2,5] B(x0,x1)))", S, T11, "tests/tp_eq_ts_binary.rs:42"),
     repo("once-3", &[OnceFinite, Join], "B(x0,x1) AND ONCE [1,3] (ONCE [0,20] A(x0,x1))", S, T11, "tests/tp_eq_ts_binary.rs:41"),
     wikimedia("wm-R1", &[OnceFinite, Join, Projection], WM_R1, RC_1M, RC_LINES, "measure.sh (R1)"),
     wikimedia("wm-R2", &[OnceFinite, Join], WM_R2, RC_1M, RC_LINES, "measure.sh (R2)"),
@@ -479,8 +502,10 @@ pub const MATRIX: &[MatrixEntry] = &[
         unbounded_as: Some("auto"),
         ..repo("anti-5", &[AntiJoin, NegUntil], "A(x0,x1) AND NOT ((NOT B(x0,x1)) UNTIL [1,*) A(x0,x1))", S, T11, "tests/neg_until_unbounded_window.rs:74")
     },
-    nokia("nk-N7", &[AntiJoin, OnceFinite, Projection], NOKIA_N7),
-    nokia("nk-N8", &[AntiJoin, OnceFinite, Projection], NOKIA_N8),
+    // The plain plan of the runs of record: their anti-join with ONCE may
+    // take the asked join by default, which is not measured on them yet.
+    MatrixEntry { flag_sets: EAGER, ..nokia("nk-N7", &[AntiJoin, OnceFinite, Projection], NOKIA_N7) },
+    MatrixEntry { flag_sets: EAGER, ..nokia("nk-N8", &[AntiJoin, OnceFinite, Projection], NOKIA_N8) },
     repo("union-1", &[Union, OnceFinite], "(ONCE[0,5] A(x0,x1)) OR B(x0,x1)", S, T11, "regression_replays.sh:300"),
     repo("union-2", &[Union, OnceFinite, EventuallyFinite, Join], "B(x0,x1) AND ((ONCE [0,2] A(x0,x1)) OR (EVENTUALLY [1,2] A(x0,x1)))", S, T11, "tp_eq_ts_equivalence_test.rs:254"),
     repo("proj-1", &[Projection, AntiJoin], "EXISTS x0. EXISTS x1. (A(x0,x1) AND NOT B(x0,x1))", S, T11, "tests/relational_island_claims.rs:208"),
@@ -581,9 +606,9 @@ impl MatrixEntry {
 
 /// The builders a routed evaluation plan uses under `flags`, read off the
 /// plan: finite vs unbounded from the interval; `*LetPast` for a node inside
-/// a LETPAST definition; a lazy negated SINCE join for a join of the shape
-/// `lazy_neg_since_shape` accepts (when the flags keep it lazy and it is not
-/// inside a LETPAST definition); the aggregation over a negated SINCE or
+/// a LETPAST definition; a lazy negated SINCE join or an asked ONCE join for
+/// a node of the shape `asked_shape` accepts (when the flags keep the asked
+/// joins and it is not inside a LETPAST definition); the aggregation over a negated SINCE or
 /// UNTIL, for a grouped aggregation directly over one whose C binds A's
 /// variables, the term and the group (lazy, without `--tp-eq-ts`, outside
 /// LETPAST definitions); a cross product for a join whose operands share no free
@@ -606,6 +631,24 @@ pub fn plan_builders(plan: &Expr, flags: &MonitorFlags) -> BTreeSet<Builder> {
                     }
                     return;
                 }
+            }
+        }
+        if lazy && !in_let_past {
+            if let Some(AskedShape { asker, asked, .. }) = asked_shape(e) {
+                let children = match asked {
+                    AskedPast::NegSince { alpha, beta, .. } => {
+                        out.insert(LazyNegSinceJoin);
+                        vec![asker, alpha, beta]
+                    }
+                    AskedPast::Once { beta, .. } => {
+                        out.insert(OnceJoin);
+                        vec![asker, beta]
+                    }
+                };
+                for child in children {
+                    walk(child, lazy, tp_eq_ts, in_let_past, out);
+                }
+                return;
             }
         }
         let mut add = |plain: Builder, let_past: Builder| {
@@ -645,15 +688,6 @@ pub fn plan_builders(plan: &Expr, flags: &MonitorFlags) -> BTreeSet<Builder> {
                 add(MergedConnective, MergedConnective)
             }
             Expr::Join(a, b) => {
-                if lazy && !in_let_past {
-                    if let Some((b_plan, alpha, beta, _, _)) = lazy_neg_since_shape(a, b) {
-                        out.insert(LazyNegSinceJoin);
-                        for child in [b_plan, alpha, beta] {
-                            walk(child, lazy, tp_eq_ts, in_let_past, out);
-                        }
-                        return;
-                    }
-                }
                 let left: BTreeSet<String> = variable_ordering(*a.clone()).into_iter().collect();
                 let right: BTreeSet<String> = variable_ordering(*b.clone()).into_iter().collect();
                 if left.is_disjoint(&right) {

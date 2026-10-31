@@ -94,7 +94,7 @@ use crate::types::TDataTime;
 /// after the last time point dated below it. The time points below the pruned
 /// history are settled for good on every input and no stored run reaches into
 /// them (`PastHistoryCut`), so the first one kept stands in for them.
-fn first_carrying(obs_seq: &mut ObservationSequence, ts: usize) -> usize {
+pub(crate) fn first_carrying(obs_seq: &mut ObservationSequence, ts: usize) -> usize {
     let kept = match obs_seq.interval_at(0) {
         InfinityIntervals::Literal(t, _)
         | InfinityIntervals::Interval(t, _, _, _)

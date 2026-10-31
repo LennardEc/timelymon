@@ -22,7 +22,7 @@ use crate::core::high_water::{DataInputs, HighWater};
 use crate::core::projection::{OutOfRange, Projection};
 use crate::core::run::Run;
 use crate::progress::frontiers::{Frontiers, InputSet, Port};
-use crate::operators::framework::{Aggregate, AggregateWindow, DatedOrder, EndPath, Entitlement, Eos, EosGate, FromStart, FutureProgress, HeldProgress, HeldRead, HoldingAggregate, RuleFloorProgress, SweepMode, TailProgress, TemporalOp, TimePath, Verdicts, VisitOrder, WalkRule};
+use crate::operators::framework::{Aggregate, PendingWindow, DatedOrder, EndPath, Entitlement, Eos, EosGate, FromStart, FutureProgress, HeldProgress, HeldRead, HoldingAggregate, RuleFloorProgress, SweepMode, TailProgress, TemporalOp, TimePath, Verdicts, VisitOrder, WalkRule};
 use crate::operators::future_temporal::until_family::Until;
 use crate::operators::future_temporal::eventually_family::Eventually;
 use crate::operators::future_temporal::not_until_family::NotUntil;
@@ -249,7 +249,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                 let due = family.due();
                 // DUAL EROSION: over a settled stretch [s, e] a parked position
                 // is final when its whole window lies at or below e.
-                let window = if bounded { AggregateWindow::Future { b: interval.get_raw_end() } } else { AggregateWindow::Unbounded };
+                let window = if bounded { PendingWindow::Future { b: interval.get_raw_end() } } else { PendingWindow::Unbounded };
                 let sink = Aggregate::new(agg_f, group_key, term_index, window, false, None);
                 // A bounded window: the owed set is the complement of what the
                 // erosion released, so the floor passes a position only in the
@@ -564,7 +564,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         let output_stream = self.future_binary_frontier(time_stream, Pipeline, Pipeline, "Eventually Aggregation", move |capability, _info| {
             let family = Eventually::aggregating(interval);
             let due = family.due();
-            let window = if bounded { AggregateWindow::Future { b: interval.get_raw_end() } } else { AggregateWindow::Unbounded };
+            let window = if bounded { PendingWindow::Future { b: interval.get_raw_end() } } else { PendingWindow::Unbounded };
             let sink = Aggregate::new(agg_f, group_key, term_index, window, false, Some(StartRule::new()));
             // A bounded window: the rule floor over the settled stretches, eos
             // from the time input. It is published after the release, the

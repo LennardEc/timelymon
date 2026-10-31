@@ -21,6 +21,7 @@
 
 pub(crate) mod aggregate;
 pub(crate) mod family;
+pub(crate) mod final_rule;
 pub(crate) mod holding_aggregate;
 pub(crate) mod holding_probe;
 #[cfg(test)]
@@ -29,7 +30,8 @@ pub(crate) mod progress;
 pub(crate) mod temporal;
 
 pub(crate) use family::{Clocks, Cx, DueVisits, Emitted, Family, FromStart, Sink, Verdicts};
-pub(crate) use aggregate::{Aggregate, AggregateWindow};
+pub(crate) use aggregate::Aggregate;
+pub(crate) use final_rule::{Erosion, PendingWindow};
 pub(crate) use holding_aggregate::HoldingAggregate;
 pub(crate) use holding_probe::HoldingProbe;
 pub(crate) use progress::{

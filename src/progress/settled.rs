@@ -339,6 +339,15 @@ impl TimedView {
     pub fn reread(&mut self, fr: Frontiers<'_>, data: InputSet) {
         self.0.reread(fr.select(InputSet::TIME.union(data)));
     }
+
+    /// The view with everything from `bound` on live as well: what it
+    /// settles below `bound` alone.
+    pub fn live_from(&self, bound: usize) -> TimedView {
+        let mut open = SettledView::new();
+        open.elements.push(Run { lo: bound, hi: usize::MAX });
+        open.settle();
+        TimedView(SettledView::union(&[&self.0, &open]))
+    }
 }
 
 #[cfg(test)]

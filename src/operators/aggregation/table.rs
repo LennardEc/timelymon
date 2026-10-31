@@ -2,42 +2,20 @@
 //! (SINCE, ONCE and their LETPAST twins, UNTIL and EVENTUALLY): one
 //! aggregation sequence of the term per group, the insert of a record's
 //! verdicts into its group, and the passes that release the aggregates of
-//! settled time points.
+//! the time points the sink's `FinalRule` finds final.
 //!
 //! The map is the operators' own `FastMap`, and every pass touches it in the
 //! order the operators did, so the order the groups are released in, and with
 //! it SUM's and AVG's folds and the batches' order, stay as they were.
 
 use crate::building_blocks::fast_hash::FastMap as HashMap;
-use crate::core::run::Run;
 use crate::operators::data_structures::aggregations::aggregation_sequences::group_aggregations_sequence::GroupAggregationSeqs;
-use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::satisfaction_sequence::shared_functions::ranges_to_transmission_range;
 use crate::operators::data_structures::types::CleanUp;
-use crate::operators::future_temporal::future_shared_functionalities::release_cut_off;
 use crate::parser::formula_syntax_tree::{AggFunc, Constant};
 use crate::progress::output::{OutputStage, EMISSION_CHECKS};
 use crate::types::{TransmissionRange, Valuation};
 use std::ops::Range;
-
-/// The timestamp a past erosion measures a settled stretch's releasable part
-/// from, given the stretch's first time point: the time point below it
-/// (`erosion_anchor_ts`), or the stretch's own first time point in the
-/// LETPAST twins (`resolved_ts`).
-pub(crate) type Anchor = fn(&mut ObservationSequence, usize) -> Option<usize>;
-
-/// Which time points of a settled stretch an erosion releases.
-#[derive(Clone, Copy)]
-pub(crate) enum Erosion {
-    /// A past window ending at `b`: those whose timestamp lies more than `b`
-    /// above the stretch's anchor, to the stretch's end. No beta still to come
-    /// below the stretch reaches them.
-    Past { b: usize, anchor: Anchor },
-    /// A future window ending at `b`: those from the stretch's start below its
-    /// release cut-off (`release_cut_off`), whose whole window lies in the
-    /// stretch.
-    Future { b: usize },
-}
 
 /// The groups of an aggregation (module doc).
 pub(crate) struct AggregationTable {
@@ -113,49 +91,6 @@ impl AggregationTable {
         self.groups.iter().flat_map(|(group, agg)| agg.pending_spans().map(move |span| (group, span)))
     }
 
-    /// Releases from every group what `rule` releases of each settled stretch
-    /// in `stretches` (ascending), group by group in the map's order inside a
-    /// stretch, and drops the groups left empty. `released` gets each run
-    /// released.
-    pub(crate) fn release_eroded(
-        &mut self,
-        stretches: impl IntoIterator<Item = Run>,
-        rule: Erosion,
-        obs_seq: &mut ObservationSequence,
-        out: &mut OutputStage,
-        mut released: impl FnMut(Run),
-    ) {
-        for Run { lo: stretch_lo, hi: stretch_hi } in stretches {
-            let run = match rule {
-                Erosion::Past { b, anchor } => {
-                    let Some(ts_lo) = anchor(obs_seq, stretch_lo) else {
-                        continue;
-                    };
-                    let bound = ts_lo.saturating_add(b).saturating_add(1);
-                    let InfinityIntervalsReturn::Literal(first) = obs_seq.associated_lower_bound_ts(bound) else {
-                        continue;
-                    };
-                    let first = first.max(stretch_lo);
-                    if first > stretch_hi {
-                        continue;
-                    }
-                    Run::new(first, stretch_hi)
-                }
-                Erosion::Future { b } => {
-                    let Some(a) = release_cut_off(stretch_hi, b, obs_seq) else {
-                        continue;
-                    };
-                    if a <= stretch_lo {
-                        continue;
-                    }
-                    Run::new(stretch_lo, a - 1)
-                }
-            };
-            self.release_range(run.lo, run.hi, out);
-            released(run);
-        }
-    }
-
     /// Releases every group's aggregates at the time points `lo..=hi` and
     /// drops the groups left empty.
     pub(crate) fn release_range(&mut self, lo: usize, hi: usize, out: &mut OutputStage) {
@@ -180,8 +115,8 @@ impl AggregationTable {
 /// The passes the table replaces, as the operators had them, for the tests.
 #[cfg(test)]
 pub(crate) mod legacy {
-    use super::Anchor;
     use crate::building_blocks::fast_hash::FastMap as HashMap;
+    use crate::operators::framework::final_rule::Anchor;
     use crate::core::run::Run;
     use crate::operators::data_structures::aggregations::aggregation_sequences::group_aggregations_sequence::GroupAggregationSeqs;
     use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
@@ -238,7 +173,8 @@ pub(crate) mod legacy {
 
 #[cfg(test)]
 mod table_tests {
-    use super::{legacy, AggregationTable, Erosion};
+    use super::{legacy, AggregationTable};
+    use crate::operators::framework::final_rule::{Anchor, Erosion};
     use crate::building_blocks::fast_hash::FastMap as HashMap;
     use crate::core::run::Run;
     use crate::operators::data_structures::aggregations::aggregation_sequences::group_aggregations_sequence::GroupAggregationSeqs;
@@ -334,17 +270,22 @@ mod table_tests {
             let Case { dated, records, stretches } = case(&mut rng);
             let b = rng(4);
             for agg_f in [AggFunc::Cnt, AggFunc::Sum] {
-                for (past, anchor) in [(true, resolved_ts as super::Anchor), (true, first_dated as super::Anchor), (false, resolved_ts as super::Anchor)] {
+                for (past, anchor) in [(true, resolved_ts as Anchor), (true, first_dated as Anchor), (false, resolved_ts as Anchor)] {
                     let (mut table, mut map) = filled(agg_f, &records);
                     let (mut obs_a, mut obs_b) = (sequence(&dated), sequence(&dated));
                     let (mut out_a, mut out_b) = (OutputStage::default(), OutputStage::default());
                     let mut released_a = Vec::new();
                     let mut released_b = Vec::new();
+                    let erosion = if past { Erosion::Past { b, anchor } } else { Erosion::Future { b } };
+                    for &stretch in &stretches {
+                        if let Some(run) = erosion.final_part(stretch, &mut obs_a) {
+                            table.release_range(run.lo, run.hi, &mut out_a);
+                            released_a.push(run);
+                        }
+                    }
                     if past {
-                        table.release_eroded(stretches.iter().copied(), Erosion::Past { b, anchor }, &mut obs_a, &mut out_a, |r| released_a.push(r));
                         legacy::past_erosion(&mut map, &stretches, b, anchor, &mut obs_b, &mut out_b);
                     } else {
-                        table.release_eroded(stretches.iter().copied(), Erosion::Future { b }, &mut obs_a, &mut out_a, |r| released_a.push(r));
                         legacy::future_erosion(&mut map, &stretches, b, &mut obs_b, &mut out_b, &mut released_b);
                         assert_eq!(released_a, released_b, "released runs");
                     }

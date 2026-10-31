@@ -20,17 +20,27 @@
 //! opening when the key left. So its own sweep, whose band ends at the
 //! highest time point its activation named, raises the clock as far as the
 //! missed ones would have, and the key emits what it would have.
+//!
+//! Asked (`Once::asked`): a sink asks where ONCE holds (`Family::holds`)
+//! instead of being told, as the other operand of `A AND NOT ONCE_I B` asks at
+//! its facts' time points. A key then keeps its betas' time points alone
+//! (`AskedBetas`) and answers off them and the timestamps; no time message
+//! sweeps it, and it emits nothing. A bounded window's keys are filed under
+//! the same due windows, which leave a key once its first beta is out of
+//! reach of every question still to come (the operator counts as settled
+//! only what the sink released, `TemporalOp::visit`).
 
 use std::cmp::max;
 use std::ops::Range;
 
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
+use crate::operators::data_structures::overlap_free_sequences::past_once::asked_betas::AskedBetas;
 use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::{
     init_overlap_free_past_once, OverlapFreeSequencesPast,
 };
 use crate::operators::framework::{Cx, DueVisits, Emitted, Family, Sink};
 use crate::operators::past_temporal::once_due::{self, OnceDue};
-use crate::operators::past_temporal::past_operators::insert_once_record;
+use crate::operators::past_temporal::past_operators::{insert_once_record, resolved_ts};
 use crate::operators::past_temporal::past_shared_functionalities::once_message_selector;
 use crate::progress::frontiers::{InputSet, Port};
 use crate::progress::settled::TimedView;
@@ -43,11 +53,18 @@ use crate::types::{get_last_elem, TDataTime, TransmissionRange, Valuation};
 pub(crate) struct Once {
     interval: TimeInterval,
     clock_bump: bool,
+    /// A sink asks where ONCE holds (module doc).
+    asked: bool,
 }
 
 impl Once {
     pub(crate) fn new(interval: TimeInterval, clock_bump: bool) -> Self {
-        Once { interval, clock_bump }
+        Once { interval, clock_bump, asked: false }
+    }
+
+    /// For a sink that asks where ONCE holds: no clock, no sweep.
+    pub(crate) fn asked(interval: TimeInterval) -> Self {
+        Once { interval, clock_bump: false, asked: true }
     }
 }
 
@@ -84,10 +101,17 @@ impl Family for Once {
     const SWEEPS_BAND_ALONE: bool = true;
 
     fn new_state(&self) -> Self::State {
+        if self.asked {
+            return Box::new(AskedBetas::new(self.interval));
+        }
         init_overlap_free_past_once(self.interval)
     }
 
+    /// An asked key changes with no time message.
     fn band(&self, m: &TimeMessage, obs: &mut ObservationSequence) -> Option<Range<usize>> {
+        if self.asked {
+            return None;
+        }
         once_message_selector(m, self.interval, obs)
     }
 
@@ -166,6 +190,19 @@ impl Family for Once {
             Entry::Existing => due.touched(key, before, state.as_ref(), cx.obs),
         }
         cx.put(key, verdicts);
+    }
+
+    /// Asked: whether ONCE holds for `tuple` at `tp`, off its key's betas. A
+    /// valuation without a key has no beta kept: none came, or the clean-up
+    /// dropped those no question from here on reads. Then ONCE does not hold,
+    /// which a window that reads timestamps tells only at a time point with
+    /// its timestamp.
+    fn holds(&self, store: &mut KeyedStore<Valuation, Self::State>, tuple: &Valuation, tp: usize, obs: &mut ObservationSequence) -> Option<bool> {
+        match store.get_mut(tuple) {
+            Some(state) => state.holds_at(tp, obs),
+            None if self.interval.is_infinite() && self.interval.get_start() == 0 => Some(false),
+            None => resolved_ts(obs, tp).map(|_| false),
+        }
     }
 }
 
@@ -298,5 +335,116 @@ mod waiting_keys_tests {
             .flat_map(|(k, betas)| (0..8).filter(move |i| holds(betas, *i)).map(move |i| ((k.clone(), i), 1)))
             .collect();
         assert_eq!(hooks.put.0, expected);
+    }
+}
+
+#[cfg(test)]
+mod asked_tests {
+    use super::*;
+    use crate::operators::framework::hooks::Hooks;
+    use crate::operators::skipped_sweep::SweepState;
+    use crate::operators::test_infrastructure::test_seeds;
+    use crate::parser::formula_syntax_tree::Constant::Int;
+    use crate::timeunits::TS;
+    use timely::progress::Antichain;
+
+    fn rng_of(seed: u64) -> impl FnMut(usize) -> usize {
+        let mut x = seed | 1;
+        move |m: usize| {
+            x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((x >> 33) as usize) % m
+        }
+    }
+
+    /// An asked ONCE: no time message changes a key (none is swept, and a
+    /// key has no clock), nothing is ever put, and once every timestamp is
+    /// known `holds` is ONCE at every time point, for keys with betas and
+    /// for valuations without a key. Betas come out of order, before and
+    /// after their time messages.
+    #[test]
+    fn an_asked_once_is_never_swept_and_answers_from_its_betas() {
+        let seeds = test_seeds!();
+        let mut rng = rng_of(seeds.base());
+        let windows = [
+            TimeInterval::new(0, TS::new(3)),
+            TimeInterval::new(2, TS::new(5)),
+            TimeInterval::new(1, TS::new(1)),
+            TimeInterval::new(0, TS::INFINITY),
+            TimeInterval::new(2, TS::INFINITY),
+        ];
+        for _ in 0..200 {
+            let interval = windows[rng(windows.len())];
+            let n = 2 + rng(20);
+            let mut ts = Vec::with_capacity(n);
+            let mut clock = 0;
+            for _ in 0..n {
+                ts.push(clock);
+                clock += rng(3);
+            }
+            let mut hooks = Hooks::new(Once::asked(interval), OnceKeys::of(interval));
+            let mut betas: Vec<(i64, usize)> = Vec::new();
+            for tp in 0..n {
+                let before: Vec<_> = hooks.store.iter_mut().map(|(k, s)| (k.clone(), s.sweep_state())).collect();
+                hooks.time(TimeMessage::point(tp, ts[tp]));
+                let after: Vec<_> = hooks.store.iter_mut().map(|(k, s)| (k.clone(), s.sweep_state())).collect();
+                assert_eq!(before, after, "the time message of {tp} changed a key");
+                for _ in 0..rng(3) {
+                    let (x, at) = (rng(3) as i64, rng(n));
+                    hooks.fact(Port::Alpha, &vec![Int(x)], at);
+                    betas.push((x, at));
+                }
+            }
+            assert!(hooks.put.0.is_empty(), "an asked ONCE puts nothing");
+            let (a, b) = (interval.get_start(), interval.get_raw_end());
+            for x in 0..4 {
+                for i in 0..n {
+                    let expected = betas
+                        .iter()
+                        .any(|&(y, j)| y == x && j <= i && ts[i] - ts[j] >= a && (interval.is_infinite() || ts[i] - ts[j] <= b));
+                    let got = hooks.family.holds(&mut hooks.store, &vec![Int(x)], i, &mut hooks.obs);
+                    assert_eq!(got, Some(expected), "{interval:?}, ts {ts:?}, betas {betas:?}, ({x}) at {i}");
+                }
+            }
+        }
+    }
+
+    /// ONCE [0,10], ts = tp, key 7 with betas at 1 and 5, the time input and
+    /// the operand settled through 30, while a question at 12 is still to
+    /// come. Counted as settled only below what the sink released (12), the
+    /// window of the beta at 1 (to 12, the first time point past 11) is not
+    /// settled, so the key stays and the question at 12 finds the beta at 5:
+    /// ONCE holds. Counted as settled to 30, the visit drops both betas, and
+    /// the question would find no key.
+    #[test]
+    fn asked_keys_leave_once_every_question_that_reads_them_is_answered() {
+        let interval = TimeInterval::new(0, TS::new(10));
+        let key = vec![Int(7)];
+        let fresh = || {
+            let mut hooks = Hooks::new(Once::asked(interval), OnceKeys::of(interval));
+            for tp in 0..=30 {
+                hooks.time(TimeMessage::point(tp, tp));
+                if tp == 1 || tp == 5 {
+                    hooks.fact(Port::Alpha, &key, tp);
+                }
+            }
+            hooks
+        };
+        let settled = Antichain::from_elem(TDataTime::open(31));
+        let view = TimedView::read(&[settled.borrow(), settled.borrow()]);
+        let mut capped = fresh();
+        capped.clean(&view.live_from(12));
+        assert!(capped.store.get_mut(&key).is_some(), "the key stays while the question at 12 can read it");
+        assert_eq!(capped.family.holds(&mut capped.store, &key, 12, &mut capped.obs), Some(true));
+        // Once the question at 12 is answered and the release passes 16, the
+        // beta at 1 is out of reach of every question left; the one at 5 is
+        // not until the release passes 16 and the visit reaches it.
+        capped.clean(&view.live_from(16));
+        assert!(capped.store.get_mut(&key).is_some(), "the beta at 5 reaches 15");
+        assert_eq!(capped.family.holds(&mut capped.store, &key, 15, &mut capped.obs), Some(true));
+        assert_eq!(capped.family.holds(&mut capped.store, &key, 16, &mut capped.obs), Some(false));
+        let mut uncapped = fresh();
+        uncapped.clean(&view);
+        assert!(uncapped.store.get_mut(&key).is_none(), "settled to 30, both betas are out of reach of 30");
+        assert_eq!(uncapped.family.holds(&mut uncapped.store, &key, 30, &mut uncapped.obs), Some(false));
     }
 }

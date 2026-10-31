@@ -1,4 +1,5 @@
-//! The test harness of the negated-SINCE evaluations (lazy_neg_since_join_test):
+//! The test harness of the negated-SINCE evaluations and the asked joins
+//! (lazy_neg_since_join_test, asked_once_join_test):
 //! random traces with few A's, more C's and B at most time points, run through
 //! the dataflow under several feed orders with the inputs' frontiers following
 //! what is still to come, as claims would. Every feed keeps the timestamp
@@ -6,6 +7,8 @@
 //! it only then.
 #![cfg(test)]
 
+use crate::dataflow_constructor::dataflow_constructor::{asked_shape, AskedPast};
+use crate::dataflow_constructor::evaluation_plan_generator::Expr::{self, *};
 use crate::parser::formula_parser::parse_formula_fact;
 use crate::types::TDataTime::TimePoint;
 use crate::types::{default_options, flatten_transmission_ranges, TDataTime};
@@ -160,7 +163,7 @@ fn retire(held: &mut Vec<ActivateCapability<TDataTime>>, to: Vec<TDataTime>) {
 }
 
 /// The verdicts at the time points of the trace; `lazy` is the default plan
-/// (`--eager-neg-since` off), `tp_eq_ts` the flag.
+/// with its asked joins (`--eager-asked-joins` off), `tp_eq_ts` the flag.
 pub(super) fn run(policy: &str, rounds: &[Round], workers: usize, feed: Feed, lazy: bool, tp_eq_ts: bool) -> Verdicts {
     let (send, recv) = std::sync::mpsc::channel();
     let send = std::sync::Arc::new(std::sync::Mutex::new(send));
@@ -192,7 +195,7 @@ pub(super) fn run(policy: &str, rounds: &[Round], workers: usize, feed: Feed, la
                 let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
                 let ((input, input_cap), stream) = scope.new_unordered_input::<Formula>();
                 let mut options = default_options();
-                options.set_lazy_neg_since(lazy);
+                options.set_asked_joins(lazy);
                 options.set_tp_eq_ts(tp_eq_ts);
                 let (_attrs, output) =
                     create_dataflow::<TDataTime>(parse_formula(&policy_owned), stream, time_stream, options);
@@ -278,6 +281,133 @@ pub(super) fn run(policy: &str, rounds: &[Round], workers: usize, feed: Feed, la
         }
     }
     out
+}
+
+/// Which asked join a plan routes to.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Asked {
+    NegSince,
+    Once,
+}
+
+/// Whether `plan` holds a node the constructor builds as the asked join
+/// `asked` (`asked_shape`).
+pub(super) fn has_asked_shape(plan: &Expr, asked: Asked) -> bool {
+    let here = match asked_shape(plan).map(|shape| shape.asked) {
+        Some(AskedPast::NegSince { .. }) => asked == Asked::NegSince,
+        Some(AskedPast::Once { .. }) => asked == Asked::Once,
+        None => false,
+    };
+    here || plan.children().into_iter().any(|child| has_asked_shape(child, asked))
+}
+
+/// The verdicts of `policy` under the asked join equal the plain plan's in
+/// order at one worker: on random traces (repeated timestamps, gaps), under
+/// every feed order, watermarked or settled time point by time point, with
+/// timestamps that come late, at one and two workers, and with `tp_eq_ts`
+/// under `--tp-eq-ts` where timestamps equal time points. Adds to
+/// `nonempty` the references that held verdicts.
+pub(super) fn asked_join_keeps_every_verdict_of_the_plain_plan(policy: &str, nonempty: &mut usize, tp_eq_ts: bool) {
+    for seed in 1..=3u64 {
+        for ts_is_tp in [false, true] {
+            let rounds = trace(seed, ts_is_tp);
+            let reference = run(policy, &rounds, 1, Feed::Together, false, false);
+            *nonempty += !reference.is_empty() as usize;
+            for workers in [1, 2] {
+                for feed in [
+                    Feed::Together,
+                    Feed::DataThenTime,
+                    Feed::DataLeads,
+                    Feed::Shuffled(seed * 7),
+                    Feed::Elapsed(seed * 11),
+                ] {
+                    let mut modes = vec![false];
+                    if ts_is_tp && tp_eq_ts {
+                        modes.push(true);
+                    }
+                    for flag in modes {
+                        let asked = run(policy, &rounds, workers, feed, true, flag);
+                        assert_eq!(
+                            reference, asked,
+                            "`{policy}`, seed {seed}, ts = tp {ts_is_tp}, --tp-eq-ts {flag}, \
+                             {workers} worker(s), {feed:?}: the asked join misses {:?}, adds {:?}",
+                            reference.difference(&asked).collect::<Vec<_>>(),
+                            asked.difference(&reference).collect::<Vec<_>>()
+                        );
+                    }
+                }
+            }
+            if !ts_is_tp {
+                check_late_timestamps(policy, &rounds, seed, &reference);
+            }
+        }
+    }
+}
+
+/// Time points whose timestamps come late (their facts in place, their
+/// timestamps after the time points above them), in order, with the
+/// time points delayed, and settled time point by time point in a random
+/// order, where the time points above a late one settle while it waits:
+/// the asked join and the plain plan, at one worker and at two, give what
+/// the plain plan gives in order at one worker. While such a time point
+/// waits for its timestamp, a bounded window there is answered only once
+/// no nearer timestamp after it can still come.
+fn check_late_timestamps(policy: &str, rounds: &[Round], seed: u64, reference: &Verdicts) {
+    let late = Late::Drawn(seed);
+    for feed in [
+        Feed::LateTimestamps(late),
+        Feed::LateTimestampsShuffled(late, seed * 7),
+        Feed::LateTimestampsShuffled(late, seed * 13),
+        Feed::LateTimestampsElapsed(late, seed * 11),
+    ] {
+        for workers in [1, 2] {
+            for asked in [false, true] {
+                let got = run(policy, rounds, workers, feed, asked, false);
+                assert_eq!(
+                    reference,
+                    &got,
+                    "`{policy}`, seed {seed}, {workers} worker(s), {feed:?}, asked {asked}: misses {:?}, adds {:?}",
+                    reference.difference(&got).collect::<Vec<_>>(),
+                    got.difference(reference).collect::<Vec<_>>()
+                );
+            }
+        }
+    }
+}
+
+/// Under `--tp-eq-ts` the verdicts of `policy` are those without it on the
+/// same time stream, every time point fed its timestamp, the empty ones
+/// included: the asked join with the flag at one and two workers, in order,
+/// shuffled and settled time point by time point, against the asked join
+/// without it in order at one, and that against the plain plan. Returns how
+/// many references held verdicts.
+pub(super) fn tp_eq_ts_keeps_the_verdicts_of(policy: &str) -> usize {
+    let mut nonempty = 0;
+    for seed in 1..=4u64 {
+        let rounds = trace(seed, true);
+        assert!(rounds.iter().any(|(_, _, facts)| facts.is_empty()), "seed {seed}: no empty time point");
+        let asked = run(policy, &rounds, 1, Feed::Together, true, false);
+        nonempty += !asked.is_empty() as usize;
+        let plain = run(policy, &rounds, 1, Feed::Together, false, false);
+        assert_eq!(
+            plain, asked,
+            "`{policy}`, seed {seed}: the asked join misses {:?}, adds {:?}",
+            plain.difference(&asked).collect::<Vec<_>>(),
+            asked.difference(&plain).collect::<Vec<_>>()
+        );
+        for workers in [1, 2] {
+            for feed in [Feed::Together, Feed::Shuffled(seed * 5), Feed::Elapsed(seed * 3)] {
+                let eq = run(policy, &rounds, workers, feed, true, true);
+                assert_eq!(
+                    asked, eq,
+                    "`{policy}`, seed {seed}, {workers} worker(s), {feed:?}: --tp-eq-ts misses {:?}, adds {:?}",
+                    asked.difference(&eq).collect::<Vec<_>>(),
+                    eq.difference(&asked).collect::<Vec<_>>()
+                );
+            }
+        }
+    }
+    nonempty
 }
 
 /// Which of `n` rounds the feed gives their timestamps late.

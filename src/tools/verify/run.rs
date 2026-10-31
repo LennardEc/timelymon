@@ -39,7 +39,7 @@ impl MonitorFlags {
         options.set_signature_file(Some(sig.to_string_lossy().into_owned()));
         options.set_merged_connectives(self.merged_connectives);
         options.set_tp_eq_ts(self.tp_eq_ts);
-        options.set_lazy_neg_since(!self.eager_neg_since);
+        options.set_asked_joins(!self.eager_neg_since);
         options
     }
 

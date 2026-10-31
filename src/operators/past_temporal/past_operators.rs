@@ -20,14 +20,14 @@ use timely::progress::frontier::AntichainRef;
 use timely::progress::Timestamp;
 
 use crate::operators::aggregation::aggregation::{get_group_by_indices, get_term_index};
-use crate::operators::aggregation::table::Erosion;
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::{init_overlap_free_past_prev, OverlapFreeSequencesPast};
 use crate::operators::data_structures::types::CleanUp::Keep;
 use crate::operators::non_temporal_shared_functions::{get_common_variables, split_keys};
 use crate::operators::operator_templates::past_operators_template::PastOperatorsTemplate;
+use crate::operators::framework::holding_probe;
 use crate::operators::framework::{
-    past_window_capability, Aggregate, AggregateWindow, DatedOrder, EndPath, EosGate, HoldingAggregate, HoldingProbe, HullsProgress, LetPastProgress, PastAggregationProgress, Progress, Sink, SweepMode, TailProgress, TemporalOp, TimePath, Verdicts, VisitOrder, WalkRule,
+    past_window_capability, Aggregate, DatedOrder, Erosion, EndPath, EosGate, Family, HoldingAggregate, HoldingProbe, HullsProgress, LetPastProgress, PastAggregationProgress, PendingWindow, Progress, Sink, SweepMode, TailProgress, TemporalOp, TimePath, Verdicts, VisitOrder, WalkRule,
 };
 use crate::operators::past_temporal::once_family::{Once, OnceKeys};
 use crate::operators::past_temporal::not_since_family::{MembershipDue, NotSince, NotSinceDue};
@@ -531,6 +531,25 @@ pub trait PastOperators<'scope, T: Timestamp> {
         interval: TimeInterval,
         options: OperatorOptions,
     ) -> MonitorStream<'scope, T>;
+
+    /// `asker AND ONCE_interval self` (`keep` = `Holding`) or `asker AND NOT
+    /// ONCE_interval self` (`NotHolding`), `self`'s attributes among the
+    /// asker's (the dataflow constructor checks this): ONCE's family asked by
+    /// the asker's facts at their own time points (`HoldingProbe`). Returns
+    /// the asker's facts the join keeps, in `out_attrs` order (a permutation
+    /// of the asker's attributes). The operands are partitioned here.
+    #[allow(clippy::too_many_arguments)]
+    fn once_join(
+        self,
+        asker: MonitorStream<'scope, T>,
+        time_stream: TimeStream<'scope, T>,
+        beta_attrs: &[String],
+        asker_attrs: &[String],
+        out_attrs: &[String],
+        interval: TimeInterval,
+        keep: holding_probe::Keep,
+        options: OperatorOptions,
+    ) -> MonitorStream<'scope, T>;
 }
 
 impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTime> {
@@ -619,7 +638,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
     /// - the release: off the cycle the sink's own, the erosion as
     ///   `once_agg`'s over the settled set of all three inputs for a bounded
     ///   window, the prefix for an unbounded one; on it the progress's gate
-    ///   (`AggregateWindow::Cycle`);
+    ///   (`PendingWindow::Cycle`);
     /// - the summaries: off the cycle by the window alone (it used to carry a
     ///   `&& group_by.is_empty()` conjunct, which forced `By(1)` on every
     ///   grouped aggregation and pinned a straggler's gap at 1); on it the
@@ -659,11 +678,11 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         // `group_by`; a position past the tuple panics.
         let group_key = Projection::new(group_by_indices, rhs_attrs.len(), OutOfRange::Panic);
         let window = if on_cycle {
-            AggregateWindow::Cycle
+            PendingWindow::Cycle
         } else {
             let erosion = (!interval.is_infinite())
                 .then(|| Erosion::Past { b: interval.get_raw_end(), anchor: erosion_anchor_ts });
-            AggregateWindow::Past { erosion }
+            PendingWindow::Past { erosion, own_timestamp: false }
         };
         let sink = Aggregate::new(agg_f, group_key, term_index, window, false, None);
         let starts_at_zero = interval.get_start() == 0;
@@ -952,7 +971,10 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
     //    open-ended "[lo, inf) until revoked" verdict -- a protocol redesign,
     //    outside the agenda programme, needing its own sponsor. Note also that
     //    [a,*) has no lazy analogue at all (BetaSatisfactionAInf is still
-    //    eager on the merged path).
+    //    eager on the merged path). Where ONCE is the negated or joined side
+    //    of an operand free of temporal operators (`A AND NOT ONCE B`), the
+    //    plan avoids this sweep without a new protocol: A's facts ask ONCE's
+    //    family at their own time points (`once_join`).
     /// ONCE over `interval`, bounded or not: the window decides the time path.
     /// Outside tp = ts the time messages of an activation are swept once, over
     /// the hull of their bands, after all of them named their timestamps
@@ -1070,7 +1092,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
     ///   when p is, the erosion dual of the hulls' dilation, anchored where
     ///   `PastHulls::owed` dilates from, `erosion_anchor_ts`; an infinite
     ///   window reaches back forever, so nothing above a live time point is
-    ///   ever final); on it the progress's gate (`AggregateWindow::Cycle`);
+    ///   ever final); on it the progress's gate (`PendingWindow::Cycle`);
     /// - how a group's terms merge: off the cycle once per group at a sweep's
     ///   end, a sweep reaching many keys of a group; on it as they come;
     /// - the template: off the cycle the plain binary operator, the data input
@@ -1104,11 +1126,11 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         // `group_by`; a position past the tuple panics.
         let group_key = Projection::new(group_by_indices, attrs.len(), OutOfRange::Panic);
         let window = if on_cycle {
-            AggregateWindow::Cycle
+            PendingWindow::Cycle
         } else {
             let erosion = (!interval.is_infinite())
                 .then(|| Erosion::Past { b: interval.get_raw_end(), anchor: erosion_anchor_ts });
-            AggregateWindow::Past { erosion }
+            PendingWindow::Past { erosion, own_timestamp: false }
         };
         let sink = Aggregate::new(agg_f, group_key, term_index, window, !on_cycle, None);
         let family = Once::new(interval, true);
@@ -1278,42 +1300,126 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         let path = TimePath { dated: DatedOrder::BeforeWalk, sweep: SweepMode::Sweep, walk: WalkRule::FullAtZero, agenda: true };
         let end = EndPath { cut_at_ceiling: false, visit: VisitOrder::AfterFlush, eos: EosGate::Never };
         let obs = ObservationSequence::new(options.lookup());
-        let dated = !interval.is_infinite() || interval.get_start() > 0;
-        let sink = HoldingProbe::new(beta_in_b, out_in_b, dated);
+        // A window with an end, or one starting above 0, reads the question's
+        // own timestamp.
+        let own_timestamp = !interval.is_infinite() || interval.get_start() > 0;
+        let sink = HoldingProbe::new(beta_in_b, out_in_b, holding_probe::Keep::Holding, PendingWindow::Past { erosion: None, own_timestamp });
         let due = NotSinceDue::Membership(MembershipDue::default());
         let family = NotSince::asked(interval, rhs_key);
-
-        let mut builder = OperatorBuilder::new("Negative Since Join".to_owned(), time_stream.scope());
-        let (output, output_stream) = builder.new_output();
-        let mut output = OutputBuilder::<TDataTime, CapacityContainerBuilder<Vec<TransmissionType>>>::from(output);
-        let mut time_input = builder.new_input(time_stream, Pipeline);
-        let mut alpha_input = builder.new_input(alpha_stream, Pipeline);
-        let mut beta_input = builder.new_input(beta_stream, Pipeline);
-        let mut b_input = builder.new_input(b_stream, Pipeline);
-        for input in 0..4 {
-            builder.set_notify_for(input, FrontierInterest::IfCapability);
-        }
-        builder.build(move |mut capabilities| {
-            // One batch per answered time point, stamped there: a consumer
-            // released by time-point notifications (an aggregation) is
-            // notified at a time point without a timestamp only by a stamp
-            // at it.
-            let progress = TailProgress::per_point(capabilities.pop().unwrap());
-            let mut op = TemporalOp::new("neg_since_join", family, due, path, end, obs, sink, progress);
-            move |frontiers| {
-                let mut output = output.activate();
-                time_input.for_each(|time, data| op.on_time(time.time(), TimeMessage::read(time.time(), data.drain(..))));
-                alpha_input.for_each(|time, data| op.on_data(Port::Alpha, &time, data.drain(..)));
-                beta_input.for_each(|time, data| op.on_data(Port::Beta, &time, data.drain(..)));
-                b_input.for_each(|time, data| op.on_probe(&time, data.drain(..)));
-                op.probe_frontier(frontiers[3].frontier());
-                op.end_activation(frontiers[0].frontier(), &[frontiers[1].frontier(), frontiers[2].frontier()], |cap, part| {
-                    output.session(cap).give_container(part)
-                });
-            }
-        });
-        output_stream
+        let data = [(Port::Alpha, alpha_stream), (Port::Beta, beta_stream)];
+        asked_operator(("Negative Since Join", "neg_since_join"), time_stream, data, b_stream, family, due, path, end, obs, sink)
     }
+
+    /// ONCE's family asked by the asker's facts (`Once::asked`): a key keeps
+    /// its betas' time points, no time message sweeps it, and a question at t
+    /// is answered once t is final for ONCE (`FinalRule`) and settled on the
+    /// asker. The rule: the prefix of the time input and the operand, and for
+    /// a bounded window over a covering operand (`get_settled_set_release`,
+    /// the anti-join's own gate) also the erosion above a live time point, as
+    /// the ONCE aggregation releases. A window that reads timestamps (all but
+    /// [0,*)) answers only at a time point with its own timestamp.
+    ///
+    /// The operand goes by all its columns, in its attribute order; the
+    /// asker by its columns at the operand's attributes, in the same order:
+    /// a question and every beta of its valuation meet on one worker. An
+    /// operand without variables goes to one worker. Under tp = ts the window
+    /// is arithmetic: it measures between the question's time point (a
+    /// fact's, in the trace) and the witness's, and no witness holds below
+    /// the trace's start.
+    fn once_join(
+        self,
+        asker: MonitorStream<'scope, TDataTime>,
+        time_stream: TimeStream<'scope, TDataTime>,
+        beta_attrs: &[String],
+        asker_attrs: &[String],
+        out_attrs: &[String],
+        interval: TimeInterval,
+        keep: holding_probe::Keep,
+        options: OperatorOptions,
+    ) -> MonitorStream<'scope, TDataTime> {
+        let beta_in_asker = indices_of(beta_attrs, asker_attrs);
+        let out_in_asker = indices_of(out_attrs, asker_attrs);
+        let out_is_asker = out_in_asker.len() == asker_attrs.len() && out_in_asker.iter().enumerate().all(|(n, &i)| n == i);
+        let all_of_beta: Vec<usize> = (0..beta_attrs.len()).collect();
+        let key = beta_in_asker.clone();
+        let beta_stream = self.exchange(move |(t, _): &TransmissionType| fast_hash_columns(t, &all_of_beta));
+        let asker_stream = asker.exchange(move |(t, _): &TransmissionType| fast_hash_columns(t, &key));
+        let asked_in_asker = Projection::new(beta_in_asker, asker_attrs.len(), OutOfRange::Panic);
+        let out_in_asker = (!out_is_asker).then(|| Projection::new(out_in_asker, asker_attrs.len(), OutOfRange::Panic));
+
+        let window = asked_once_window(interval, options.get_settled_set_release());
+        let sink = HoldingProbe::new(asked_in_asker, out_in_asker, keep, window);
+        // No sweep: an asked key names no band. A timestamp is filed with the
+        // due windows as it is named.
+        let path = TimePath { dated: DatedOrder::BeforeWalk, sweep: SweepMode::Sweep, walk: WalkRule::FullAtZero, agenda: false };
+        let end = EndPath { cut_at_ceiling: false, visit: VisitOrder::AfterFlush, eos: EosGate::Never };
+        let obs = ObservationSequence::new(options.lookup());
+        let data = [(Port::Alpha, beta_stream)];
+        asked_operator(("Once Join", "once_join"), time_stream, data, asker_stream, Once::asked(interval), OnceKeys::of(interval), path, end, obs, sink)
+    }
+}
+
+/// When an asked ONCE's answer at a time point is final: by the prefix, and
+/// for a bounded window over a `covering` operand also by the erosion above a
+/// live time point, as the ONCE aggregation releases (an unbounded window
+/// reaches back forever and does not erode). Every window but [0,*) reads the
+/// question's own timestamp.
+fn asked_once_window(interval: TimeInterval, covering: bool) -> PendingWindow {
+    let bounded = !interval.is_infinite();
+    let erosion = (bounded && covering).then(|| Erosion::Past { b: interval.get_raw_end(), anchor: erosion_anchor_ts });
+    PendingWindow::Past { erosion, own_timestamp: bounded || interval.get_start() > 0 }
+}
+
+/// The operator of a family asked by another operand's facts
+/// (`neg_since_join`, `once_join`): the time input, the family's data inputs
+/// on their ports, and the asker's input, which only the sink reads
+/// (`TemporalOp::on_probe`). `names` are the operator's and the one its
+/// checks report. One batch goes out per answered time point, stamped there:
+/// a consumer released by time-point notifications (an aggregation) is
+/// notified at a time point without a timestamp only by a stamp at it.
+#[allow(clippy::too_many_arguments)]
+fn asked_operator<'scope, F: Family + 'static, const N: usize>(
+    names: (&'static str, &'static str),
+    time_stream: TimeStream<'scope, TDataTime>,
+    data: [(Port, MonitorStream<'scope, TDataTime>); N],
+    asker: MonitorStream<'scope, TDataTime>,
+    family: F,
+    due: F::Due,
+    path: TimePath,
+    end: EndPath,
+    obs: ObservationSequence,
+    sink: HoldingProbe,
+) -> MonitorStream<'scope, TDataTime>
+where
+    F::Due: 'static,
+{
+    let (name, check_name) = names;
+    let mut builder = OperatorBuilder::new(name.to_owned(), time_stream.scope());
+    let (output, output_stream) = builder.new_output();
+    let mut output = OutputBuilder::<TDataTime, CapacityContainerBuilder<Vec<TransmissionType>>>::from(output);
+    let mut time_input = builder.new_input(time_stream, Pipeline);
+    let mut data_inputs: Vec<_> = data.into_iter().map(|(port, stream)| (port, builder.new_input(stream, Pipeline))).collect();
+    let mut asker_input = builder.new_input(asker, Pipeline);
+    for input in 0..N + 2 {
+        builder.set_notify_for(input, FrontierInterest::IfCapability);
+    }
+    builder.build(move |mut capabilities| {
+        let progress = TailProgress::per_point(capabilities.pop().unwrap());
+        let mut op = TemporalOp::new(check_name, family, due, path, end, obs, sink, progress);
+        move |frontiers| {
+            let mut output = output.activate();
+            time_input.for_each(|time, data| op.on_time(time.time(), TimeMessage::read(time.time(), data.drain(..))));
+            for (port, input) in data_inputs.iter_mut() {
+                let port = *port;
+                input.for_each(|time, data| op.on_data(port, &time, data.drain(..)));
+            }
+            asker_input.for_each(|time, data| op.on_probe(&time, data.drain(..)));
+            op.probe_frontier(frontiers[N + 1].frontier());
+            let data: [AntichainRef<'_, TDataTime>; N] = std::array::from_fn(|i| frontiers[i + 1].frontier());
+            op.end_activation(frontiers[0].frontier(), &data, |cap, part| output.session(cap).give_container(part));
+        }
+    });
+    output_stream
 }
 
 /// NOT SINCE's operator over `alpha`, `beta` and the time stream, for the
@@ -1432,6 +1538,30 @@ mod tests {
     /// inputs hold it. Over every pair of a time frontier and one tail port
     /// of at most two elements on 0..=6 (the empty one and `{Top}` included),
     /// for both output floors.
+    /// An asked ONCE erodes exactly when its window is bounded and its
+    /// operand covering; every window but [0,*) reads the question's own
+    /// timestamp.
+    #[test]
+    fn the_asked_once_erodes_only_a_bounded_window_over_a_covering_operand() {
+        use super::asked_once_window;
+        use crate::operators::framework::PendingWindow;
+        use crate::timeunits::{TimeInterval, TS};
+        for (interval, erodes, own) in [
+            (TimeInterval::new(0, TS::new(5)), true, true),
+            (TimeInterval::new(2, TS::new(5)), true, true),
+            (TimeInterval::new(0, TS::INFINITY), false, false),
+            (TimeInterval::new(2, TS::INFINITY), false, true),
+        ] {
+            for covering in [false, true] {
+                let PendingWindow::Past { erosion, own_timestamp } = asked_once_window(interval, covering) else {
+                    panic!("a past window");
+                };
+                assert_eq!(erosion.is_some(), erodes && covering, "{interval:?}, covering {covering}");
+                assert_eq!(own_timestamp, own, "{interval:?}");
+            }
+        }
+    }
+
     #[test]
     fn the_tail_view_reads_the_open_floor_and_the_stretches_off_the_elements() {
         let frontiers = antichains(6, 2);
