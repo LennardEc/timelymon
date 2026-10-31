@@ -46,11 +46,12 @@
 //! had removed, it would emit them a second time. Under the timestamp contract
 //! that never happens: every time point whose timestamp can place it onto a
 //! run's positions lies in the run's window and gets its timestamp before it
-//! settles, and the sweep of each timestamp covers the parked betas it can
-//! place, its own time point's included. So by the time the window has
-//! settled the beta is placed or dead. Test, debug and checks builds check
-//! that no released parked beta holds a position of a removed run
-//! (`SettledRuns`).
+//! settles, and the sweep that follows each timestamp (of its message, or of
+//! the activation that names it, before the activation's due visit) covers
+//! the parked betas it can place, its own time point's included. So by the
+//! time the window has settled the beta is placed or dead. Test, debug and
+//! checks builds check that no released parked beta holds a position of a
+//! removed run (`SettledRuns`).
 //!
 //! The timestamp history can only be truncated from the bottom: it is pruned
 //! below a settled prefix that every filed window lies above
@@ -309,6 +310,12 @@ impl OnceDue {
     pub(crate) fn len(&self) -> usize {
         self.windows.len()
     }
+
+    /// The window `key` is filed under, for the tests.
+    #[cfg(test)]
+    pub(crate) fn filed_window(&self, key: &Vec<Constant>) -> Option<DueWindow> {
+        self.windows.filed_window(key)
+    }
 }
 
 #[cfg(test)]
@@ -326,6 +333,9 @@ mod once_due_tests {
     use crate::operators::past_temporal::past_shared_functionalities::{
         once_relevant_range_0_b_special, once_relevant_range_a_b_special,
     };
+    use crate::building_blocks::state_cleaner_data_structures::due_index::{DueWindow, Finish};
+    use crate::operators::framework::temporal::PendingSweep;
+    use crate::operators::framework::DatedOrder;
     use crate::operators::temporal_shared_functions::with_undated_neighbours;
     use crate::parser::formula_syntax_tree::Constant::{self, Int};
     use crate::timeunits::{TimeInterval, TS};
@@ -377,25 +387,71 @@ mod once_due_tests {
         fn date(&mut self, tp: usize, ts: usize) {
             self.due.register_time(&TDataTime::TimePoint(tp));
             self.obs.insert(tp, ts);
-            let range = if self.interval.get_start() == 0 {
+            if let Some(range) = self.band(tp, ts) {
+                self.sweep(range);
+            }
+            self.due.dated(ts, &mut self.betas, &mut self.obs);
+        }
+
+        /// The time messages `msgs` ((tp, ts)) of one activation, swept once
+        /// over the hull of their bands, each band read right after its
+        /// message named its timestamp; the due windows learn the highest
+        /// timestamp before or after the sweep (`order`).
+        fn activation(&mut self, msgs: &[(usize, usize)], order: DatedOrder) {
+            let mut pending = PendingSweep::default();
+            for &(tp, ts) in msgs {
+                self.due.register_time(&TDataTime::TimePoint(tp));
+                self.obs.insert(tp, ts);
+                let band = self.band(tp, ts);
+                pending.add(band, ts);
+            }
+            let Some((band, ts)) = pending.take() else {
+                return;
+            };
+            if order == DatedOrder::BeforeWalk {
+                self.due.dated(ts, &mut self.betas, &mut self.obs);
+            }
+            if let Some(range) = band {
+                self.sweep(range);
+            }
+            if order == DatedOrder::AfterWalk {
+                self.due.dated(ts, &mut self.betas, &mut self.obs);
+            }
+        }
+
+        /// The band of the time message at `tp` with `ts`.
+        fn band(&mut self, tp: usize, ts: usize) -> Option<Range<usize>> {
+            if self.interval.get_start() == 0 {
                 once_relevant_range_0_b_special(ts, self.interval, &mut self.obs, tp)
             } else {
                 once_relevant_range_a_b_special(ts, self.interval, &mut self.obs, tp)
             }
-            .map(|range| with_undated_neighbours(range, tp, &self.obs));
-            if let Some(range) = range {
-                for (key, seq) in self.betas.iter_mut() {
-                    let before = mark(seq.as_ref());
-                    let vals = seq.update(&mut self.obs, range.clone());
-                    self.due.touched(key, before, seq.as_ref(), &mut self.obs);
-                    Self::record(&mut self.emitted, key_of(key), vals);
-                }
-                for (key, seq) in self.all.iter_mut() {
-                    let vals = seq.update(&mut self.obs, range.clone());
-                    Self::record(&mut self.reference, key_of(key), vals);
-                }
+            .map(|range| with_undated_neighbours(range, tp, &self.obs))
+        }
+
+        /// The update of every key over `range`, each key told when its
+        /// window moved down (`touched`), and of the store that never
+        /// forgets.
+        fn sweep(&mut self, range: Range<usize>) {
+            for (key, seq) in self.betas.iter_mut() {
+                let before = mark(seq.as_ref());
+                let vals = seq.update(&mut self.obs, range.clone());
+                self.due.touched(key, before, seq.as_ref(), &mut self.obs);
+                Self::record(&mut self.emitted, key_of(key), vals);
             }
-            self.due.dated(ts, &mut self.betas, &mut self.obs);
+            for (key, seq) in self.all.iter_mut() {
+                let vals = seq.update(&mut self.obs, range.clone());
+                Self::record(&mut self.reference, key_of(key), vals);
+            }
+        }
+
+        /// The positions every key emitted, once each or not.
+        fn positions(&self) -> BTreeMap<i64, BTreeSet<usize>> {
+            self.emitted
+                .iter()
+                .map(|(k, s)| (*k, s.keys().copied().collect::<BTreeSet<usize>>()))
+                .filter(|(_, s)| !s.is_empty())
+                .collect()
         }
 
         /// A beta for key `k` at `tp`.
@@ -918,5 +974,136 @@ mod once_due_tests {
         assert!(!op.betas.contains_key(&vec![Int(2)]), "key 2 stayed: {:?}", op.betas[&vec![Int(2)]].first_due());
         assert!(first_kept(&op.obs) > 120, "history kept from {}", first_kept(&op.obs));
         op.check_emitted();
+    }
+
+    /// ONCE [2,3]. The time points 0, 1 and 3 to 7 have the timestamps 0, 1,
+    /// 10, 11, 11, 12 and 13; 2 has none yet. The key's beta at 3 holds a
+    /// run at 6 and 7, and its beta at 2, whose timestamp lies in [1, 10],
+    /// is parked. One activation then names 2 with 7 and 8 with 14. Swept
+    /// per message, the timestamp 7 wakes nothing, the sweep of 2 places the
+    /// parked beta (position 3, the timestamps 9 and 10) and lowers the key
+    /// to (0, 4), 4 the first time point with a timestamp past 10. Swept once
+    /// for the activation, the timestamp 14 wakes the key before the sweep
+    /// and files it from its state before the sweep, with every timestamp
+    /// known: from 2, the first time point that can carry 10 - 3 or more, to
+    /// 8, past 13; the sweep then places the parked beta, and the key's
+    /// family lowers it to (2, 4). A window filed before the sweep only
+    /// schedules a visit, so both emit 3, 6 and 7 once each and both go
+    /// once their windows settle; the per-message filing's 0 is the
+    /// leftover of a filing made with less known.
+    #[test]
+    fn a_key_woken_before_the_activation_sweep_is_lowered_by_it() {
+        let key = vec![Int(1)];
+        let mut filings = Vec::new();
+        for batches in [vec![vec![(2, 7)], vec![(8, 14)]], vec![vec![(2, 7), (8, 14)]]] {
+            let mut op = Op::new(2, 3);
+            for (tp, ts) in [(0, 0), (1, 1), (3, 10), (4, 11), (5, 11), (6, 12), (7, 13)] {
+                op.date(tp, ts);
+            }
+            op.beta(1, 3);
+            op.beta(1, 2);
+            assert_eq!(op.betas[&key].first_parked(), Some(2));
+            assert_eq!(op.due.filed_window(&key), Some(DueWindow::unfinished(0, 14)));
+            for batch in &batches {
+                op.activation(batch, DatedOrder::BeforeWalk);
+            }
+            filings.push(op.due.filed_window(&key));
+            op.check_emitted();
+            assert_eq!(op.positions(), BTreeMap::from([(1, BTreeSet::from([3, 6, 7]))]));
+            // Everything up to 4 settles: the run at 3 goes, the one at 6
+            // and 7 stays.
+            op.clean(&[open(5)]);
+            assert_eq!(op.betas[&key].first_due().map(|(reach, _)| reach), Some(6));
+            op.check_emitted();
+            op.clean(&[open(9)]);
+            assert!(op.betas.is_empty(), "{batches:?}: {} keys", op.betas.len());
+            op.check_emitted();
+        }
+        assert_eq!(filings, [Some(DueWindow::new(0, 4)), Some(DueWindow::new(2, 4))]);
+        assert_eq!(DueWindow::new(2, 4).finish, Finish::At(4));
+    }
+
+    /// Two stores fed the same betas and timestamps, one swept per time
+    /// message and one per activation of 1 to 6 messages, under either order
+    /// of the due windows' timestamp (`DatedOrder`), with one time point live
+    /// and without its timestamp until the end, betas there and above the
+    /// settled prefix, and the prefix cleaned as it grows: both emit what the
+    /// store that never forgets emits, each position once, and both are empty
+    /// once everything has settled.
+    #[test]
+    fn activations_clean_as_messages_do() {
+        struct Lcg(u64);
+        impl Lcg {
+            fn below(&mut self, n: usize) -> usize {
+                self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                ((self.0 >> 33) % n as u64) as usize
+            }
+        }
+        for (a, b) in [(0, 3), (2, 5), (1, 1)] {
+            for order in [DatedOrder::BeforeWalk, DatedOrder::AfterWalk] {
+                for seed in 1..60u64 {
+                    let mut rng = Lcg(seed);
+                    let n = 60;
+                    let mut ts = Vec::with_capacity(n + 1);
+                    let mut t = 0;
+                    for _ in 0..n {
+                        t += [0, 1, 1, 2, 4][rng.below(5)];
+                        ts.push(t);
+                    }
+                    // A last time point past every window, so every window
+                    // ends.
+                    ts.push(t + b + 1);
+                    let held = 10 + rng.below(20);
+                    let mut order_named: Vec<usize> = (0..n).filter(|tp| *tp != held).collect();
+                    for chunk in order_named.chunks_mut(6) {
+                        for i in (1..chunk.len()).rev() {
+                            chunk.swap(i, rng.below(i + 1));
+                        }
+                    }
+                    order_named.extend([held, n]);
+                    let (mut messages, mut activations) = (Op::new(a, b), Op::new(a, b));
+                    let mut named = vec![false; n + 1];
+                    let mut next = 0;
+                    while next < order_named.len() {
+                        let batch: Vec<(usize, usize)> = order_named[next..(next + 1 + rng.below(6)).min(order_named.len())]
+                            .iter()
+                            .map(|&tp| (tp, ts[tp]))
+                            .collect();
+                        next += batch.len();
+                        for m in &batch {
+                            messages.activation(&[*m], order);
+                            named[m.0] = true;
+                        }
+                        activations.activation(&batch, order);
+                        // The settled prefix: below the first time point
+                        // without a timestamp, the held time point left out
+                        // while it has none.
+                        let prefix = (0..=n).find(|tp| !named[*tp] && *tp != held).unwrap_or(n + 1);
+                        for _ in 0..rng.below(4) {
+                            let low = if rng.below(4) == 0 && !named[held] { held } else { prefix };
+                            let tp = (low + rng.below(8)).min(n - 1);
+                            if tp >= prefix || (tp == held && !named[held]) {
+                                let k = rng.below(3) as i64;
+                                messages.beta(k, tp);
+                                activations.beta(k, tp);
+                            }
+                        }
+                        let live: Vec<(usize, usize)> =
+                            if !named[held] && held < prefix { vec![(held, held), open(prefix)] } else { vec![open(prefix)] };
+                        for op in [&mut messages, &mut activations] {
+                            op.clean(&live);
+                            op.check_emitted();
+                        }
+                        assert_eq!(messages.positions(), activations.positions(), "ONCE [{a},{b}] {order:?} seed {seed}");
+                    }
+                    for op in [&mut messages, &mut activations] {
+                        op.clean(&[open(n + 1)]);
+                        op.check_emitted();
+                        assert!(op.betas.is_empty(), "ONCE [{a},{b}] {order:?} seed {seed}: {} keys left", op.betas.len());
+                    }
+                    assert_eq!(messages.positions(), activations.positions());
+                }
+            }
+        }
     }
 }

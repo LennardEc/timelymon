@@ -89,6 +89,16 @@ impl<'a, D, K: Sink> Cx<'a, D, K> {
         }
     }
 
+    /// Whether the sink takes the verdicts in order (`Sink::order_sensitive`).
+    pub(crate) fn order_sensitive(&self) -> bool {
+        self.sink.order_sensitive()
+    }
+
+    /// A sweep's walk over the keys ended (`Sink::end_walk`).
+    pub(crate) fn end_walk(self) {
+        self.sink.end_walk();
+    }
+
     /// Where `tuple` holds now goes to a sink that reads membership.
     pub(crate) fn membership(&mut self, tuple: &Valuation, holding: Holding) {
         self.sink.put_membership(tuple, holding);
@@ -108,8 +118,8 @@ impl<'a, D, K: Sink> Cx<'a, D, K> {
 
 /// A temporal operator's family: what its keys hold and what the activation
 /// does to them. A family reaches its keys from a time message (a sweep:
-/// `band` and `on_date`), from the frontiers (`resolve`), or both; each
-/// defaults to nothing.
+/// `band` and `on_date`, or `on_band` when the sweep reads the band alone),
+/// from the frontiers (`resolve`), or both; each defaults to nothing.
 pub(crate) trait Family {
     /// A key's state.
     type State: Banded + SweepState;
@@ -144,17 +154,38 @@ pub(crate) trait Family {
         Cow::Borrowed(tuple)
     }
 
+    /// Whether a key's sweep reads its band and the observation sequence
+    /// alone, never the time message (`on_band`): then the messages of an
+    /// activation can be swept once, over the hull of their bands
+    /// (`SweepMode::Activation`). SINCE and UNTIL read the alpha run at the
+    /// message's own time point.
+    const SWEEPS_BAND_ALONE: bool = false;
+
     /// The time points whose keys `m` can change, or `None` (no sweep).
     fn band(&self, _m: &TimeMessage, _obs: &mut ObservationSequence) -> Option<Range<usize>> {
         None
     }
 
-    /// The sweep of `m` over one key, over `band`.
+    /// The sweep of `m` over one key, over `band`: by default the sweep of
+    /// the band alone (`on_band`).
     fn on_date<K: Sink>(
+        &self,
+        key: &Valuation,
+        state: &mut Self::State,
+        _m: &TimeMessage,
+        band: Range<usize>,
+        cx: &mut Cx<'_, Self::Due, K>,
+    ) {
+        self.on_band(key, state, band, cx);
+    }
+
+    /// The sweep of a band over one key, which reads the band and the
+    /// observation sequence alone: that of one message's band, or of the hull
+    /// of an activation's (`SWEEPS_BAND_ALONE`).
+    fn on_band<K: Sink>(
         &self,
         _key: &Valuation,
         _state: &mut Self::State,
-        _m: &TimeMessage,
         _band: Range<usize>,
         _cx: &mut Cx<'_, Self::Due, K>,
     ) {

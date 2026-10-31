@@ -1,5 +1,7 @@
 //! `TemporalOp`: an activation of a temporal operator, in its fixed order.
 
+use std::ops::Range;
+
 use timely::dataflow::operators::{Capability, InputCapability};
 use timely::progress::frontier::AntichainRef;
 
@@ -11,6 +13,7 @@ use crate::operators::data_structures::observation_sequence::ObservationSequence
 use crate::operators::future_temporal::future_operators::name_record;
 use crate::operators::past_temporal::past_operators::cut_above;
 use crate::operators::skipped_sweep::check_skipped_sweep;
+use crate::operators::temporal_shared_functions::band_hull;
 use crate::progress::frontiers::{time_domain_ceiling, Frontiers, Port};
 use crate::progress::output::OutputStage;
 use crate::progress::settled::{SettledView, TimedView};
@@ -44,6 +47,36 @@ pub(crate) struct TemporalOp<F: Family, K: Sink, P: Progress> {
     sink: K,
     stage: OutputStage,
     progress: P,
+    /// The time messages of the activation not swept yet
+    /// (`SweepMode::Activation`).
+    pending: PendingSweep,
+}
+
+/// The time messages an activation named and has not swept yet
+/// (`SweepMode::Activation`): the hull of their bands, each read as its
+/// message named its timestamp, and the highest timestamp they named, which
+/// the due windows learn once.
+#[derive(Default)]
+pub(crate) struct PendingSweep {
+    band: Option<Range<usize>>,
+    ts: Option<usize>,
+}
+
+impl PendingSweep {
+    /// A message whose highest timestamp is `ts` and whose band is `band`
+    /// (`None`: it selects none).
+    pub(crate) fn add(&mut self, band: Option<Range<usize>>, ts: usize) {
+        self.band = band_hull(self.band.take(), band);
+        self.ts = Some(self.ts.map_or(ts, |seen| seen.max(ts)));
+    }
+
+    /// What is pending, taken out: the hull of the bands (`None`: no message
+    /// selected one) and the highest timestamp; `None` when no message is
+    /// pending.
+    pub(crate) fn take(&mut self) -> Option<(Option<Range<usize>>, usize)> {
+        let ts = self.ts.take()?;
+        Some((self.band.take(), ts))
+    }
 }
 
 impl<F: Family, K: Sink, P: Progress> TemporalOp<F, K, P> {
@@ -57,6 +90,10 @@ impl<F: Family, K: Sink, P: Progress> TemporalOp<F, K, P> {
         sink: K,
         progress: P,
     ) -> Self {
+        assert!(
+            path.sweep != SweepMode::Activation || F::SWEEPS_BAND_ALONE,
+            "{name}: a family whose sweep reads its time message is swept one message at a time"
+        );
         TemporalOp {
             name,
             family,
@@ -71,12 +108,17 @@ impl<F: Family, K: Sink, P: Progress> TemporalOp<F, K, P> {
             sink,
             stage: OutputStage::with_capacity(8),
             progress,
+            pending: PendingSweep::default(),
         }
     }
 
     /// The time path: a time message at `time` (`None` when it names no time
     /// point) names its time points and, if the family reads them, their
-    /// timestamps, then reaches the keys it can change.
+    /// timestamps, then reaches the keys it can change. The timestamp enters
+    /// the observation sequence before anything reads it. Under
+    /// `SweepMode::Activation` the message only adds its band, read right
+    /// after it named its timestamp, to the activation's pending sweep
+    /// (`sweep_pending`).
     pub(crate) fn on_time(&mut self, time: &TDataTime, message: Option<TimeMessage>) {
         self.due.register_time(time);
         let Some(m) = message else {
@@ -89,6 +131,11 @@ impl<F: Family, K: Sink, P: Progress> TemporalOp<F, K, P> {
             return;
         }
         self.obs.name(&m);
+        if self.path.sweep == SweepMode::Activation {
+            let band = self.family.band(&m, &mut self.obs);
+            self.pending.add(band, m.ts_hi());
+            return;
+        }
         // A timestamp can make window ends known.
         if self.path.dated == DatedOrder::BeforeWalk {
             self.due.dated(m.ts_hi(), &mut self.store, &mut self.obs);
@@ -112,31 +159,34 @@ impl<F: Family, K: Sink, P: Progress> TemporalOp<F, K, P> {
             check_skipped_sweep(name, m, store.iter_mut(), |state| family.sweep(state, m, band.clone(), obs));
             return;
         }
-        // A band from 0 (unless the agenda files only the keys a message can
-        // change), a store without an agenda, or a sink that takes the
-        // verdicts in order visits every key in the map's order; otherwise the
-        // keys the agenda files at the band's start or above. Both pass over
-        // the keys whose state rejects the band, which a sweep leaves as it is.
-        let every_key = (band.start == 0 && path.walk != WalkRule::Filed) || !path.agenda || sink.order_sensitive();
-        {
-            let mut cx = Cx::new(obs, due, clocks, ports, sink, stage).swept();
-            let visit = |key: &Valuation, state: &mut F::State| family.on_date(key, state, m, band.clone(), &mut cx);
-            match path.walk {
-                WalkRule::FullAtZero | WalkRule::Filed if every_key => store.walk_all(band.start, band.end, visit),
-                WalkRule::FullAtZero | WalkRule::Filed => store.walk_band(band.start, band.end, Stale::Abort, name, visit),
-                WalkRule::FullAlways => store.for_each_mut(visit),
-            }
+        walk(name, family, *path, store, band, Some(m), Cx::new(obs, due, clocks, ports, sink, stage).swept());
+    }
+
+    /// The sweep of the activation's time messages (`SweepMode::Activation`),
+    /// once, before the activation's first fact, its first probe fact or its
+    /// end, whichever comes first: the due windows learn the highest timestamp
+    /// the messages named, before or after the walk over the keys of the hull
+    /// of their bands. Every message has named its timestamp by then, so each
+    /// key's update reads them all, and every message's band lies in the
+    /// hull: the keys emit at least what the sweeps one message at a time
+    /// would have (a parked beta whose timestamp one message bounds without
+    /// selecting it can be placed at once), each verdict once, and a parked
+    /// beta is placed before the activation's due visit. A due window filed
+    /// before the walk only schedules a visit, which computes the window
+    /// again; a key whose window the walk moves down is lowered by its family.
+    fn sweep_pending(&mut self) {
+        let Some((band, ts)) = self.pending.take() else {
+            return;
+        };
+        if self.path.dated == DatedOrder::BeforeWalk {
+            self.due.dated(ts, &mut self.store, &mut self.obs);
         }
-        sink.end_walk();
-        // Test, debug and checks builds: a key the agenda leaves out would
-        // have changed nothing the walk does.
-        #[cfg(any(test, debug_assertions, feature = "checks"))]
-        if path.walk == WalkRule::Filed {
-            for (key, state) in store.iter_mut() {
-                if crate::state::agenda::Banded::band_reject(state, band.start, band.end) {
-                    family.check_left_out(key, state, band.clone(), obs);
-                }
-            }
+        if let Some(band) = band {
+            let TemporalOp { name, family, path, obs, store, due, clocks, ports, sink, stage, .. } = self;
+            walk(name, family, *path, store, band, None, Cx::new(obs, due, clocks, ports, sink, stage).swept());
+        }
+        if self.path.dated == DatedOrder::AfterWalk {
+            self.due.dated(ts, &mut self.store, &mut self.obs);
         }
     }
 
@@ -147,6 +197,7 @@ impl<F: Family, K: Sink, P: Progress> TemporalOp<F, K, P> {
         message: &InputCapability<TDataTime>,
         facts: impl Iterator<Item = TransmissionType>,
     ) {
+        self.sweep_pending();
         self.due.register_time(message.time());
         let Some((lo, _)) = message.time().bounds() else {
             return;
@@ -173,6 +224,7 @@ impl<F: Family, K: Sink, P: Progress> TemporalOp<F, K, P> {
     /// The probe path: the facts of a message on the input the sink asks with
     /// go to the sink as they are; the family's keys never see them.
     pub(crate) fn on_probe(&mut self, message: &InputCapability<TDataTime>, facts: impl Iterator<Item = TransmissionType>) {
+        self.sweep_pending();
         let Some((lo, _)) = message.time().bounds() else {
             return;
         };
@@ -200,6 +252,10 @@ impl<F: Family, K: Sink, P: Progress> TemporalOp<F, K, P> {
         data: &[AntichainRef<'f, TDataTime>],
         mut give: impl FnMut(&Capability<TDataTime>, &mut Vec<TransmissionType>),
     ) {
+        // The activation's time messages reach the keys before the ports and
+        // the time input's settled set are reread, as each message's own
+        // sweep would.
+        self.sweep_pending();
         self.ports.resize_with(data.len(), SettledView::new);
         for (view, frontier) in self.ports.iter_mut().zip(data) {
             view.reread([frontier.clone()]);
@@ -286,5 +342,75 @@ impl<F: Family, K: Sink, P: Progress> TemporalOp<F, K, P> {
         let converted = self.due.clean(&self.view, &mut self.store, &mut self.obs);
         let TemporalOp { obs, due, clocks, ports, sink, stage, .. } = self;
         Cx::new(obs, due, clocks, ports, sink, stage).put_all(converted);
+    }
+}
+
+/// One sweep's walk over the keys of `band`, by the time path's walk rule:
+/// the sweep of the time message `m` at each key (`Family::on_date`), or for
+/// the sweep of an activation's messages (`m` is `None`) the sweep of the
+/// band alone (`Family::on_band`). A band from 0 (unless the agenda files
+/// only the keys a message can change), a store without an agenda, or a sink
+/// that takes the verdicts in order visits every key in the map's order;
+/// otherwise the keys the agenda files at the band's start or above. Both
+/// pass over the keys whose state rejects the band, which a sweep leaves as
+/// it is. Test, debug and checks builds check, under `WalkRule::Filed`, that
+/// a key the agenda leaves out would have changed nothing the walk does. The
+/// sweep of an activation runs that check once, against the hull: a key that
+/// one message's band would have left out but the hull covers is not
+/// checked against that band.
+pub(crate) fn walk<F: Family, K: Sink>(
+    name: &'static str,
+    family: &F,
+    path: TimePath,
+    store: &mut KeyedStore<Valuation, F::State>,
+    band: Range<usize>,
+    m: Option<&TimeMessage>,
+    mut cx: Cx<'_, F::Due, K>,
+) {
+    let every_key = (band.start == 0 && path.walk != WalkRule::Filed) || !path.agenda || cx.order_sensitive();
+    {
+        let visit = |key: &Valuation, state: &mut F::State| match m {
+            Some(m) => family.on_date(key, state, m, band.clone(), &mut cx),
+            None => family.on_band(key, state, band.clone(), &mut cx),
+        };
+        match path.walk {
+            WalkRule::FullAtZero | WalkRule::Filed if every_key => store.walk_all(band.start, band.end, visit),
+            WalkRule::FullAtZero | WalkRule::Filed => store.walk_band(band.start, band.end, Stale::Abort, name, visit),
+            WalkRule::FullAlways => store.for_each_mut(visit),
+        }
+    }
+    #[cfg(any(test, debug_assertions, feature = "checks"))]
+    if path.walk == WalkRule::Filed {
+        for (key, state) in store.iter_mut() {
+            if crate::state::agenda::Banded::band_reject(state, band.start, band.end) {
+                family.check_left_out(key, state, band.clone(), cx.obs);
+            }
+        }
+    }
+    cx.end_walk();
+}
+
+#[cfg(test)]
+mod sweep_mode_tests {
+    use super::Family;
+    use crate::operators::future_temporal::eventually_family::Eventually;
+    use crate::operators::future_temporal::not_until_family::NotUntil;
+    use crate::operators::future_temporal::until_family::Until;
+    use crate::operators::past_temporal::not_since_family::NotSince;
+    use crate::operators::past_temporal::once_family::Once;
+    use crate::operators::past_temporal::since_family::Since;
+
+    /// ONCE and EVENTUALLY sweep a band alone and can sweep an activation
+    /// once; SINCE and UNTIL read the alpha run at the message's own time
+    /// point, and NOT SINCE and NOT UNTIL never sweep, so `TemporalOp::new`
+    /// refuses `SweepMode::Activation` for them.
+    #[test]
+    fn only_the_families_whose_sweep_reads_its_band_alone_sweep_per_activation() {
+        assert!(<Once as Family>::SWEEPS_BAND_ALONE);
+        assert!(<Eventually as Family>::SWEEPS_BAND_ALONE);
+        assert!(!<Since as Family>::SWEEPS_BAND_ALONE);
+        assert!(!<Until as Family>::SWEEPS_BAND_ALONE);
+        assert!(!<NotSince as Family>::SWEEPS_BAND_ALONE);
+        assert!(!<NotUntil as Family>::SWEEPS_BAND_ALONE);
     }
 }

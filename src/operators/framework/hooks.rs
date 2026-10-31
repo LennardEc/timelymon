@@ -2,20 +2,24 @@
 //! the order an activation of [`super::TemporalOp`] takes them, with every
 //! position it put (`Puts`). A time message names its timestamp, wakes the keys the
 //! due windows hold for it, then walks the agenda's keys from the start of
-//! its band, as a sink that takes its verdicts in no order walks them. The
-//! store keeps an agenda, and the timestamps are those the time messages give.
+//! its band, as a sink that takes its verdicts in no order walks them
+//! (`temporal::walk` under `WalkRule::Filed`). The time messages of an
+//! activation (`activation`) name their timestamps and fold their bands into
+//! a `PendingSweep`, then wake the keys for the highest timestamp and walk
+//! once over the hull, as under `SweepMode::Activation`. The store keeps an
+//! agenda, and the timestamps are those the time messages give.
 
 use std::collections::BTreeMap;
 use std::ops::Range;
 
-use super::{Clocks, Cx, DueVisits, Family, Sink};
+use super::temporal::{walk, PendingSweep};
+use super::{Clocks, Cx, DatedOrder, DueVisits, Family, Sink, SweepMode, TimePath, WalkRule};
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 use crate::operators::future_temporal::future_operators::name_record;
 use crate::progress::frontiers::Port;
 use crate::progress::output::OutputStage;
 use crate::progress::settled::{SettledView, TimedView};
 use crate::progress::time_message::TimeMessage;
-use crate::state::agenda::Stale;
 use crate::state::store::KeyedStore;
 use crate::types::{TransmissionRange, Valuation};
 
@@ -72,15 +76,43 @@ impl<F: Family> Hooks<F> {
 
     /// The time message `m`.
     pub(crate) fn time(&mut self, m: TimeMessage) {
+        self.name(&m);
+        self.due.dated(m.ts_hi(), &mut self.store, &mut self.obs);
+        if let Some(band) = self.family.band(&m, &mut self.obs) {
+            self.walk(band, Some(&m));
+        }
+    }
+
+    /// The time messages `ms` of one activation, swept once over the hull of
+    /// their bands (`SweepMode::Activation`).
+    pub(crate) fn activation(&mut self, ms: &[TimeMessage]) {
+        let mut pending = PendingSweep::default();
+        for m in ms {
+            self.name(m);
+            pending.add(self.family.band(m, &mut self.obs), m.ts_hi());
+        }
+        let Some((band, ts)) = pending.take() else {
+            return;
+        };
+        self.due.dated(ts, &mut self.store, &mut self.obs);
+        if let Some(band) = band {
+            self.walk(band, None);
+        }
+    }
+
+    /// `m` names its time points and its timestamp.
+    fn name(&mut self, m: &TimeMessage) {
         self.clocks.time.name_range(m.lo, m.hi);
         self.clocks.all.name_range(m.lo, m.hi);
-        self.obs.name(&m);
-        self.due.dated(m.ts_hi(), &mut self.store, &mut self.obs);
+        self.obs.name(m);
+    }
+
+    /// The walk over the keys the agenda files in `band`, of the message `m`
+    /// or of an activation (`None`).
+    fn walk(&mut self, band: Range<usize>, m: Option<&TimeMessage>) {
+        let path = TimePath { dated: DatedOrder::BeforeWalk, sweep: SweepMode::Sweep, walk: WalkRule::Filed, agenda: true };
         let Hooks { family, due, store, obs, clocks, stage, put } = self;
-        if let Some(band) = family.band(&m, obs) {
-            let mut cx = Cx::new(obs, due, clocks, &[], put, stage).swept();
-            store.walk_band(band.start, band.end, Stale::Abort, "hooks", |key, state| family.on_date(key, state, &m, band.clone(), &mut cx));
-        }
+        walk("hooks", family, path, store, band, m, Cx::new(obs, due, clocks, &[], put, stage).swept());
     }
 
     /// The resolve, with each data input's settled set `ports` and the time

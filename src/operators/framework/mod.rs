@@ -2,7 +2,9 @@
 //!
 //! What every past and future temporal operator does in an activation is the
 //! same sequence: the time path (each time message names time points and
-//! their timestamps, and reaches the keys whose state it can change), the data
+//! their timestamps, and reaches the keys whose state it can change; under
+//! `SweepMode::Activation` the messages of an activation reach them once,
+//! together, before its first fact), the data
 //! path (each fact goes into its key's state), then the cut at the time
 //! domain's ceiling, the flush of the staged verdicts, the due visit, and the
 //! downgrade of the held capabilities, last. [`TemporalOp`] runs that
@@ -49,6 +51,15 @@ pub(crate) enum DatedOrder {
 pub(crate) enum SweepMode {
     /// The keys the message reaches are swept.
     Sweep,
+    /// The time messages of an activation are swept once, over the hull of
+    /// their bands, after every one of them has named its time points and
+    /// timestamp and before the activation's facts (`PendingSweep`). A band
+    /// only selects the records a sweep looks at again, and each record's
+    /// update reads its reach from the timestamps known, so one sweep with
+    /// all of them known emits at least what the sweeps one message at a
+    /// time would. Only for a family whose sweep reads its band alone
+    /// (`Family::SWEEPS_BAND_ALONE`).
+    Activation,
     /// tp = ts: every timestamp is known before the data, so a sweep cannot
     /// change a key and is skipped; with `check` (test builds) it runs anyway
     /// and checks that it changes nothing (`check_skipped_sweep`).

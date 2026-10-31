@@ -236,10 +236,12 @@ fn check_traces(formula: &str, a: usize, b: usize, agg: Agg, steady: bool) {
         assert!(!want.is_empty(), "{formula}: vacuous reference");
         for claims in [Claims::Watermark, Claims::Elapsed, Claims::IslandUndated, Claims::IslandDated] {
             let input = trace.input(seed, claims);
+            // Steps of 64 and 400 lines read many time messages per
+            // activation, which ONCE sweeps once over the hull of their bands.
             let configs: &[(usize, usize)] = match claims {
-                Claims::Watermark => &[(1, 1), (4, 1), (4, 7)],
-                Claims::Elapsed => &[(1, 1), (1, 7)],
-                Claims::IslandUndated | Claims::IslandDated => &[(1, 1), (1, 5)],
+                Claims::Watermark => &[(1, 1), (4, 1), (4, 7), (1, 64), (4, 64)],
+                Claims::Elapsed => &[(1, 1), (1, 7), (1, 64)],
+                Claims::IslandUndated | Claims::IslandDated => &[(1, 1), (1, 5), (1, 64), (1, 400)],
             };
             for &(workers, step) in configs {
                 let got = run(formula, &input, workers, step);

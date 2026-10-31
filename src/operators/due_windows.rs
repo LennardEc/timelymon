@@ -149,6 +149,12 @@ impl<H: HistoryPolicy> DueWindows<H> {
     pub(crate) fn len(&self) -> usize {
         self.due.len()
     }
+
+    /// The window `key` is filed under, for the tests.
+    #[cfg(test)]
+    pub(crate) fn filed_window(&self, key: &Vec<Constant>) -> Option<DueWindow> {
+        self.due.filed_window(key)
+    }
 }
 
 /// The reach of an item at a time point through a window ending at b, for

@@ -46,15 +46,17 @@ use crate::progress::time_message::TimeMessage;
 use crate::state::store::KeyedStore;
 
 /// The time path of ONCE and of the ONCE aggregation with a window without an
-/// end. Every key whose output runs emits at every time message, so the sweep
-/// visits it. With [a,*), a > 0, a key whose window cannot open before a
-/// timestamp reaches its opening leaves the agenda, and a timestamp that
-/// reaches it brings it back before the sweep of its message
-/// (`OnceKeys::Waiting`); [0,*) keeps no agenda.
-fn once_unbounded_path(interval: TimeInterval) -> TimePath {
+/// end. Every key whose output runs emits at every sweep, so the sweep visits
+/// it: once per activation over the hull of its messages' bands, or under
+/// `--tp-eq-ts` (`tp_eq_ts`) once per time message. With [a,*), a > 0, a key
+/// whose window cannot open before a timestamp reaches its opening leaves the
+/// agenda, and a timestamp that reaches it brings it back before the sweep
+/// that follows the timestamp (`OnceKeys::Waiting`); [0,*) keeps no agenda.
+fn once_unbounded_path(interval: TimeInterval, tp_eq_ts: bool) -> TimePath {
     let waits = interval.get_start() > 0;
     let walk = if waits { WalkRule::Filed } else { WalkRule::FullAlways };
-    TimePath { dated: DatedOrder::BeforeWalk, sweep: SweepMode::Sweep, walk, agenda: waits }
+    let sweep = if tp_eq_ts { SweepMode::Sweep } else { SweepMode::Activation };
+    TimePath { dated: DatedOrder::BeforeWalk, sweep, walk, agenda: waits }
 }
 
 /// The resolved timestamp of `tp`: Some(ts) iff the timestamp of `tp` has
@@ -952,25 +954,29 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
     //    [a,*) has no lazy analogue at all (BetaSatisfactionAInf is still
     //    eager on the merged path).
     /// ONCE over `interval`, bounded or not: the window decides the time path.
+    /// Outside tp = ts the time messages of an activation are swept once, over
+    /// the hull of their bands, after all of them named their timestamps
+    /// (`SweepMode::Activation`).
     ///
-    /// A bounded window: a timestamp is filed with the due windows before the
-    /// sweep; a band from 0 visits every key, one from above 0 the keys the
-    /// agenda files in it (keyed at `AgendaSlot::slot`, a time point, never a
-    /// timestamp: a later time message can carry a lower timestamp). Under tp =
-    /// ts a beta's whole window is known when it arrives and is emitted then,
-    /// so a time event cannot add to any key (no window is incomplete, no beta
-    /// waits for its timestamp): the per-time-event sweep and the agenda that
-    /// steers it are skipped, and the time path keeps the clock, the clean-up
-    /// registration and the owed-hull bookkeeping (the downgrade reads the
-    /// frontiers, not the sweep); test builds still run the sweep and check
-    /// that it would not have changed a key. A bounded ONCE that answers by
+    /// A bounded window: the activation's highest timestamp is filed with the
+    /// due windows before the sweep; a band from 0 visits every key, one from
+    /// above 0 the keys the agenda files in it (keyed at `AgendaSlot::slot`, a
+    /// time point, never a timestamp: a later time message can carry a lower
+    /// timestamp). Under tp = ts a beta's whole window is known when it
+    /// arrives and is emitted then, so a time event cannot add to any key (no
+    /// window is incomplete, no beta waits for its timestamp): the sweep and
+    /// the agenda that steers it are skipped, and the time path keeps the
+    /// clock, the clean-up registration and the owed-hull bookkeeping (the
+    /// downgrade reads the frontiers, not the sweep); test builds still run the
+    /// sweep of each time message and check that it would not have changed a
+    /// key. A bounded ONCE that answers by
     /// arithmetic (tp = ts under a domain cut) answers for the time points
     /// after the trace too; its consumer discards those, and the owed set, cut
     /// at the ceiling, holds no capability for them.
     ///
-    /// An unbounded window: every key whose output runs emits at every time
-    /// message, so it is swept, and nothing is ever expirable, so there are no
-    /// due windows (the note on the expiry agenda above). [0,*) keeps no
+    /// An unbounded window: every key whose output runs emits at every sweep,
+    /// so it is swept, and nothing is ever expirable, so there are no due
+    /// windows (the note on the expiry agenda above). [0,*) keeps no
     /// agenda; [a,*), a > 0, keeps one that leaves out the keys waiting for a
     /// timestamp to open their window (`once_unbounded_path`). Its state's
     /// clock moves with every time message (`Once`'s clock bump), and it reads
@@ -984,10 +990,10 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
     ) -> MonitorReturn<'scope, TDataTime> {
         let bounded = !interval.is_infinite();
         let path = if bounded {
-            let sweep = if options.tp_eq_ts() { SweepMode::Identity { check: cfg!(test) } } else { SweepMode::Sweep };
+            let sweep = if options.tp_eq_ts() { SweepMode::Identity { check: cfg!(test) } } else { SweepMode::Activation };
             TimePath { dated: DatedOrder::BeforeWalk, sweep, walk: WalkRule::FullAtZero, agenda: !options.tp_eq_ts() }
         } else {
-            once_unbounded_path(interval)
+            once_unbounded_path(interval, options.tp_eq_ts())
         };
         let end = EndPath { cut_at_ceiling: bounded, visit: VisitOrder::AfterFlush, eos: EosGate::Never };
         let obs = ObservationSequence::new(if bounded { options.lookup() } else { options.lookup().in_trace() });
@@ -1040,7 +1046,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
     /// The ONCE aggregation, either window, off the LETPAST cycle or on it:
     /// on it when the operand reads the loop's feedback. Every key is swept
-    /// at every time message, and a bounded window's store keeps no agenda
+    /// once per activation over the hull of its time messages' bands (under
+    /// tp = ts at every time message), and a bounded window's store keeps no
+    /// agenda
     /// (by measurement: the operator bumps every receiving key's ceiling to
     /// the GLOBAL highest time point, `Once`'s clock bump, so the agenda's
     /// band predicate `lower > max_tp` is VACUOUS by construction;
@@ -1079,10 +1087,11 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         group_by: Vec<String>,
     ) -> MonitorReturn<'scope, TDataTime> {
         let on_cycle = !options.cycle_ports().on_cycle().is_empty();
+        let sweep = if options.tp_eq_ts() { SweepMode::Sweep } else { SweepMode::Activation };
         let path = if interval.is_infinite() {
-            once_unbounded_path(interval)
+            once_unbounded_path(interval, options.tp_eq_ts())
         } else {
-            TimePath { dated: DatedOrder::AfterWalk, sweep: SweepMode::Sweep, walk: WalkRule::FullAlways, agenda: false }
+            TimePath { dated: DatedOrder::AfterWalk, sweep, walk: WalkRule::FullAlways, agenda: false }
         };
         let end = EndPath { cut_at_ceiling: false, visit: VisitOrder::AfterFlush, eos: EosGate::Never };
         let obs = ObservationSequence::new(options.lookup().in_trace());

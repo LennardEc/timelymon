@@ -36,7 +36,14 @@ pub fn message_selector(
     if m.lo == m.hi {
         return first;
     }
-    match (first, select(m.hi)) {
+    band_hull(first, select(m.hi))
+}
+
+/// The hull of two selectors, from the lower start to the higher end; the one
+/// there is when the other selects nothing. A selector only chooses which
+/// records a sweep looks at again, so the hull serves for both.
+pub fn band_hull(a: Option<Range<usize>>, b: Option<Range<usize>>) -> Option<Range<usize>> {
+    match (a, b) {
         (Some(a), Some(b)) => Some(a.start.min(b.start)..a.end.max(b.end)),
         (one, other) => one.or(other),
     }
@@ -56,5 +63,23 @@ pub fn build_range(range: Range<usize>, tp: usize) -> Range<usize> {
         range.start..tp
     } else {
         range
+    }
+}
+
+#[cfg(test)]
+mod band_hull_tests {
+    use super::band_hull;
+
+    /// The hull runs from the lower start to the higher end, over a gap
+    /// between the two too; a selector that selects nothing leaves the other.
+    #[test]
+    fn the_hull_of_two_selectors() {
+        assert_eq!(band_hull(None, None), None);
+        assert_eq!(band_hull(Some(2..5), None), Some(2..5));
+        assert_eq!(band_hull(None, Some(2..5)), Some(2..5));
+        assert_eq!(band_hull(Some(2..5), Some(8..9)), Some(2..9));
+        assert_eq!(band_hull(Some(8..9), Some(2..5)), Some(2..9));
+        assert_eq!(band_hull(Some(2..7), Some(4..6)), Some(2..7));
+        assert_eq!(band_hull(Some(3..3), Some(1..1)), Some(1..3));
     }
 }

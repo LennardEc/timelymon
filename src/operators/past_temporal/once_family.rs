@@ -12,12 +12,14 @@
 //! timestamp a above its earliest beta's (`OverlapFreeSequencesPast::opens_at`).
 //! Once a visit found that no timestamp known reaches it, the key leaves the
 //! agenda (`wait`) and is filed under it (`WakeIndex`); it comes back when a
-//! timestamp reaches it, before the sweep of that timestamp's message, or
-//! when a beta of it arrives. The sweeps it misses only raise its clock, and
-//! the message that brings it back names a time point above every one named
-//! before: timestamps never decrease, and every timestamp known was below the
-//! opening when the key left. So its own sweep raises the clock as far as
-//! the missed ones would have, and the key emits what it would have.
+//! timestamp reaches it, before the sweep that follows the timestamp (that of
+//! its message, or of the activation that names it), or when a beta of it
+//! arrives. The sweeps it misses only raise its clock, and the message that
+//! brings it back names a time point above every one named before:
+//! timestamps never decrease, and every timestamp known was below the
+//! opening when the key left. So its own sweep, whose band ends at the
+//! highest time point its activation named, raises the clock as far as the
+//! missed ones would have, and the key emits what it would have.
 
 use std::cmp::max;
 use std::ops::Range;
@@ -78,6 +80,8 @@ impl Family for Once {
     type Swept = Range<usize>;
     /// The settled set of the time input and the data input.
     const INPUTS: InputSet = InputSet::ALPHA;
+    /// A key's update reads its band and the timestamps known alone.
+    const SWEEPS_BAND_ALONE: bool = true;
 
     fn new_state(&self) -> Self::State {
         init_overlap_free_past_once(self.interval)
@@ -87,14 +91,7 @@ impl Family for Once {
         once_message_selector(m, self.interval, obs)
     }
 
-    fn on_date<K: Sink>(
-        &self,
-        key: &Valuation,
-        state: &mut Self::State,
-        _m: &TimeMessage,
-        band: Range<usize>,
-        cx: &mut Cx<'_, Self::Due, K>,
-    ) {
+    fn on_band<K: Sink>(&self, key: &Valuation, state: &mut Self::State, band: Range<usize>, cx: &mut Cx<'_, Self::Due, K>) {
         let verdicts = match cx.due {
             OnceKeys::Windows(due) => {
                 let before = once_due::mark(state.as_ref());
@@ -174,7 +171,7 @@ impl Family for Once {
 
 /// A bounded ONCE's due windows; an unbounded one has none. A window [a,*),
 /// a > 0: a timestamp brings the keys it opens back to the agenda, before the
-/// sweep of its message.
+/// sweep that follows it.
 impl DueVisits<OnceState> for OnceKeys {
     fn register_time(&mut self, time: &TDataTime) {
         if let OnceKeys::Windows(due) = self {
@@ -253,6 +250,47 @@ mod waiting_keys_tests {
         assert_eq!((waits(&mut hooks, &k1), waits(&mut hooks, &k2)), (None, Some(7)));
         hooks.time(TimeMessage::point(6, ts[6]));
         hooks.time(TimeMessage::point(7, ts[7]));
+        assert_eq!((waits(&mut hooks, &k1), waits(&mut hooks, &k2)), (None, None));
+        let holds = |betas: &[usize], i: usize| betas.iter().any(|j| *j <= i && ts[i] - ts[*j] >= 5);
+        let expected: BTreeMap<(Valuation, usize), usize> = [(&k1, &[1][..]), (&k2, &[2, 3][..])]
+            .into_iter()
+            .flat_map(|(k, betas)| (0..8).filter(move |i| holds(betas, *i)).map(move |i| ((k.clone(), i), 1)))
+            .collect();
+        assert_eq!(hooks.put.0, expected);
+    }
+
+    // The case above with the time messages read four activations at a time
+    // and swept once each, over the hull of their bands
+    // (`SweepMode::Activation`): 0 and 1, key 1's beta, 2 and 3, key 2's
+    // beta, 4, key 2's late beta, then 5, 6 and 7. Key 1 waits for 6 after
+    // the sweep of 2 and 3 (no timestamp known reaches 6), key 2 for 9 after
+    // that of 4; the late beta brings key 2 back, and the timestamp 8 of the
+    // last activation brings key 1 back before its sweep. Each position is
+    // put once, where the betas make ONCE hold in the whole trace.
+    #[test]
+    fn a_key_whose_window_cannot_open_yet_leaves_the_activation_walk() {
+        let interval = TimeInterval::new(5, TS::INFINITY);
+        let mut hooks = Hooks::new(Once::new(interval, true), OnceKeys::of(interval));
+        let ts = [0, 1, 2, 4, 5, 6, 7, 8];
+        let (k1, k2) = (vec![Int(1)], vec![Int(2)]);
+        let waits = |hooks: &mut Hooks<Once>, key: &Valuation| {
+            let state = hooks.store.get_mut(key).expect("the key is held");
+            assert_eq!(state.slot().is_none(), state.waits().is_some(), "a key leaves the agenda while it waits");
+            state.waits()
+        };
+        let messages = |tps: std::ops::RangeInclusive<usize>| tps.map(|tp| TimeMessage::point(tp, ts[tp])).collect::<Vec<_>>();
+        hooks.activation(&messages(0..=1));
+        hooks.fact(Port::Alpha, &k1, 1);
+        assert_eq!(waits(&mut hooks, &k1), None, "only a sweep that finds nothing lets a key wait");
+        hooks.activation(&messages(2..=3));
+        assert_eq!(waits(&mut hooks, &k1), Some(6));
+        assert_eq!(hooks.store.lowest_slot(), None, "the agenda files no key");
+        hooks.fact(Port::Alpha, &k2, 3);
+        hooks.activation(&messages(4..=4));
+        assert_eq!((waits(&mut hooks, &k1), waits(&mut hooks, &k2)), (Some(6), Some(9)));
+        hooks.fact(Port::Alpha, &k2, 2);
+        assert_eq!(waits(&mut hooks, &k2), None, "a beta brings its key back");
+        hooks.activation(&messages(5..=7));
         assert_eq!((waits(&mut hooks, &k1), waits(&mut hooks, &k2)), (None, None));
         let holds = |betas: &[usize], i: usize| betas.iter().any(|j| *j <= i && ts[i] - ts[*j] >= 5);
         let expected: BTreeMap<(Valuation, usize), usize> = [(&k1, &[1][..]), (&k2, &[2, 3][..])]

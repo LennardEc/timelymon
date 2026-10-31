@@ -15,11 +15,17 @@
 //! must agree, up to the number of runs a key or a subscriber holds: one
 //! sweep over a range can merge two runs whose outputs meet that sweeps one
 //! time point at a time leave apart, which covers the same time points.
+//!
+//! Outside tp = ts, ONCE and EVENTUALLY sweep the time messages of an
+//! activation once, over the hull of their bands (`SweepMode::Activation`).
+//! A second driver checks that this emits what the sweeps one message at a
+//! time emit, each position once, and leaves the same states.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimestampLookup};
+use crate::operators::framework::temporal::PendingSweep;
 use crate::operators::data_structures::overlap_free_partial_sequences::future_until::overlap_free_partial_sequence::{
     init_overlap_free_partial_future, OverlapFreePartialSequencesFuture,
 };
@@ -96,6 +102,14 @@ fn tuple(t: u8) -> Vec<Constant> {
     vec![Constant::Int(t as i64)]
 }
 
+/// A family whose sweep reads its band alone: the band of a time message,
+/// read right after the message named its timestamp, and a key's update over
+/// a band.
+trait BandFamily: Family {
+    fn band(m: &TimeMessage, interval: TimeInterval, obs: &mut ObservationSequence) -> Option<Range<usize>>;
+    fn update(key: &mut Self::Key, obs: &mut ObservationSequence, band: Range<usize>) -> Vec<(u8, Vec<Range<usize>>)>;
+}
+
 /// ONCE and PREVIOUS, EVENTUALLY and NEXT: a beta goes in as `beta` puts it,
 /// a time message is swept over the selector `select` picks.
 macro_rules! sequence_family {
@@ -104,6 +118,14 @@ macro_rules! sequence_family {
      select: |$m:ident, $interval:ident, $obs:ident| $select:expr
      $(, compared: |$ckey:ident| $compared:expr)?) => {
         struct $name;
+        impl BandFamily for $name {
+            fn band($m: &TimeMessage, $interval: TimeInterval, $obs: &mut ObservationSequence) -> Option<Range<usize>> {
+                $select
+            }
+            fn update(key: &mut Self::Key, obs: &mut ObservationSequence, band: Range<usize>) -> Vec<(u8, Vec<Range<usize>>)> {
+                vec![(0, key.update(obs, band))]
+            }
+        }
         impl Family for $name {
             type Key = Box<dyn $trait>;
             $(fn compared($ckey: &mut Self::Key) -> String {
@@ -114,12 +136,11 @@ macro_rules! sequence_family {
             }
             fn sweep(
                 key: &mut Self::Key,
-                $obs: &mut ObservationSequence,
-                $m: &TimeMessage,
-                $interval: TimeInterval,
+                obs: &mut ObservationSequence,
+                m: &TimeMessage,
+                interval: TimeInterval,
             ) -> Vec<(u8, Vec<Range<usize>>)> {
-                let selected: Option<Range<usize>> = $select;
-                selected.map_or(Vec::new(), |range| vec![(0, key.update($obs, range))])
+                Self::band(m, interval, obs).map_or(Vec::new(), |range| Self::update(key, obs, range))
             }
             fn record(
                 $key: &mut Self::Key,
@@ -282,18 +303,28 @@ struct Instance<F: Family> {
     keys: BTreeMap<u8, F::Key>,
     /// What was emitted, by key and beta tuple.
     emitted: BTreeMap<(u8, u8), BTreeSet<usize>>,
+    /// The positions emitted again, by key and beta tuple.
+    again: Vec<(u8, u8, usize)>,
 }
 
 impl<F: Family> Instance<F> {
     fn new(lookup: TimestampLookup) -> Self {
-        Instance { obs: ObservationSequence::new(lookup), highest: 0, keys: BTreeMap::new(), emitted: BTreeMap::new() }
+        Instance {
+            obs: ObservationSequence::new(lookup),
+            highest: 0,
+            keys: BTreeMap::new(),
+            emitted: BTreeMap::new(),
+            again: Vec::new(),
+        }
     }
 
     fn emit(&mut self, key: u8, out: Vec<(u8, Vec<Range<usize>>)>) {
         for (t, ranges) in out {
             let set = self.emitted.entry((key, t)).or_default();
-            for range in ranges {
-                set.extend(range);
+            for tp in ranges.into_iter().flatten() {
+                if !set.insert(tp) {
+                    self.again.push((key, t, tp));
+                }
             }
         }
     }
@@ -319,6 +350,28 @@ impl<F: Family> Instance<F> {
 
     fn states(&mut self) -> Vec<(u8, String)> {
         self.keys.iter_mut().map(|(k, key)| (*k, F::compared(key))).collect()
+    }
+}
+
+impl<F: BandFamily> Instance<F> {
+    /// The time messages `ms` of one activation: each names its timestamp and
+    /// adds its band, read right then, to the pending sweep; then every key
+    /// is swept once over the hull.
+    fn activation(&mut self, ms: &[TimeMessage], interval: TimeInterval) {
+        let mut pending = PendingSweep::default();
+        for m in ms {
+            self.obs.name(m);
+            self.highest = self.highest.max(m.hi);
+            pending.add(F::band(m, interval, &mut self.obs), m.ts_hi());
+        }
+        let Some((Some(band), _)) = pending.take() else {
+            return;
+        };
+        let keys: Vec<u8> = self.keys.keys().copied().collect();
+        for k in keys {
+            let out = F::update(self.keys.get_mut(&k).unwrap(), &mut self.obs, band.clone());
+            self.emit(k, out);
+        }
     }
 }
 
@@ -379,6 +432,115 @@ fn range_sweep_equals_point_sweeps<F: Family>(name: &str, interval: TimeInterval
     }
 }
 
+/// Drives two instances with the same records and time messages: one sweeps
+/// each time message as it names its timestamp, the other sweeps the
+/// messages of an activation once, over the hull of their bands. Every time
+/// point has a timestamp, drawn up front, that does not decrease with the
+/// time point, with repeats and jumps; the time points are named one per
+/// message, in a random order, 1 to 8 per activation. Records arrive at
+/// random time points between activations, also before their timestamp.
+/// `past` tells ONCE (a beta at or before the position) from EVENTUALLY.
+///
+/// After every step: neither emitted a position twice; whatever either
+/// emitted holds in the whole trace (the operators emit only what no
+/// timestamp still to come can change); and the sweep per activation emitted
+/// at least what the sweeps per message emitted. It reads every timestamp of
+/// the activation and the hull holds every message's band, so it can place a
+/// parked beta (or find it dead) that no single message's band reached: a
+/// timestamp that bounds a beta's timestamp without reaching any beta itself
+/// selects no band of its own. Once every time point is named, both emitted
+/// exactly what holds in the whole trace.
+fn activation_sweep_covers_message_sweeps<F: BandFamily>(
+    name: &str,
+    interval: TimeInterval,
+    past: bool,
+    seeds: std::ops::Range<u64>,
+) {
+    for seed in seeds {
+        let mut rng = XorShift::new(seed);
+        let n = 20 + rng.below(30);
+        let mut ts = Vec::with_capacity(n);
+        let mut t = rng.below(5);
+        for _ in 0..n {
+            t += match rng.below(4) {
+                0 => 0,
+                1 | 2 => 1 + rng.below(2),
+                _ => 3 + rng.below(6),
+            };
+            ts.push(t);
+        }
+        let mut order: Vec<usize> = (0..n).collect();
+        for i in (1..n).rev() {
+            order.swap(i, rng.below(i + 1));
+        }
+        // What holds in the whole trace, by key, from the betas so far.
+        let mut betas: BTreeMap<u8, BTreeSet<usize>> = BTreeMap::new();
+        let holds = |betas: &BTreeMap<u8, BTreeSet<usize>>| -> BTreeMap<(u8, u8), BTreeSet<usize>> {
+            betas
+                .iter()
+                .map(|(k, js)| {
+                    let at = (0..n).filter(|i| {
+                        js.iter().any(|j| {
+                            let (early, late) = if past { (*j, *i) } else { (*i, *j) };
+                            let d = ts[late] - ts[early];
+                            early <= late && d >= interval.get_start() && interval.get_end().map_or(true, |b| d <= b)
+                        })
+                    });
+                    ((*k, 0), at.collect())
+                })
+                .collect()
+        };
+        let mut named = 0;
+        let mut messages: Instance<F> = Instance::new(TimestampLookup::Given);
+        let mut activations: Instance<F> = Instance::new(TimestampLookup::Given);
+        let mut log = Vec::new();
+        for step in 0..=150 {
+            // The last step names every time point not named yet.
+            let last = step == 150;
+            if last || (rng.below(5) < 2 && named < n) {
+                let upto = if last { n } else { (named + 1 + rng.below(8)).min(n) };
+                let batch: Vec<TimeMessage> = order[named..upto].iter().map(|&tp| TimeMessage::point(tp, ts[tp])).collect();
+                named = upto;
+                log.push(format!("reads {:?}", batch.iter().map(|m| (m.lo, m.ts_hi())).collect::<Vec<_>>()));
+                for m in &batch {
+                    messages.message(m, interval);
+                }
+                activations.activation(&batch, interval);
+            } else {
+                let record = Record::Beta(rng.below(2) as u8, 0, rng.below(n));
+                if let Record::Beta(k, _, tp) = record {
+                    betas.entry(k).or_default().insert(tp);
+                }
+                log.push(format!("{record:?}"));
+                messages.record(record, interval);
+                activations.record(record, interval);
+            }
+            let ctx = || format!("{name} {interval:?}, seed {seed}, step {step}:\n  {}", log.join("\n  "));
+            assert!(messages.again.is_empty(), "emitted again one message at a time {:?}: {}", messages.again, ctx());
+            assert!(activations.again.is_empty(), "emitted again per activation {:?}: {}", activations.again, ctx());
+            let truth = holds(&betas);
+            for instance in [&messages.emitted, &activations.emitted] {
+                for (key, tps) in instance {
+                    let wrong: Vec<&usize> = tps.iter().filter(|tp| !truth.get(key).is_some_and(|t| t.contains(tp))).collect();
+                    assert!(wrong.is_empty(), "{key:?} emitted {wrong:?}, which does not hold: {}", ctx());
+                }
+            }
+            for (key, tps) in &messages.emitted {
+                let missing: Vec<&usize> = tps.difference(&activations.emitted[key]).collect();
+                assert!(missing.is_empty(), "{key:?}: the sweep per activation lacks {missing:?}: {}", ctx());
+            }
+            if last {
+                let truth: BTreeMap<(u8, u8), BTreeSet<usize>> = truth.into_iter().filter(|(_, tps)| !tps.is_empty()).collect();
+                for instance in [&messages.emitted, &activations.emitted] {
+                    let emitted: BTreeMap<(u8, u8), BTreeSet<usize>> =
+                        instance.iter().filter(|(_, tps)| !tps.is_empty()).map(|(k, tps)| (*k, tps.clone())).collect();
+                    assert_eq!(emitted, truth, "at the end: {}", ctx());
+                }
+            }
+        }
+    }
+}
+
 fn bounded(a: usize, b: usize) -> TimeInterval {
     TimeInterval::new(a, TS::FINITE(b))
 }
@@ -430,5 +592,21 @@ fn since_range_sweep_equals_point_sweeps() {
 fn until_range_sweep_equals_point_sweeps() {
     for interval in [bounded(0, 3), bounded(2, 5), unbounded(0), unbounded(2)] {
         range_sweep_equals_point_sweeps::<Until>("UNTIL", interval, SEEDS);
+    }
+}
+
+#[test]
+fn once_activation_sweep_covers_message_sweeps() {
+    for interval in [bounded(0, 3), bounded(2, 5), bounded(0, 0), unbounded(0), unbounded(2)] {
+        activation_sweep_covers_message_sweeps::<Once>("ONCE", interval, true, SEEDS);
+        activation_sweep_covers_message_sweeps::<OnceInLetPast>("ONCE aggregation in LETPAST", interval, true, SEEDS);
+    }
+}
+
+#[test]
+fn eventually_activation_sweep_covers_message_sweeps() {
+    for interval in [bounded(0, 3), bounded(2, 5), unbounded(2)] {
+        activation_sweep_covers_message_sweeps::<Eventually>("EVENTUALLY", interval, false, SEEDS);
+        activation_sweep_covers_message_sweeps::<EventuallyAggregation>("EVENTUALLY aggregation", interval, false, SEEDS);
     }
 }

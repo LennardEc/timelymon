@@ -79,11 +79,12 @@
 //! - ONCE and EVENTUALLY [a,b] and their aggregations: under the timestamp
 //!   contract every time point whose timestamp can place a parked beta onto a
 //!   record lies in the record's window and gets its timestamp before it
-//!   settles, and the sweep of each timestamp covers the parked betas it can
-//!   place, its own time point's included. So a parked beta is placed, or
-//!   dead, before the window settles. Test, debug and checks builds check that
-//!   no released parked beta holds a position of a removed record
-//!   (`SettledRuns`).
+//!   settles, and the sweep that follows each timestamp (of its message, or
+//!   of the activation that names it, before the activation's due visit)
+//!   covers the parked betas it can place, its own time point's included. So
+//!   a parked beta is placed, or dead, before the window settles. Test, debug
+//!   and checks builds check that no released parked beta holds a position
+//!   of a removed record (`SettledRuns`).
 //! - UNTIL resolves a parked beta in the visit, before the records it can
 //!   merge into, once everything its conversion reads is settled
 //!   (`parked_resolution` in `until_due`).
@@ -806,6 +807,13 @@ impl DueClean {
     /// Number of keys held; equals the operator's key count between passes.
     pub(crate) fn len(&self) -> usize {
         self.index.len()
+    }
+
+    /// The window `key` is filed under, for the tests (`None`: none, or the
+    /// key is not held).
+    #[cfg(test)]
+    pub(crate) fn filed_window(&self, key: &Vec<Constant>) -> Option<DueWindow> {
+        self.index.window(*self.key_ids.get(key)?)
     }
 }
 

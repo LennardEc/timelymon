@@ -8,7 +8,7 @@
 //! parks betas.
 //!
 //! A window without an end has no due windows and parks nothing. [a,*) with
-//! a > 0 sweeps the keys of its agenda at every time message (the band
+//! a > 0 sweeps the keys of its agenda at every sweep (the band
 //! `0..0`): a key leaves it once it is complete, when no timestamp still to
 //! come can give it a verdict (`OverlapFreeSequencesFuture::note_complete`),
 //! and comes back with a beta later than its latest. Its timestamp history
@@ -120,6 +120,8 @@ impl Family for Eventually {
     type Swept = Range<usize>;
     /// The settled set of the time input and the data input.
     const INPUTS: InputSet = InputSet::ALPHA;
+    /// A key's update reads its band and the timestamps known alone.
+    const SWEEPS_BAND_ALONE: bool = true;
 
     fn new_state(&self) -> Self::State {
         init_overlap_free_future_eventually(self.interval)
@@ -142,14 +144,7 @@ impl Family for Eventually {
 
     /// An update can place a parked beta ahead of the key's first run: the key
     /// moves to its window.
-    fn on_date<K: Sink>(
-        &self,
-        key: &Valuation,
-        state: &mut Self::State,
-        _m: &TimeMessage,
-        band: Range<usize>,
-        cx: &mut Cx<'_, Self::Due, K>,
-    ) {
+    fn on_band<K: Sink>(&self, key: &Valuation, state: &mut Self::State, band: Range<usize>, cx: &mut Cx<'_, Self::Due, K>) {
         let marks = window_marks(state.as_ref());
         let verdicts = state.update(cx.obs, band);
         self.refile(key, state, false, marks, cx.due, cx.obs);
@@ -322,6 +317,33 @@ mod open_keys_tests {
         assert_eq!(hooks.put.0, expected(&[(&key, &[20, 35])], 3, |tp| tp, 36));
     }
 
+    // The case above with the time messages read several per activation and
+    // swept once each, over the hull of their bands
+    // (`SweepMode::Activation`): the key leaves the walk once the
+    // activation that names 20's timestamp is swept, comes back with the
+    // beta at 35, and leaves again with the activation that names 35's
+    // timestamp. Each position is put once.
+    #[test]
+    fn a_complete_key_leaves_the_activation_walk_until_a_later_beta() {
+        let mut hooks = eventually(3);
+        let key = vec![Int(1)];
+        let messages = |tps: &mut dyn Iterator<Item = usize>| tps.map(|tp| TimeMessage::point(tp, tp)).collect::<Vec<_>>();
+        hooks.activation(&messages(&mut (0..=15).chain([30])));
+        hooks.fact(Port::Alpha, &key, 20);
+        assert!(slot(&mut hooks, &key).is_some(), "the beta at 20 waits for its timestamp");
+        hooks.activation(&messages(&mut (16..20)));
+        assert!(slot(&mut hooks, &key).is_some(), "the beta at 20 waits for its timestamp");
+        hooks.activation(&messages(&mut (20..25)));
+        assert_eq!(slot(&mut hooks, &key), None, "complete at 20's timestamp");
+        assert_eq!(hooks.store.lowest_slot(), None, "the agenda files no key");
+        hooks.activation(&messages(&mut (25..30)));
+        hooks.fact(Port::Alpha, &key, 35);
+        assert!(slot(&mut hooks, &key).is_some(), "a later beta brings the key back");
+        hooks.activation(&messages(&mut (31..=35)));
+        assert_eq!(slot(&mut hooks, &key), None, "complete at 35's timestamp");
+        assert_eq!(hooks.put.0, expected(&[(&key, &[20, 35])], 3, |tp| tp, 36));
+    }
+
     // EVENTUALLY [7,*), ts(tp) = tp + tp/3. Key 1 gets a beta at 100 while
     // only 0..=50 and 120 have their timestamps, and covers what the lower
     // bound of its timestamp reaches; key 2's beta at 10 is complete at
@@ -361,5 +383,113 @@ mod open_keys_tests {
         assert!(matches!(hooks.obs.interval_at(0), InfinityIntervals::Literal(first, _) if first == pruned));
         hooks.fact(Port::Alpha, &k3, 296);
         assert_eq!(hooks.put.0, expected(&[(&k1, &[100]), (&k2, &[10]), (&k3, &[296])], a, ts, 300));
+    }
+
+    /// EVENTUALLY [a,b] through its due windows, two stores fed the same
+    /// betas and timestamps: one swept per time message, one per activation
+    /// of 1 to 6 messages, the time points named shuffled within windows of
+    /// six, one time point live and without its timestamp until the end,
+    /// betas at and above the settled prefix and there, and the prefix
+    /// cleaned as it grows. After every step neither put a position twice,
+    /// whatever either put holds in the whole trace, and the sweep per
+    /// activation put at least what the sweeps per message put; once
+    /// everything is named and settled, both put exactly what holds.
+    #[test]
+    fn bounded_activations_clean_as_messages_do() {
+        struct Lcg(u64);
+        impl Lcg {
+            fn below(&mut self, n: usize) -> usize {
+                self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                ((self.0 >> 33) % n as u64) as usize
+            }
+        }
+        for (a, b) in [(0, 3), (2, 5), (1, 1)] {
+            for seed in 1..60u64 {
+                let mut rng = Lcg(seed);
+                let n = 60;
+                let mut ts = Vec::with_capacity(n + 1);
+                let mut t = 0;
+                for _ in 0..n {
+                    t += [0, 1, 1, 2, 4][rng.below(5)];
+                    ts.push(t);
+                }
+                // A last time point past every window, so every window ends.
+                ts.push(t + b + 1);
+                let held = 10 + rng.below(20);
+                let mut order: Vec<usize> = (0..n).filter(|tp| *tp != held).collect();
+                for chunk in order.chunks_mut(6) {
+                    for i in (1..chunk.len()).rev() {
+                        chunk.swap(i, rng.below(i + 1));
+                    }
+                }
+                order.extend([held, n]);
+                let interval = TimeInterval::new(a, TS::FINITE(b));
+                let new = || {
+                    let family = Eventually::new(interval, false);
+                    let due = family.due();
+                    Hooks::new(family, due)
+                };
+                let (mut messages, mut activations) = (new(), new());
+                let mut betas: BTreeMap<i64, Vec<usize>> = BTreeMap::new();
+                let mut log: Vec<String> = Vec::new();
+                let mut named = vec![false; n + 1];
+                let mut next = 0;
+                let ctx = |seed: u64| format!("EVENTUALLY [{a},{b}] seed {seed}");
+                while next < order.len() {
+                    let batch: Vec<TimeMessage> = order[next..(next + 1 + rng.below(6)).min(order.len())]
+                        .iter()
+                        .map(|&tp| TimeMessage::point(tp, ts[tp]))
+                        .collect();
+                    next += batch.len();
+                    log.push(format!("reads {:?}", batch.iter().map(|m| (m.lo, m.ts_hi())).collect::<Vec<_>>()));
+                    for m in &batch {
+                        messages.time(m.clone());
+                        named[m.lo] = true;
+                    }
+                    activations.activation(&batch);
+                    // The settled prefix: below the first time point without a
+                    // timestamp, the held time point left out while it has none.
+                    let prefix = (0..=n).find(|tp| !named[*tp] && *tp != held).unwrap_or(n + 1);
+                    for _ in 0..rng.below(4) {
+                        let low = if rng.below(4) == 0 && !named[held] { held } else { prefix };
+                        let tp = (low + rng.below(8)).min(n - 1);
+                        if tp >= prefix || (tp == held && !named[held]) {
+                            let k = rng.below(3) as i64;
+                            betas.entry(k).or_default().push(tp);
+                            log.push(format!("beta {k}@{tp}"));
+                            messages.fact(Port::Alpha, &vec![Int(k)], tp);
+                            activations.fact(Port::Alpha, &vec![Int(k)], tp);
+                        }
+                    }
+                    let live: Vec<(usize, usize)> =
+                        if !named[held] && held < prefix { vec![(held, held), open(prefix)] } else { vec![open(prefix)] };
+                    let f = frontier(&live);
+                    log.push(format!("clean {live:?}"));
+                    for hooks in [&mut messages, &mut activations] {
+                        hooks.clean(&TimedView::read(&[f.borrow(), f.borrow()]));
+                        assert!(hooks.put.0.values().all(|n| *n == 1), "{}: a position put twice", ctx(seed));
+                    }
+                    let truth = expected_bounded(&betas, a, b, &ts, n);
+                    for hooks in [&messages, &activations] {
+                        assert!(hooks.put.0.keys().all(|p| truth.contains_key(p)), "{}: a position that does not hold", ctx(seed));
+                    }
+                    assert!(messages.put.0.keys().all(|p| activations.put.0.contains_key(p)), "{}: the activation sweep lacks a position", ctx(seed));
+                }
+                let f = frontier(&[open(n + 1)]);
+                let truth = expected_bounded(&betas, a, b, &ts, n);
+                for (which, hooks) in [("per message", &mut messages), ("per activation", &mut activations)] {
+                    hooks.clean(&TimedView::read(&[f.borrow(), f.borrow()]));
+                    assert_eq!(hooks.put.0, truth, "{} {which}: at the end, {log:?}", ctx(seed));
+                }
+            }
+        }
+    }
+
+    /// Each key's positions below `n`, each put once, where EVENTUALLY [a,b]
+    /// holds by its betas `betas` in the whole trace whose timestamps `ts`
+    /// gives.
+    fn expected_bounded(betas: &BTreeMap<i64, Vec<usize>>, a: usize, b: usize, ts: &[usize], n: usize) -> BTreeMap<(Valuation, usize), usize> {
+        let holds = |js: &[usize], i: usize| js.iter().any(|j| *j >= i && (a..=b).contains(&(ts[*j] - ts[i])));
+        betas.iter().flat_map(|(k, js)| (0..n).filter(|i| holds(js, *i)).map(move |i| ((vec![Int(*k)], i), 1)).collect::<Vec<_>>()).collect()
     }
 }

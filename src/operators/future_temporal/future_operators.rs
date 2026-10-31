@@ -449,7 +449,9 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         (attrs.clone(), output)
     }
 
-    /// EVENTUALLY over `interval`, bounded or not.
+    /// EVENTUALLY over `interval`, bounded or not. Outside tp = ts the time
+    /// messages of an activation are swept once, over the hull of their bands,
+    /// after all of them named their timestamps (`SweepMode::Activation`).
     ///
     /// A bounded window releases by its rule floor. Under tp = ts a beta's
     /// whole window [j-b, j-a] is known when it arrives and is emitted then, so
@@ -463,7 +465,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
     ///
     /// A window without an end holds its capability (`HeldProgress`): a beta at
     /// any later time point can still satisfy any earlier position. [a,*),
-    /// a > 0, sweeps the keys of its agenda at every time message, which
+    /// a > 0, sweeps the keys of its agenda at every sweep, which
     /// leaves out the complete ones (`WalkRule::Filed`); [0,*) has no sweep.
     /// Under tp = ts a beta's window reaches back to the start of the trace
     /// and is known when it arrives, so the sweep is skipped there too
@@ -480,7 +482,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
     ) -> MonitorReturn<'scope, TDataTime> {
         let bounded = !interval.is_infinite();
         let tp_eq_ts = options.tp_eq_ts();
-        let sweep = if tp_eq_ts { SweepMode::Identity { check: cfg!(test) } } else { SweepMode::Sweep };
+        let sweep = if tp_eq_ts { SweepMode::Identity { check: cfg!(test) } } else { SweepMode::Activation };
         let path = if bounded {
             TimePath { dated: DatedOrder::BeforeWalk, sweep, walk: WalkRule::FullAtZero, agenda: !tp_eq_ts }
         } else if interval.get_start() > 0 {
@@ -531,7 +533,9 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         // An unbounded window has no bounded downward reach (`safe_cut_off` is
         // None for every time point), so it holds its capability, and releases
         // every aggregate at the end of the stream. Its agenda, from a start
-        // above 0, leaves out the complete keys (`WalkRule::Filed`).
+        // above 0, leaves out the complete keys (`WalkRule::Filed`). Outside
+        // tp = ts the time messages of an activation are swept once, over the
+        // hull of their bands (`SweepMode::Activation`).
         let bounded = !interval.is_infinite();
         // tp = ts: the per-time-message sweep and the agenda that steers it
         // are skipped (see `skipped_sweep`; test builds still run the sweep and
@@ -540,7 +544,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         // aggregate's start rule). A timestamp is filed with the due windows
         // before the sweep. Many keys fold into one group's aggregate, so SUM
         // and AVG visit every key in the map's order.
-        let sweep = if options.tp_eq_ts() { SweepMode::Identity { check: cfg!(test) } } else { SweepMode::Sweep };
+        let sweep = if options.tp_eq_ts() { SweepMode::Identity { check: cfg!(test) } } else { SweepMode::Activation };
         let completes = !bounded && interval.get_start() > 0;
         let walk = if completes { WalkRule::Filed } else { WalkRule::FullAtZero };
         let path = TimePath { dated: DatedOrder::BeforeWalk, sweep, walk, agenda: (bounded || completes) && !options.tp_eq_ts() };
