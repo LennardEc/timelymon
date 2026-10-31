@@ -1,5 +1,7 @@
 use crate::building_blocks::state_cleaner_data_structures::relational_state_cleaner::RelationalStateCleaner;
+use crate::core::run::Run;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
+use crate::operators::data_structures::overlap_free_sequences::past_once::asked_betas::AskedBetas;
 use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::{
     init_overlap_free_past_once, BetaSatisfaction0, BetaSatisfaction0Inf, BetaSatisfactionA,
     BetaSatisfactionAInf, OverlapFreeSequencesPast,
@@ -60,46 +62,49 @@ pub fn init_once_merged_connectives(
     }
 }
 
-/// ONCE[0,*) side specialized for the merged JOIN's cross-probe protocol.
+/// ONCE[0,*) side of the merged JOIN, read by probes.
 ///
-/// A [0,*) past window imposes NO timestamp constraint (ts(i) - ts(j) >= 0 is
-/// implied by j <= i under monotone timestamps), so a key's coverage is fully
-/// determined by its lowest beta tp: position i is satisfied iff i >= lowest.
-/// The eager impl above tracks a per-key `highest` watermark that the
-/// operator's per-time-message state sweep advances key by key — O(#keys)
-/// per time point, the fused-join Nokia regression. This impl is LAZY:
-///  - `join_wrapper` answers [lowest, +inf): probes carry real, delivered
-///    positions, so no stored highest (and no sweep) is needed;
-///  - `insert_into` emits the initialization wave [first_beta, usize::MAX]
-///    (only ever INTERSECTED with the co-side's finite stored coverage in
-///    join_with_ohs, never emitted raw) and afterwards only DOWNWARD
-///    extensions [new_beta, old_lowest); upward deltas are never emitted
-///    because every position >= lowest is already probe-visible;
-///  - `update_time` is a no-op (the merged join gates the sweep off for this
-///    class; the EOS full-range flush then finds nothing to convert).
-/// Exactly-once: a pair (co-side position i, this key) is caught at the LATER
-/// of "i inserted on the co-side" (probe of [lowest, inf)) and "this side's
-/// coverage wave reaching i" (init wave, or the downward extension lowering
-/// lowest below i); the earlier event misses it by construction
-/// (uninitialized-probe guard / i not yet stored), so no duplicates, and
-/// catches never happen later than the eager sweep's.
+/// ONCE[0,*) holds at every time point from the earliest beta of the key on
+/// and reads no timestamp. That is what the key of an asked ONCE over [0,*)
+/// keeps (`AskedBetas`), and this side keeps one such key: `holds_from` is
+/// where ONCE starts to hold, and no time message moves it, so the key is
+/// never swept (the eager [0,*) key keeps a highest time point that a sweep
+/// over every key moves at every time message).
+///  - `join_wrapper` intersects a probe with [holds_from, inf): probes carry
+///    time points the co-side stored, so nothing above needs to be kept;
+///  - `insert_into` emits only what the insert added to that set. The first
+///    beta adds [first, inf), which the join only intersects with the
+///    co-side's stored time points and never emits as it is; an earlier beta
+///    later adds [new, old) below the old start; any other beta adds nothing;
+///  - `update_time` emits nothing (the merged join does not sweep this side,
+///    and its end-of-input flush finds nothing to convert).
 ///
-/// NOT used when the co-side is itself ONCE[0,*) (two lazy sides would
-/// intersect two infinite coverages), and NOT used by union/anti-join, which
-/// emit update_time/insert_into output directly as verdicts — see
+/// Each pair (co-side time point i, this key) is found exactly once, by the
+/// later of two events: i stored on the co-side (its probe meets
+/// [holds_from, inf)), or this side's set growing to take in i (the first
+/// beta, or an earlier one). The earlier event misses it: before the first
+/// beta the probe meets nothing, and before i is stored nothing probes it.
+/// Neither event comes later than the eager sweep would have found the pair.
+///
+/// Not used when the co-side is itself ONCE[0,*) (two such sides would
+/// intersect two unbounded sets), nor by union or anti-join, which emit what
+/// `update_time` and `insert_into` return as verdicts; see
 /// is_lazy_once_0inf_join_side in merged_operators::shared_functions.
 pub struct BetaSatisfaction0InfLazyJoin {
-    lowest: usize,
-    initialized: bool,
+    betas: AskedBetas,
     max_tp: Option<usize>,
 }
 
 pub fn init_once_0inf_lazy_join(
-    _interval: TimeInterval,
+    interval: TimeInterval,
 ) -> Box<dyn TemporalSatisfactionSequence> {
+    #[cfg(any(test, debug_assertions, feature = "checks"))]
+    assert!(
+        interval.is_infinite() && interval.get_start() == 0,
+        "the probed ONCE side holds for a [0,*) window only, not {interval:?}"
+    );
     Box::new(BetaSatisfaction0InfLazyJoin {
-        lowest: 0,
-        initialized: false,
+        betas: AskedBetas::new(interval),
         max_tp: None,
     })
 }
@@ -110,68 +115,58 @@ impl TemporalSatisfactionSequence for BetaSatisfaction0InfLazyJoin {
         _obs_seq: &mut ObservationSequence,
         _relevant_tp: Range<usize>,
     ) -> Vec<TransmissionRange> {
-        // Timestamp resolution can never change [0,*) past coverage.
+        // A timestamp never changes where ONCE[0,*) holds.
         vec![]
     }
 
     fn insert_into(
         self: &mut Self,
         ranges: Vec<TransmissionRange>,
-        _obs_seq: &mut ObservationSequence,
+        obs_seq: &mut ObservationSequence,
     ) -> Vec<TransmissionRange> {
-        let new_beta = get_first_and_last(&ranges).0;
-        if !self.initialized {
-            self.initialized = true;
-            self.lowest = new_beta;
-            // Initialization wave: everything from the first beta upwards;
-            // consumed only as a probe into the co-side's finite storage.
-            vec![TransmissionRange::Multiple(new_beta, usize::MAX)]
-        } else if new_beta < self.lowest {
-            let old_lowest = self.lowest;
-            self.lowest = new_beta;
-            // Downward extension only: positions >= old_lowest are already
-            // probe-visible and were covered by the init wave.
-            if new_beta + 1 == old_lowest {
-                vec![TransmissionRange::Single(new_beta)]
-            } else {
-                vec![TransmissionRange::Multiple(new_beta, old_lowest - 1)]
+        let before = self.betas.holds_from();
+        self.betas.insert_betas(&ranges, obs_seq);
+        match (before, self.betas.holds_from()) {
+            // The first beta: everything from it on, for the probe only.
+            (None, Some(first)) => vec![TransmissionRange::from(Run::new(first, usize::MAX))],
+            // An earlier beta: only the time points below the old start;
+            // those from it on were in the first wave already.
+            (Some(old), Some(first)) if first < old => {
+                vec![TransmissionRange::from(Run::new(first, old - 1))]
             }
-        } else {
-            // Coverage [lowest, inf) unchanged.
-            vec![]
+            _ => vec![],
         }
     }
 
     fn join_wrapper(self: &mut Self, ranges: &Vec<TransmissionRange>) -> Vec<TransmissionRange> {
-        // Uninitialized guard as in the eager impl: no beta yet means no
-        // coverage, not a phantom satisfaction at tp 0.
-        if !self.initialized {
+        // Without a beta ONCE holds nowhere, not at time point 0.
+        let Some(first) = self.betas.holds_from() else {
             return vec![];
-        }
-        let mut casted_data = vec![Intervals::Interval(self.lowest, usize::MAX)];
+        };
+        let mut casted_data = vec![Intervals::Interval(first, usize::MAX)];
         temporal_inner_join(&mut casted_data, ranges)
     }
 
     fn setting_max_tp(self: &mut Self, max_tp: usize) {
-        // Bookkeeping only (state-cleaner heuristics); coverage is lazy.
+        // Bookkeeping for the state cleaner only; where ONCE holds is read
+        // off the earliest beta.
         self.max_tp = Some(self.max_tp.map_or(max_tp, |m| m.max(max_tp)));
     }
 
+    /// An unbounded window keeps its beta (`AskedBetas::clean_below`).
     fn cleaning_up(
         self: &mut Self,
-        _frontier_tp: usize,
-        _obs_seq: &mut ObservationSequence,
+        frontier_tp: usize,
+        obs_seq: &mut ObservationSequence,
         _state_cleaner: &mut StateCleaner,
     ) -> CleanUp {
-        // Same as the eager [0,*) impl: never GC'd (a single usize pair).
-        CleanUp::Keep
+        self.betas.clean_below(frontier_tp, obs_seq)
     }
 
     fn get_min_max_len(self: &mut Self) -> (usize, usize, usize) {
-        if self.initialized {
-            (self.lowest, self.max_tp.unwrap_or(self.lowest), 1)
-        } else {
-            (0, 0, 1)
+        match self.betas.holds_from() {
+            Some(first) => (first, self.max_tp.unwrap_or(first), 1),
+            None => (0, 0, 1),
         }
     }
 }
@@ -230,6 +225,48 @@ mod lazy_once_0inf_join_tests {
         assert!(seq
             .join_wrapper(&vec![TransmissionRange::Multiple(0, 2)])
             .is_empty());
+    }
+
+    /// Over random inserts of beta ranges, in any order: the waves never
+    /// overlap and together cover exactly [earliest beta, inf), so the join
+    /// finds each pair once; a probe at i meets the side iff some beta lies
+    /// at or below i; and the clean-up keeps the key.
+    #[test]
+    fn the_waves_cover_each_time_point_once() {
+        let seeds = crate::operators::test_infrastructure::test_seeds!();
+        let mut x = seeds.base() | 1;
+        let mut rng = move |m: usize| {
+            x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((x >> 33) as usize) % m
+        };
+        let mut o = obs();
+        let mut cleaner = StateCleaner::RelationalCleaner(RelationalStateCleaner::init(0.5, 0.1));
+        for _ in 0..500 {
+            let mut seq = init_once_0inf_lazy_join(TimeInterval::new(0, TS::INFINITY));
+            let mut earliest = usize::MAX;
+            let mut waves = Vec::new();
+            for _ in 0..1 + rng(6) {
+                let ranges: Vec<_> = (0..1 + rng(3))
+                    .map(|_| {
+                        let lo = rng(20);
+                        let hi = (lo + rng(3)).min(20);
+                        earliest = earliest.min(lo);
+                        TransmissionRange::from(Run::new(lo, hi))
+                    })
+                    .collect();
+                waves.extend(seq.insert_into(ranges, &mut o).iter().map(|w| (w.start(), w.end())));
+                for i in 0..=25 {
+                    let met = !seq.join_wrapper(&vec![TransmissionRange::Single(i)]).is_empty();
+                    assert_eq!(met, earliest <= i, "probe at {i}, earliest beta {earliest}");
+                }
+                assert!(seq.update_time(&mut o, 0..20).is_empty());
+                assert!(seq.cleaning_up(20, &mut o, &mut cleaner) == CleanUp::Keep);
+            }
+            waves.sort();
+            assert_eq!(waves.first().map(|w| w.0), Some(earliest), "{waves:?}");
+            assert_eq!(waves.last().map(|w| w.1), Some(usize::MAX), "{waves:?}");
+            assert!(waves.windows(2).all(|p| p[0].1 + 1 == p[1].0), "overlap or gap: {waves:?}");
+        }
     }
 }
 

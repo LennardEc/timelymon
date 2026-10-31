@@ -40,6 +40,7 @@ impl AskedBetas {
     }
 
     /// The earliest beta kept: for [0,*), the first time point ONCE holds at.
+    /// The merged join's probed ONCE[0,*) side reads it as well.
     pub fn holds_from(&self) -> Option<usize> {
         self.betas.as_slice().first().map(|run| run.lo)
     }
