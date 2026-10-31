@@ -8,21 +8,38 @@
 //!
 //! Each trace starts at time point 1000 (the lower time points carry no line,
 //! as on the Wikimedia lanes, which start at a Unix time, and a first
-//! WATERMARK settles them) and dates every later time point; timestamps grow
-//! by 0 to 3. Its time points are delivered shuffled within windows of six,
-//! each window settled after its lines: by a WATERMARK above it, at one and
-//! four workers, or by an ELAPSED claim per time point, at one worker. Two
-//! more schedules keep one time point live in an island, unclaimed until the
-//! end of input, while everything above it settles by ELAPSED claims: its
-//! lines arrive at the end (it is undated until then), or its date arrives in
-//! order and its A facts at the end. The windows above the island are cleaned
-//! while it stays; the late facts below them must merge into the runs they
-//! reach, not emit them again. (Across workers, ELAPSED islands can lose ONCE
-//! aggregation verdicts on this line with or without due windows: an open
-//! defect of the owed hulls.) A variant adds a key with a fact at every time
-//! point, island included: its run never breaks, so its window's start stays
-//! where the run began, and the history must still be pruned under it while
-//! its dates and the late island fact's merge stay exact.
+//! WATERMARK settles them) and gives every later time point a timestamp;
+//! timestamps grow by 0 to 3. Its time points are delivered shuffled within
+//! windows of six, each window settled after its lines: by a WATERMARK above
+//! it, at one and four workers, or by ELAPSED claims, at one worker. Two more
+//! schedules keep one time point live, unclaimed until the end of input,
+//! while everything above it settles by ELAPSED claims: its lines arrive at
+//! the end (it has no timestamp until then), or its timestamp arrives in
+//! order and its A facts at the end. The windows above it are cleaned while
+//! it stays live; the late facts below them must merge into the runs they
+//! reach, not emit them again. (Across workers, such a live time point can
+//! lose ONCE aggregation verdicts on this line with or without due windows:
+//! an open defect of the owed hulls.) A variant adds a key with a fact at
+//! every time point, the live one included: its run never breaks, so its
+//! window's start stays where the run began, and the history must still be
+//! pruned under it while its timestamps and the late fact's merge stay exact.
+//!
+//! ONCE sweeps the time messages of an activation once, over the hull of
+//! their bands. The stdin driver steps the dataflow at every claim and after
+//! every -S lines, and an activation reads the time messages given since the
+//! last step, so where the claims go decides how many it reads. An ELAPSED
+//! claim right after each time point's lines leaves one time message per
+//! activation, whatever the step. A WATERMARK after the window, or the
+//! window's ELAPSED claims after all of its lines, lets an activation read
+//! the time messages of the whole window, or of the part of it before or
+//! after a step of -S lines. Under the ELAPSED claims after the window the
+//! live time point stays below while the windows above it are read this way,
+//! and its late lines come before the last window's claims, so the last
+//! activation reads them with that window's time messages. When they give
+//! the live time point its timestamp, that activation's hull reaches from it
+//! over the cleaned windows to the top; when they are its A facts only, the
+//! activation sweeps the window's hull and then reads the late facts below
+//! it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
@@ -47,20 +64,49 @@ struct Trace {
     a: BTreeMap<usize, BTreeSet<(i64, i64)>>,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Claims {
+    /// A WATERMARK after each window's lines.
     Watermark,
-    Elapsed,
-    /// ELAPSED claims, the island's lines all at the end.
-    IslandUndated,
-    /// ELAPSED claims, the island's date in order, its A facts at the end.
-    IslandDated,
+    /// An ELAPSED claim per time point.
+    Elapsed(ElapsedAt),
+    /// ELAPSED claims, the live time point's lines all at the end.
+    LiveWithoutTimestamp(ElapsedAt),
+    /// ELAPSED claims, the live time point's timestamp in order, its A facts
+    /// at the end.
+    LiveWithTimestamp(ElapsedAt),
+}
+
+/// Where the ELAPSED claim of a time point goes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum ElapsedAt {
+    /// Right after the time point's lines: one time message per activation.
+    TimePoint,
+    /// After all lines of its window: the window's time messages in one
+    /// activation, unless a step of -S lines falls inside the window.
+    WindowEnd,
+}
+
+impl Claims {
+    /// Where the ELAPSED claims go; `None` under watermarks.
+    fn elapsed_at(self) -> Option<ElapsedAt> {
+        match self {
+            Claims::Watermark => None,
+            Claims::Elapsed(at) | Claims::LiveWithoutTimestamp(at) | Claims::LiveWithTimestamp(at) => Some(at),
+        }
+    }
+
+    /// Whether `LIVE` stays live until the end of input.
+    fn keeps_live(self) -> bool {
+        matches!(self, Claims::LiveWithoutTimestamp(_) | Claims::LiveWithTimestamp(_))
+    }
 }
 
 const FIRST_TP: usize = 1000;
 const WINDOW: usize = 6;
-/// The time point that stays live under the island schedules.
-const ISLAND: usize = FIRST_TP + 50;
+/// The time point that stays live under `Claims::LiveWithoutTimestamp` and
+/// `Claims::LiveWithTimestamp`.
+const LIVE: usize = FIRST_TP + 50;
 /// The key of the steady variant: `A(STEADY, 0)` at every time point.
 const STEADY: i64 = 1_000_000;
 
@@ -78,8 +124,9 @@ impl Trace {
             let mut facts: BTreeSet<(i64, i64)> = (0..rng.below(4))
                 .map(|_| ((i / 4) as i64 + rng.below(6) as i64, rng.below(3) as i64))
                 .collect();
-            if tp == ISLAND {
-                // keys that recur above the island, so its late facts merge
+            if tp == LIVE {
+                // keys that recur above the live time point, so its late facts
+                // merge
                 facts.extend([((i / 4) as i64 + 1, 0), ((i / 4) as i64 + 2, 1)]);
             }
             if steady {
@@ -90,9 +137,11 @@ impl Trace {
         trace
     }
 
-    fn lines(&self, tp: usize, out: &mut String, date: bool, facts: bool) {
+    /// `timestamp`: the `B` fact, which gives the time point its timestamp;
+    /// `facts`: the `A` facts.
+    fn lines(&self, tp: usize, out: &mut String, timestamp: bool, facts: bool) {
         let ts = self.ts[&tp];
-        if date {
+        if timestamp {
             out.push_str(&format!("B, tp={tp}, ts={ts}, x0=0, x1=0\n"));
         }
         if facts {
@@ -102,40 +151,58 @@ impl Trace {
         }
     }
 
+    /// The lines of `LIVE` that arrive at the end of input.
+    fn late_lines(&self, claims: Claims, out: &mut String) {
+        self.lines(LIVE, out, matches!(claims, Claims::LiveWithoutTimestamp(_)), true);
+    }
+
     /// The stdin input: windows of `WINDOW` time points, shuffled inside, each
     /// settled after its lines. Every time point carries a `B` fact, so every
-    /// one is dated.
+    /// one has a timestamp.
     fn input(&self, seed: u64, claims: Claims) -> String {
         let mut rng = Lcg(seed ^ 0x5eed);
         let tps: Vec<usize> = self.ts.keys().copied().collect();
-        let island = matches!(claims, Claims::IslandUndated | Claims::IslandDated);
+        let windows: Vec<&[usize]> = tps.chunks(WINDOW).collect();
         // the time points below the trace carry nothing and never elapse
         let mut out = format!(">WATERMARK {FIRST_TP}<\n");
-        for window in tps.chunks(WINDOW) {
+        for (w, window) in windows.iter().enumerate() {
             let mut order = window.to_vec();
             for i in (1..order.len()).rev() {
                 order.swap(i, rng.below(i as u64 + 1) as usize);
             }
+            // the window's time points claimed after all of its lines
+            let mut elapsed = Vec::new();
             for &tp in &order {
-                if island && tp == ISLAND {
-                    if let Claims::IslandDated = claims {
+                if claims.keeps_live() && tp == LIVE {
+                    if let Claims::LiveWithTimestamp(_) = claims {
                         self.lines(tp, &mut out, true, false);
                     }
                     continue;
                 }
                 self.lines(tp, &mut out, true, true);
-                if !matches!(claims, Claims::Watermark) {
-                    out.push_str(&format!(">ELAPSED {tp}<\n"));
+                match claims.elapsed_at() {
+                    Some(ElapsedAt::TimePoint) => out.push_str(&format!(">ELAPSED {tp}<\n")),
+                    Some(ElapsedAt::WindowEnd) => elapsed.push(tp),
+                    None => {}
                 }
+            }
+            let after_window = claims.elapsed_at() == Some(ElapsedAt::WindowEnd);
+            if claims.keeps_live() && after_window && w + 1 == windows.len() {
+                // the late lines before the last window's claims, so that one
+                // activation reads them with the window's time messages
+                self.late_lines(claims, &mut out);
+                elapsed.push(LIVE);
+            }
+            for tp in elapsed {
+                out.push_str(&format!(">ELAPSED {tp}<\n"));
             }
             if let Claims::Watermark = claims {
                 out.push_str(&format!(">WATERMARK {}<\n", window.last().unwrap() + 1));
             }
         }
-        if island {
-            let undated = matches!(claims, Claims::IslandUndated);
-            self.lines(ISLAND, &mut out, undated, true);
-            out.push_str(&format!(">ELAPSED {ISLAND}<\n"));
+        if claims.keeps_live() && claims.elapsed_at() == Some(ElapsedAt::TimePoint) {
+            self.late_lines(claims, &mut out);
+            out.push_str(&format!(">ELAPSED {LIVE}<\n"));
         }
         out
     }
@@ -234,14 +301,33 @@ fn check_traces(formula: &str, a: usize, b: usize, agg: Agg, steady: bool) {
             .filter(|(_, v)| !v.is_empty())
             .collect();
         assert!(!want.is_empty(), "{formula}: vacuous reference");
-        for claims in [Claims::Watermark, Claims::Elapsed, Claims::IslandUndated, Claims::IslandDated] {
+        let schedules = [
+            Claims::Watermark,
+            Claims::Elapsed(ElapsedAt::TimePoint),
+            Claims::Elapsed(ElapsedAt::WindowEnd),
+            Claims::LiveWithoutTimestamp(ElapsedAt::TimePoint),
+            Claims::LiveWithoutTimestamp(ElapsedAt::WindowEnd),
+            Claims::LiveWithTimestamp(ElapsedAt::TimePoint),
+            Claims::LiveWithTimestamp(ElapsedAt::WindowEnd),
+        ];
+        for claims in schedules {
             let input = trace.input(seed, claims);
-            // Steps of 64 and 400 lines read many time messages per
-            // activation, which ONCE sweeps once over the hull of their bands.
+            // A step of 1 line, or ELAPSED claims after each time point, give
+            // one time message per activation. Watermarks and the ELAPSED
+            // claims after the window, at steps of 7 lines and more, give an
+            // activation several: a step of 64 lines now and then splits a
+            // window's time messages over two activations, one of 400 lines
+            // hardly ever.
             let configs: &[(usize, usize)] = match claims {
                 Claims::Watermark => &[(1, 1), (4, 1), (4, 7), (1, 64), (4, 64)],
-                Claims::Elapsed => &[(1, 1), (1, 7), (1, 64)],
-                Claims::IslandUndated | Claims::IslandDated => &[(1, 1), (1, 5), (1, 64), (1, 400)],
+                Claims::Elapsed(ElapsedAt::TimePoint) => &[(1, 1), (1, 7)],
+                Claims::Elapsed(ElapsedAt::WindowEnd) => &[(1, 64)],
+                Claims::LiveWithoutTimestamp(ElapsedAt::TimePoint) | Claims::LiveWithTimestamp(ElapsedAt::TimePoint) => {
+                    &[(1, 1), (1, 5)]
+                }
+                Claims::LiveWithoutTimestamp(ElapsedAt::WindowEnd) | Claims::LiveWithTimestamp(ElapsedAt::WindowEnd) => {
+                    &[(1, 64), (1, 400)]
+                }
             };
             for &(workers, step) in configs {
                 let got = run(formula, &input, workers, step);

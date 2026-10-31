@@ -18,8 +18,12 @@
 //!
 //! Outside tp = ts, ONCE and EVENTUALLY sweep the time messages of an
 //! activation once, over the hull of their bands (`SweepMode::Activation`).
-//! A second driver checks that this emits what the sweeps one message at a
-//! time emit, each position once, and leaves the same states.
+//! A second driver checks, after every step, that this emits at least what
+//! the sweeps one message at a time emit, each position once and only what
+//! holds in the whole trace, and, once every time point is named, exactly
+//! what holds. Before that the states and the emitted sets may differ: the
+//! hull can place a parked beta, or find it dead, sooner than any single
+//! message's band reaches it. So the driver does not compare states.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
