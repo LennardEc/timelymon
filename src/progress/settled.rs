@@ -248,13 +248,174 @@ impl SettledView {
     }
 }
 
-#[cfg(test)]
 impl SettledView {
     /// The view of the one input `{open(f)}`: `[0, f)` settled. Its
     /// `cut(f)` is the legacy `SettledCut::scalar(f)`.
     pub(crate) fn scalar(f: usize) -> SettledView {
-        let open = timely::progress::Antichain::from_elem(TDataTime::open(f));
-        SettledView::read(&[open.borrow()])
+        let mut view = SettledView::new();
+        view.set_scalar(f);
+        view
+    }
+
+    /// The view becomes `scalar(f)`, reusing its buffers.
+    pub(crate) fn set_scalar(&mut self, f: usize) {
+        self.elements.clear();
+        self.elements.push(Run { lo: f, hi: usize::MAX });
+        self.any_top_only = false;
+        self.settle();
+    }
+
+    /// The live set narrows to what `view` keeps live or `live` holds (their
+    /// union), kept to at most `max` live stretches below its tail.
+    ///
+    /// - What lies at or above `view`'s tail adds nothing, so it is not read.
+    /// - Inside each live stretch the set had, each stretch of the union
+    ///   there becomes a stretch of its own while the budget allows, keeping
+    ///   one for every later stretch the set had that still holds something.
+    ///   The rest becomes one stretch, from its lowest live time point to its
+    ///   highest.
+    /// - At or above the set's tail, the stretches of the union go apart
+    ///   while the budget allows, and the first one left over (or the union's
+    ///   own open stretch) starts the new tail.
+    ///
+    /// So the set only shrinks, each stretch stays inside one it had, apart
+    /// from every other and from the tail, and the tail only rises. It
+    /// expects the union inside the set already: what a frontier keeps live
+    /// only shrinks, and `live` gains only time points `view` kept live.
+    /// Test, debug and checks builds check that the new set holds the union
+    /// and has at most `max` live stretches.
+    pub(crate) fn narrow_to(&mut self, view: &SettledView, live: &RunSet, max: usize) {
+        let union = Union { view, live };
+        // a set that owes nothing stays so, also beside a view at `{Top}`
+        let was_drained = self.drained();
+        let held = std::mem::take(&mut self.live_stretches);
+        let old_tail = self.tail;
+        self.elements.clear();
+        self.any_top_only = view.any_top_only && !was_drained;
+        let mut budget = max;
+        let holds_some = |h: &Run| union.first_from(h.lo).is_some_and(|s| s <= h.hi);
+        let mut later = held.as_slice().iter().filter(|h| holds_some(h)).count();
+        for h in held.as_slice() {
+            let Some(mut s) = union.first_from(h.lo).filter(|s| *s <= h.hi) else {
+                continue;
+            };
+            later -= 1;
+            loop {
+                let e = union.end_of(s).map_or(h.hi, |e| e.min(h.hi));
+                let next = (e < h.hi).then(|| union.first_from(e + 1)).flatten().filter(|n| *n <= h.hi);
+                // one stretch is kept for each later held stretch that holds
+                // something; with one left for this one, the rest is its hull
+                if next.is_some() && budget.saturating_sub(later) <= 1 {
+                    self.elements.push(Run { lo: s, hi: union.last_to(h.hi) });
+                    budget = budget.saturating_sub(1);
+                    break;
+                }
+                self.elements.push(Run { lo: s, hi: e });
+                budget = budget.saturating_sub(1);
+                match next {
+                    Some(n) => s = n,
+                    None => break,
+                }
+            }
+        }
+        if let Some(tail) = old_tail {
+            let mut from = tail;
+            while let Some(s) = union.first_from(from) {
+                match union.end_of(s).filter(|_| budget > 0) {
+                    Some(e) => {
+                        self.elements.push(Run { lo: s, hi: e });
+                        budget -= 1;
+                        from = e + 1;
+                    }
+                    None => {
+                        self.elements.push(Run { lo: s, hi: usize::MAX });
+                        break;
+                    }
+                }
+            }
+        }
+        self.live_stretches = held;
+        self.settle();
+        #[cfg(any(test, debug_assertions, feature = "checks"))]
+        self.check_narrowed(view, live, max, old_tail);
+    }
+
+    /// Test, debug and checks builds, after `narrow_to`: the set holds what
+    /// `view` keeps live and every time point of `live` below `view`'s tail,
+    /// its tail did not come down, and it has at most `max` live stretches,
+    /// none touching another or the tail.
+    #[cfg(any(test, debug_assertions, feature = "checks"))]
+    fn check_narrowed(&self, view: &SettledView, live: &RunSet, max: usize, old_tail: Option<usize>) {
+        // no stretch touches the tail, so a run the set holds lies inside one
+        // stretch or inside the tail
+        let holds = |run: Run| {
+            self.tail.is_some_and(|t| t <= run.lo)
+                || self.live_stretches.successor(run.lo).is_some_and(|r| r.lo <= run.lo && run.hi <= r.hi)
+        };
+        let below = view.tail.unwrap_or(usize::MAX);
+        for run in view.live_stretches.as_slice().iter().chain(live.as_slice()).filter(|r| r.lo < below) {
+            let run = Run { lo: run.lo, hi: run.hi.min(below - 1) };
+            assert!(holds(run), "the owed set {self:?} lost the live run {run:?} (view {view:?}, live {live:?})");
+        }
+        if let Some(t) = view.tail {
+            assert!(self.tail.is_some_and(|own| own <= t), "the owed set {self:?} lost the view's tail {t}");
+        }
+        if let (Some(old), Some(new)) = (old_tail, self.tail) {
+            assert!(new >= old, "the owed set's tail came down from {old} to {new}");
+        }
+        let stretches = self.live_stretches.as_slice();
+        assert!(stretches.len() <= max, "the owed set {self:?} has more than {max} live stretches");
+        if let (Some(last), Some(t)) = (stretches.last(), self.tail) {
+            assert!(last.hi + 1 < t, "the owed set's stretch {last:?} touches its tail {t}");
+        }
+    }
+}
+
+/// The union of a view's live set and a set of time points below its tail,
+/// read through successor queries alone (`SettledView::narrow_to`).
+struct Union<'a> {
+    view: &'a SettledView,
+    live: &'a RunSet,
+}
+
+impl Union<'_> {
+    /// The lowest live time point at or above `x`.
+    fn first_from(&self, x: usize) -> Option<usize> {
+        let in_stretch = self.view.live_stretches.successor(x).map(|r| r.lo.max(x));
+        let in_tail = self.view.tail.map(|t| t.max(x));
+        let in_live = self.live.successor(x).map(|r| r.lo.max(x));
+        [in_stretch, in_tail, in_live].into_iter().flatten().min()
+    }
+
+    /// The last time point of the stretch of the union that holds `s`, a live
+    /// time point; `None` when it reaches the view's tail (or the top of the
+    /// domain), so it is open.
+    fn end_of(&self, s: usize) -> Option<usize> {
+        let mut x = s;
+        loop {
+            if self.view.tail.is_some_and(|t| t <= x) || x == usize::MAX {
+                return None;
+            }
+            let next = self.view.live_stretches.first_absent_from(x).max(self.live.first_absent_from(x));
+            if next == x {
+                return Some(x - 1);
+            }
+            x = next;
+        }
+    }
+
+    /// The highest live time point at or below `hi`, for a stretch of the old
+    /// set that holds one and lies below the view's tail.
+    fn last_to(&self, hi: usize) -> usize {
+        if self.view.tail.is_some_and(|t| t <= hi) {
+            return hi;
+        }
+        let to = hi.saturating_add(1);
+        [self.view.live_stretches.last_below(to), self.live.last_below(to)]
+            .into_iter()
+            .flatten()
+            .max()
+            .expect("a stretch of the old set that holds a live time point")
     }
 }
 
@@ -340,13 +501,10 @@ impl TimedView {
         self.0.reread(fr.select(InputSet::TIME.union(data)));
     }
 
-    /// The view with everything from `bound` on live as well: what it
-    /// settles below `bound` alone.
-    pub fn live_from(&self, bound: usize) -> TimedView {
-        let mut open = SettledView::new();
-        open.elements.push(Run { lo: bound, hi: usize::MAX });
-        open.settle();
-        TimedView(SettledView::union(&[&self.0, &open]))
+    /// The view with what `owed` keeps live live as well: it settles a time
+    /// point only where it did and `owed` does too.
+    pub fn with_live(&self, owed: &SettledView) -> TimedView {
+        TimedView(SettledView::union(&[&self.0, owed]))
     }
 }
 
@@ -1034,6 +1192,215 @@ mod tests {
         assert_eq!(hit(&[wide, vec![p(11)], vec![open(5)]]), Some(11));
         assert_eq!(hit(&[vec![p(4)], vec![open(0)]]), None, "a tail at 0 settles nothing to clip");
         assert_eq!(hit(&[vec![p(4), p(9)]]), None, "no tail");
+    }
+
+    /// A view whose live set is the set bits of `bits` below `tail` and
+    /// everything from `tail` on (no tail: the bits alone), spelled as one
+    /// input's frontier: a bounded element per run of bits, which may touch
+    /// the tail.
+    fn bits_view(bits: u32, tail: Option<usize>) -> SettledView {
+        let below = tail.unwrap_or(32);
+        let mut elements: Vec<TDataTime> = runs_of(bits).into_iter().filter(|r| r.lo < below).map(|r| TDataTime::covering(r.lo, r.hi.min(below - 1))).collect();
+        elements.extend(tail.map(TDataTime::open));
+        SettledView::read(&[Antichain::from(elements).borrow()])
+    }
+
+    /// The maximal runs of the set bits of `bits`.
+    fn runs_of(bits: u32) -> Vec<Run> {
+        let mut out: Vec<Run> = Vec::new();
+        for tp in (0..32).filter(|tp| bits & (1 << tp) != 0) {
+            match out.last_mut() {
+                Some(r) if r.hi + 1 == tp => r.hi = tp,
+                _ => out.push(Run::point(tp)),
+            }
+        }
+        out
+    }
+
+    fn run_set(bits: u32) -> crate::core::run::RunSet {
+        let mut set = crate::core::run::RunSet::new();
+        set.extend_sorted(runs_of(bits));
+        set
+    }
+
+    /// Whether `view` keeps `tp` live.
+    fn live_at(view: &SettledView, tp: usize) -> bool {
+        !view.cut(usize::MAX).is_settled(tp)
+    }
+
+    /// `narrow_to` keeps the union of a view and a set of time points in a
+    /// set of at most `max` stretches inside the old one. Exhaustive on the
+    /// time points 0..6, for `max` from 0 to 3: every old set of at most
+    /// `max` stretches apart from each other and from its tail, with and
+    /// without a tail, and every view (its stretches may touch its tail) and
+    /// set of time points whose union lies inside the old set. The new set
+    /// holds the union, each of its stretches lies inside one the old set had
+    /// or at or above its tail, the tail did not come down, and with `max`
+    /// at 0 it is the open tail from the union's lowest time point.
+    #[test]
+    fn narrow_to_keeps_the_union_in_a_bounded_set_inside_the_old_one() {
+        const N: usize = 6;
+        let tails: Vec<Option<usize>> = std::iter::once(None).chain((0..=N).map(Some)).collect();
+        let mut cases = 0usize;
+        for max in 0..=3 {
+            for &old_tail in &tails {
+                for old_bits in 0u32..(1 << N) {
+                    let runs = runs_of(old_bits);
+                    let touches = old_tail.is_some_and(|t| runs.iter().any(|r| r.hi + 1 >= t));
+                    if runs.len() > max || touches {
+                        continue;
+                    }
+                    let old = bits_view(old_bits, old_tail);
+                    let old_live = |tp: usize| live_at(&old, tp);
+                    for &view_tail in tails.iter().filter(|t| t.is_none() || old_tail.is_some_and(|o| t.unwrap() >= o)) {
+                        for view_bits in 0u32..(1 << N) {
+                            let view = bits_view(view_bits, view_tail);
+                            if !(0..N + 2).all(|tp| !live_at(&view, tp) || old_live(tp)) {
+                                continue;
+                            }
+                            for live_bits in (0u32..(1 << N)).filter(|b| (0..N).all(|tp| b & (1 << tp) == 0 || old_live(tp))) {
+                                let live = run_set(live_bits);
+                                let mut new = old.clone();
+                                new.narrow_to(&view, &live, max);
+                                cases += 1;
+                                let union = |tp: usize| live_at(&view, tp) || (tp < N && live_bits & (1 << tp) != 0);
+                                let at = || format!("max {max}, old {old_bits:b} tail {old_tail:?}, view {view_bits:b} tail {view_tail:?}, live {live_bits:b}: {new:?}");
+                                for tp in 0..N + 3 {
+                                    assert!(!union(tp) || live_at(&new, tp), "loses {tp}: {}", at());
+                                    assert!(!live_at(&new, tp) || old_live(tp), "owes {tp} anew: {}", at());
+                                }
+                                let stretches = new.live_stretches().as_slice();
+                                assert!(stretches.len() <= max, "too many stretches: {}", at());
+                                for r in stretches {
+                                    let inside_old = old.live_stretches().as_slice().iter().any(|h| h.lo <= r.lo && r.hi <= h.hi);
+                                    let above_tail = old_tail.is_some_and(|t| r.lo >= t);
+                                    assert!(inside_old || above_tail, "{r:?} lies across the old set: {}", at());
+                                }
+                                match (old_tail, new.tail()) {
+                                    (Some(o), Some(n)) => assert!(n >= o, "the tail came down: {}", at()),
+                                    (None, Some(_)) => panic!("a tail out of none: {}", at()),
+                                    _ => {}
+                                }
+                                if max == 0 {
+                                    let lowest = (0..N + 3).find(|tp| union(*tp));
+                                    assert_eq!(new.tail(), lowest, "max 0: {}", at());
+                                    assert!(stretches.is_empty(), "max 0: {}", at());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(cases > 100_000, "{cases} cases");
+    }
+
+    /// `narrow_to` is exact while the union has few stretches: random
+    /// shrinking views and sets of time points (a time point joins the set
+    /// only where the view kept it live), from the open tail at 0. While
+    /// every union so far had at most `max` stretches below its open one, the
+    /// set is the union; with `max` unbounded it always is.
+    #[test]
+    fn narrow_to_is_exact_while_the_union_has_few_stretches() {
+        let mut state = 0x51_7cc1_b727_220au64;
+        let mut next = move |m: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % m as u64) as usize
+        };
+        const N: usize = 20;
+        for max in [1, 2, 3, 8, usize::MAX] {
+            for _ in 0..400 {
+                let mut set = SettledView::scalar(0);
+                let mut prev_view = SettledView::scalar(0);
+                let mut view_live = vec![true; N];
+                let mut view_tail = Some(N);
+                let mut points = std::collections::BTreeSet::new();
+                let mut exact = true;
+                for _ in 0..12 {
+                    // new points where the view is live, then the view and
+                    // the points shrink
+                    for _ in 0..next(3) {
+                        let tp = next(N + 4);
+                        if live_at(&prev_view, tp) {
+                            points.insert(tp);
+                        }
+                    }
+                    for _ in 0..next(4) {
+                        view_live[next(N)] = false;
+                    }
+                    for _ in 0..next(3) {
+                        if let Some(&tp) = points.iter().nth(next(points.len().max(1))) {
+                            points.remove(&tp);
+                        }
+                    }
+                    if next(4) == 0 {
+                        view_tail = match view_tail {
+                            Some(_) if next(3) == 0 => None,
+                            Some(t) => Some(t + next(3)),
+                            None => None,
+                        };
+                    }
+                    let below = view_tail.unwrap_or(usize::MAX);
+                    let mut elements: Vec<TDataTime> = Vec::new();
+                    let mut bits = 0u32;
+                    for tp in (0..N).filter(|tp| view_live[*tp] && *tp < below) {
+                        bits |= 1 << tp;
+                    }
+                    for r in runs_of(bits) {
+                        elements.push(TDataTime::covering(r.lo, r.hi));
+                    }
+                    elements.extend(view_tail.map(TDataTime::open));
+                    let view = SettledView::read(&[Antichain::from(elements).borrow()]);
+                    let mut live = crate::core::run::RunSet::new();
+                    for &tp in &points {
+                        live.insert(Run::point(tp));
+                    }
+                    set.narrow_to(&view, &live, max);
+                    // the union's stretches below its open one
+                    let union = |tp: usize| live_at(&view, tp) || points.contains(&tp);
+                    let top = N + 8;
+                    let open = view_tail.map(|t| (0..=t).rev().take_while(|tp| *tp == t || union(*tp)).last().unwrap());
+                    let mut stretches = 0;
+                    for tp in 0..open.unwrap_or(top) {
+                        if union(tp) && (tp == 0 || !union(tp - 1)) {
+                            stretches += 1;
+                        }
+                    }
+                    exact &= stretches <= max;
+                    if exact {
+                        for tp in 0..top {
+                            assert_eq!(live_at(&set, tp), union(tp), "max {max}, tp {tp}: {set:?}, view {view:?}, points {points:?}");
+                        }
+                        assert_eq!(set.tail(), open, "max {max}: {set:?}, view {view:?}, points {points:?}");
+                    }
+                    assert!(max != usize::MAX || exact);
+                    prev_view = view;
+                }
+            }
+        }
+    }
+
+    /// A view with a live set added settles exactly what both settle: every
+    /// pair of antichains of at most two elements on 0..=6, as a timed view
+    /// of one time input and as the set added.
+    #[test]
+    fn with_live_settles_what_both_settle() {
+        let all = antichains(6, 2);
+        for a in &all {
+            let timed = TimedView::read(&[a.borrow()]);
+            for b in &all {
+                let owed = SettledView::read(&[b.borrow()]);
+                let capped = timed.with_live(&owed);
+                let (c, t, o) = (capped.cut(MAX), timed.cut(MAX), owed.cut(MAX));
+                for x in 0..9 {
+                    assert_eq!(c.is_settled(x), t.is_settled(x) && o.is_settled(x), "{x}: {a:?} with {b:?}");
+                }
+                assert_eq!(capped.tail(), [timed.tail(), owed.tail()].into_iter().flatten().min());
+                assert_eq!(capped.drained(), timed.drained() && owed.drained());
+            }
+        }
     }
 
     /// No input, or only empty and `{Top}` inputs: nothing is live.

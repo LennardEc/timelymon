@@ -1376,7 +1376,9 @@ fn asked_once_window(interval: TimeInterval, covering: bool) -> PendingWindow {
 /// (`TemporalOp::on_probe`). `names` are the operator's and the one its
 /// checks report. One batch goes out per answered time point, stamped there:
 /// a consumer released by time-point notifications (an aggregation) is
-/// notified at a time point without a timestamp only by a stamp at it.
+/// notified at a time point without a timestamp only by a stamp at it. The
+/// progress owes the sink's owed set (`HoldingProbe`): where the asker is
+/// still live and where a question waits.
 #[allow(clippy::too_many_arguments)]
 fn asked_operator<'scope, F: Family + 'static, const N: usize>(
     names: (&'static str, &'static str),

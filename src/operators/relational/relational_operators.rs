@@ -100,7 +100,10 @@ pub trait RelationalOperators<'scope, T: Timestamp> {
 /// The owed set of an off-cycle two-input relational operator (`anti_join`
 /// over either store, `cross_product`), written into `owed`: every
 /// time-point it may still emit for, published as the last statement of an
-/// activation.
+/// activation. It also serves the asked joins (`TailProgress`), with the
+/// sink's owed set as `data` and nothing parked: a join whose second operand
+/// is answered in place owes what its asker still holds and where its
+/// questions wait.
 ///
 /// A relational operator has no window, so this is the formal rule
 /// `compl_set (AntiJoin a b) = compl_set a INTER compl_set b` read as live
@@ -1424,6 +1427,81 @@ mod letpast_owed_set {
                                     held.iter().any(|h| h.less_equal(el)),
                                     "{el:?} lies inside nothing of {held:?} (settled {before:b} -> {after:b}, parked {parked_before:b} -> {parked_after:b})"
                                 );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// An asked join's owed set, the asker's live set and the waiting time
+    /// points kept to `max` stretches (`SettledView::narrow_to`), published
+    /// through `relational_owed` as the asked joins' progress does, over two
+    /// activations: the asker live at the bits of one set below 5 and from 5
+    /// on, then at fewer (with its tail at 5, at 6 or gone), the waiting time
+    /// points before and after (after only where some waited or the asker was
+    /// live), the end of stream rising, `max` 1, 2 and unbounded. Every time
+    /// point the asker keeps live or a question waits at lies under the
+    /// second target, which loses nothing; each target element lies inside
+    /// the owed set but for the open fallback of a set without a tail; and
+    /// with a tail there are at most `max + 1` elements.
+    #[test]
+    fn an_asked_joins_owed_set_stays_held() {
+        use super::relational_owed;
+        use crate::core::run::RunSet;
+        const N: usize = 5;
+        let points = |bits: u32| {
+            let mut set = RunSet::new();
+            set.extend_sorted(stretches(bits).into_iter().map(|(lo, hi)| Run::new(lo, hi)));
+            set
+        };
+        let publish = |set: &SettledView, eos: usize, current: &[TDataTime]| {
+            let mut owed = OwedSet::default();
+            relational_owed(set, eos, &RunSet::new(), std::iter::empty(), &mut owed);
+            let (target, lost) = owed.target(current);
+            (target.to_vec(), lost)
+        };
+        for max in [1, 2, usize::MAX] {
+            for live_before in 0u32..(1 << N) {
+                let asker_before = SettledView::read(&[frontier(live_before, Some(N)).borrow()]);
+                for waiting_before in 0u32..(1 << N) {
+                    let mut first = SettledView::scalar(0);
+                    first.narrow_to(&asker_before, &points(waiting_before), max);
+                    let (current, lost) = publish(&first, 0, &[TDataTime::open(0)]);
+                    assert_eq!(lost, 0, "{first:?}");
+                    let may_wait = waiting_before | live_before;
+                    for live_after in (0u32..(1 << N)).filter(|l| l & live_before == *l) {
+                        for tail_after in [Some(N), Some(N + 1), None] {
+                            let asker_after = SettledView::read(&[frontier(live_after, tail_after).borrow()]);
+                            for waiting_after in (0u32..(1 << N)).filter(|w| w & may_wait == *w) {
+                                let mut set = first.clone();
+                                set.narrow_to(&asker_after, &points(waiting_after), max);
+                                for eos in [0, N + 1] {
+                                    let (target, lost) = publish(&set, eos, &current);
+                                    let at = || format!("max {max}, asker {live_before:b} -> {live_after:b} tail {tail_after:?}, waiting {waiting_before:b} -> {waiting_after:b}, eos {eos}: {current:?} -> {target:?} for {set:?}");
+                                    assert_eq!(lost, 0, "{}", at());
+                                    let below = tail_after.unwrap_or(usize::MAX);
+                                    for tp in 0..N + 3 {
+                                        let asker_live = live_after & (1 << tp) != 0 || tail_after.is_some_and(|t| tp >= t);
+                                        let waits = tp < N && tp < below && waiting_after & (1 << tp) != 0;
+                                        if asker_live || waits {
+                                            assert!(holds(&target, tp), "{tp} not held: {}", at());
+                                        }
+                                    }
+                                    let owed_cut = set.cut(usize::MAX);
+                                    for el in &target {
+                                        let (lo, hi) = el.bounds().unwrap();
+                                        if hi == usize::MAX && !set.has_tail() {
+                                            continue;
+                                        }
+                                        let inside = (lo..=hi.min(N + 3)).all(|tp| !owed_cut.is_settled(tp));
+                                        assert!(inside, "{el:?} lies outside the owed set: {}", at());
+                                    }
+                                    if set.has_tail() {
+                                        assert!(target.len() <= max.saturating_add(1), "{}", at());
+                                    }
+                                }
                             }
                         }
                     }

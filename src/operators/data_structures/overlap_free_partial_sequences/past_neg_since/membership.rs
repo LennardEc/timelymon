@@ -47,6 +47,7 @@ use crate::operators::data_structures::overlap_free_partial_sequences::shared_lo
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::framework::family::Holding;
 use crate::operators::past_temporal::past_operators::resolved_ts;
+use crate::progress::settled::SettledCut;
 use crate::types::Valuation;
 
 /// Where a key's subscribers hold, and when to ask the key again.
@@ -179,17 +180,22 @@ pub(crate) fn membership_0(
     out
 }
 
-/// Drops the records that stopped at or below `released`, a prefix of each
-/// subscriber's, the subscribers left without one, and the alphas that no
-/// record left and no beta still to come reads: those at or below the
-/// lowest record left and at or below `released`, since a beta still to come
-/// lies at or above it and reads only the alphas after it. Also returns the
-/// key's `Membership::first_stop` afterwards.
+/// Drops the records whose stop is decided and whose stretch
+/// `[lowest_out, stop)` holds no time point the sink still owes (`owed`): no
+/// question can read them, and the sink asks or is told only at owed time
+/// points. The drop is a prefix of each subscriber's records, so a record
+/// that holds an owed time point keeps the later ones too. Then the
+/// subscribers left without one go, and the alphas that no record left and
+/// no beta still to come reads: those at or below the lowest record left and
+/// at or below `read_floor`, below which no beta can still come and no owed
+/// time point lies, since a beta still to come reads only the alphas after
+/// it. Also returns the key's `Membership::first_stop` afterwards.
 pub(crate) fn prune_0(
     subscribers: &mut HashMap<Valuation, PastSats0>,
     alphas: &mut AntiPartialSequence,
     b: Option<usize>,
-    released: usize,
+    owed: &SettledCut<'_>,
+    read_floor: usize,
     obs: &mut ObservationSequence,
 ) -> (CleanUp, Option<usize>) {
     let mut first_stop: Option<usize> = None;
@@ -202,7 +208,7 @@ pub(crate) fn prune_0(
             |record| {
                 // A stop the timestamps can still move stays.
                 let stop = stop_of(record.tp, alphas, b, obs);
-                let drop = stop.recheck.is_none() && stop.at.is_some_and(|at| at <= released);
+                let drop = stop.recheck.is_none() && stop.at.is_some_and(|at| owed.bound_from(record.lowest_out) >= at);
                 kept = (!drop).then_some(stop);
                 drop
             },
@@ -214,7 +220,7 @@ pub(crate) fn prune_0(
         !subs.satisfactions.is_empty()
     });
     let lowest = subscribers.values().filter_map(|subs| subs.satisfactions.first().map(|r| r.tp)).min();
-    let through = lowest.map_or(released, |l| l.min(released));
+    let through = lowest.map_or(read_floor, |l| l.min(read_floor));
     if through > 0 {
         alphas.forget_alpha_through(through);
     }
@@ -342,14 +348,16 @@ pub(crate) fn membership_a(
     out
 }
 
-/// `prune_0` for a window starting above 0: the parked betas whose reach
-/// ended at or below `released` go, wherever they lie in the list.
+/// `prune_0` for a window starting above 0: the parked betas whose reach has
+/// ended and holds no time point the sink still owes go, wherever they lie
+/// in the list, and so do those that hold nowhere.
 pub(crate) fn prune_a(
     subscribers: &mut HashMap<Valuation, PastSatsA>,
     alphas: &mut AntiPartialSequence,
     a: usize,
     b: Option<usize>,
-    released: usize,
+    owed: &SettledCut<'_>,
+    read_floor: usize,
     obs: &mut ObservationSequence,
 ) -> (CleanUp, Option<usize>) {
     let mut first_stop: Option<usize> = None;
@@ -362,8 +370,10 @@ pub(crate) fn prune_a(
             if dated_to.map_or(true, |d| j > d) {
                 return (rest.hi, Probe::<()>::Waiting);
             }
-            let ended = reach_a(j, alphas, a, b, obs).ended_by();
-            if ended.is_some_and(|e| e <= released) {
+            let reach = reach_a(j, alphas, a, b, obs);
+            let ended = reach.ended_by();
+            let unread = |e: usize| reach.stretch.map_or(true, |(start, _)| owed.bound_from(start) >= e);
+            if ended.is_some_and(unread) {
                 (j, Probe::Dead)
             } else {
                 first_stop = min_present(first_stop, ended);
@@ -374,7 +384,7 @@ pub(crate) fn prune_a(
         !subs.parked.is_empty()
     });
     let lowest = subscribers.values().filter_map(|subs| subs.parked.first().map(|(tp, _)| tp)).min();
-    let through = lowest.map_or(released, |l| l.min(released));
+    let through = lowest.map_or(read_floor, |l| l.min(read_floor));
     if through > 0 {
         alphas.forget_alpha_through(through);
     }
@@ -410,6 +420,158 @@ mod tests {
         assert_eq!(seq.first_alpha_after(9), None);
         assert_eq!(alphas(&[]).first_alpha_after(5), None);
         assert_eq!(alphas(&[0]).first_alpha_after(0), None);
+    }
+
+    /// ts = tp on `0..n`.
+    fn dated(n: usize) -> ObservationSequence {
+        use crate::operators::data_structures::observation_sequence::TimeSeq;
+        let mut obs = ObservationSequence::init();
+        for tp in 0..n {
+            obs.insert(tp, tp);
+        }
+        obs
+    }
+
+    /// One subscriber's records at the latest betas `tps`, each from its own
+    /// beta.
+    fn records(tps: &[usize]) -> PastSats0 {
+        use crate::operators::data_structures::overlap_free_partial_sequences::types::PastSat0;
+        let satisfactions: Vec<PastSat0> = tps.iter().map(|&tp| PastSat0 { tp, lowest_out: tp, seq: tp, highest_out: tp }).collect();
+        PastSats0 { min_tp: tps.first().copied(), max_tp: tps.last().copied(), satisfactions }
+    }
+
+    /// [0,5], ts = tp, one subscriber with records at 1 (to the alpha at 3:
+    /// it holds on [1, 3)) and at 8 (to the alpha at 12: [8, 12)). The sink
+    /// owes 0, 10 and everything from 30 on: the first record holds no owed
+    /// time point and goes, the second holds 10 and stays, for the question
+    /// at 10. Owing everything from 0 on, as a prefix at 0 does, both stay.
+    #[test]
+    fn a_record_goes_once_no_owed_time_point_reads_it() {
+        use crate::progress::settled::SettledView;
+        use crate::types::TDataTime;
+        use timely::progress::Antichain;
+        let owed = SettledView::read(&[Antichain::from(vec![TDataTime::TimePoint(0), TDataTime::TimePoint(10), TDataTime::open(30)]).borrow()]);
+        let v: Valuation = vec![crate::parser::formula_syntax_tree::Constant::Int(1)];
+        for (owed, kept) in [(owed, vec![8]), (SettledView::scalar(0), vec![1, 8])] {
+            let mut subscribers: HashMap<Valuation, PastSats0> = HashMap::default();
+            subscribers.insert(v.clone(), records(&[1, 8]));
+            let mut seq = alphas(&[3, 12]);
+            let mut obs = dated(40);
+            let floor = owed.floor().unwrap_or(usize::MAX);
+            let (clean, _) = prune_0(&mut subscribers, &mut seq, Some(5), &owed.cut(usize::MAX), floor, &mut obs);
+            assert_eq!(clean, CleanUp::Keep);
+            let left: Vec<usize> = subscribers[&v].satisfactions.iter().map(|r| r.tp).collect();
+            assert_eq!(left, kept, "owed {owed:?}");
+        }
+    }
+
+    /// `prune_0` as it was, with a released prefix: the records that
+    /// stopped at or below `released` go, and the alphas through the lowest
+    /// record left and `released`.
+    fn prune_0_released(
+        subscribers: &mut HashMap<Valuation, PastSats0>,
+        alphas: &mut AntiPartialSequence,
+        b: Option<usize>,
+        released: usize,
+        obs: &mut ObservationSequence,
+    ) -> (CleanUp, Option<usize>) {
+        let mut first_stop: Option<usize> = None;
+        subscribers.retain(|_, subs| {
+            let mut kept = None;
+            drain_expired_sats_prefix(
+                &mut subs.satisfactions,
+                &mut subs.min_tp,
+                |record| {
+                    let stop = stop_of(record.tp, alphas, b, obs);
+                    let drop = stop.recheck.is_none() && stop.at.is_some_and(|at| at <= released);
+                    kept = (!drop).then_some(stop);
+                    drop
+                },
+                |record| record.tp,
+            );
+            if let Some(Stop { at: Some(at), recheck: None, .. }) = kept {
+                first_stop = Some(first_stop.map_or(at, |f| f.min(at)));
+            }
+            !subs.satisfactions.is_empty()
+        });
+        let lowest = subscribers.values().filter_map(|subs| subs.satisfactions.first().map(|r| r.tp)).min();
+        let through = lowest.map_or(released, |l| l.min(released));
+        if through > 0 {
+            alphas.forget_alpha_through(through);
+        }
+        if subscribers.is_empty() && alphas.holds_no_alpha() {
+            (CleanUp::CleanUp, None)
+        } else if subscribers.is_empty() {
+            (CleanUp::Keep, Some(0))
+        } else {
+            (CleanUp::Keep, first_stop)
+        }
+    }
+
+    /// Owing the open tail from `released`, as a sink that releases a prefix
+    /// does, `prune_0` drops exactly what it dropped with that prefix: random
+    /// subscribers, records, alphas and timestamps (some missing), windows
+    /// [0,b] and [0,*), and every `released` up to past the last time point.
+    #[test]
+    fn owing_the_tail_from_released_drops_what_the_released_prefix_dropped() {
+        use crate::operators::data_structures::observation_sequence::TimeSeq;
+        use crate::progress::settled::SettledView;
+        let mut state = 0x2f6b_9d1e_5a37_c481u64;
+        let mut next = move |m: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % m as u64) as usize
+        };
+        const N: usize = 30;
+        for _ in 0..3_000 {
+            let b = [None, Some(0), Some(2), Some(5)][next(4)];
+            let mut subscribers: HashMap<Valuation, PastSats0> = HashMap::default();
+            for s in 0..next(4) {
+                let mut tps: Vec<usize> = (0..next(5)).map(|_| next(N)).collect();
+                tps.sort_unstable();
+                tps.dedup();
+                if !tps.is_empty() {
+                    subscribers.insert(vec![crate::parser::formula_syntax_tree::Constant::Int(s as i64)], records(&tps));
+                }
+            }
+            let alpha_at: Vec<usize> = {
+                let mut a: Vec<usize> = (0..next(6)).map(|_| next(N)).collect();
+                a.sort_unstable();
+                a.dedup();
+                a
+            };
+            let mut stamps = Vec::new();
+            let mut ts = 0;
+            for tp in 0..N {
+                ts += next(3);
+                if next(6) != 0 {
+                    stamps.push((tp, ts));
+                }
+            }
+            let observed = || {
+                let mut obs = ObservationSequence::init();
+                for &(tp, ts) in &stamps {
+                    obs.insert(tp, ts);
+                }
+                obs
+            };
+            let released = next(N + 4);
+            let (mut subs_new, mut subs_old) = (subscribers.clone(), subscribers);
+            let (mut alphas_new, mut alphas_old) = (alphas(&alpha_at), alphas(&alpha_at));
+            let (mut obs_new, mut obs_old) = (observed(), observed());
+            let owed = SettledView::scalar(released);
+            let got = prune_0(&mut subs_new, &mut alphas_new, b, &owed.cut(usize::MAX), released, &mut obs_new);
+            let expected = prune_0_released(&mut subs_old, &mut alphas_old, b, released, &mut obs_old);
+            assert_eq!(got, expected, "released {released}, b {b:?}");
+            assert_eq!(alphas_new, alphas_old, "released {released}, b {b:?}");
+            let tps = |subs: &HashMap<Valuation, PastSats0>| {
+                let mut all: Vec<(Valuation, Vec<usize>)> = subs.iter().map(|(k, s)| (k.clone(), s.satisfactions.iter().map(|r| r.tp).collect())).collect();
+                all.sort();
+                all
+            };
+            assert_eq!(tps(&subs_new), tps(&subs_old), "released {released}, b {b:?}");
+        }
     }
 
     #[test]

@@ -10,17 +10,18 @@ use timely::progress::frontier::AntichainRef;
 use super::family::Clocks;
 use crate::building_blocks::progress_data_structures::frontiered_notificator_with_state::NotificatorWithMemory;
 use crate::building_blocks::progress_data_structures::tp_notifier::StampNotifier;
-use crate::core::run::Run;
+use crate::core::run::{Run, RunSet};
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::future_temporal::future_shared_functionalities::release_cut_off;
 use crate::operators::past_temporal::past_operators::PastHulls;
+use crate::operators::relational::relational_operators::relational_owed;
 use crate::progress::cycle::{published_floor, CycleInputs};
 use crate::progress::frontiers::{time_domain_ceiling, Frontiers, Port};
 use crate::progress::output::{OutputStage, EMISSION_CHECKS};
 use crate::progress::owed::{OwedSet, RuleFloor};
 use crate::progress::settled::{SettledView, TimedView, TopRule};
 use crate::timeunits::TimeInterval;
-use crate::types::{downgrade_owed, downgrade_owed_letpast, HeldCapabilityAdvance, TDataTime, TransmissionRange, TransmissionType};
+use crate::types::{downgrade_owed_letpast, HeldCapabilityAdvance, TDataTime, TransmissionRange, TransmissionType};
 
 pub(crate) trait Progress {
     /// A time message named the time points `lo..=hi`.
@@ -55,8 +56,10 @@ pub(crate) trait Progress {
     fn flush(&self, stage: &mut OutputStage, give: impl FnMut(&Capability<TDataTime>, &mut Vec<TransmissionType>));
     /// Last in an activation: the capabilities go down to what is still owed.
     /// `view` is the inputs' settled set as the due visit read it; `pending`
-    /// is the lowest time point the sink still holds a verdict at, and
-    /// `released` the stretches its release passed in this activation.
+    /// is the lowest time point the sink still holds a verdict at, `owed`
+    /// the sink's owed set when it knows it as a set (`Sink::owed`, whose
+    /// floor `pending` is), and `released` the stretches its release passed
+    /// in this activation.
     #[allow(clippy::too_many_arguments)]
     fn publish<'f>(
         &mut self,
@@ -65,6 +68,7 @@ pub(crate) trait Progress {
         view: &TimedView,
         clocks: &Clocks,
         pending: Option<usize>,
+        owed: Option<&SettledView>,
         released: Vec<Run>,
         obs: &mut ObservationSequence,
     );
@@ -114,19 +118,23 @@ impl HullsProgress {
     }
 }
 
-/// The progress of an operator whose every verdict still to come lies at or
-/// above its sink's pending floor (a sink that reads membership, off the
-/// LETPAST cycle): it holds the open tail from there, and nothing once the
-/// sink holds nothing.
+/// The progress of an operator whose sink knows where it may still emit
+/// (`Sink::owed`): a sink that reads membership, off the LETPAST cycle, whose
+/// owed set is the open tail from what it released, or an asked join, which
+/// owes the time points where questions can still come or wait. It
+/// downgrades to that set as a relational operator downgrades to what its
+/// inputs still hold (`relational_owed`): its maximal stretches, the last one
+/// open at its tail, and nothing once the set is empty.
 pub(crate) struct TailProgress {
     caps: CapabilitySet<TDataTime>,
+    owed: OwedSet,
     /// Each time point goes out as its own batch, stamped there.
     per_point: bool,
 }
 
 impl TailProgress {
     pub(crate) fn new(capability: Capability<TDataTime>) -> Self {
-        TailProgress { caps: CapabilitySet::from_elem(capability), per_point: false }
+        TailProgress { caps: CapabilitySet::from_elem(capability), owed: OwedSet::default(), per_point: false }
     }
 
     /// For a consumer released by time-point notifications (an aggregation),
@@ -158,12 +166,15 @@ impl Progress for TailProgress {
         _time: AntichainRef<'f, TDataTime>,
         _data: &[AntichainRef<'f, TDataTime>],
         _view: &TimedView,
-        _clocks: &Clocks,
-        pending: Option<usize>,
+        clocks: &Clocks,
+        _pending: Option<usize>,
+        owed: Option<&SettledView>,
         _released: Vec<Run>,
         _obs: &mut ObservationSequence,
     ) {
-        downgrade_owed(&mut self.caps, pending);
+        let owed_set = owed.expect("the sink of a tail progress knows where it may still emit");
+        relational_owed(owed_set, clocks.all.eos(), &RunSet::new(), std::iter::empty(), &mut self.owed);
+        self.owed.downgrade(&mut self.caps);
     }
 
     fn held(&self) -> &CapabilitySet<TDataTime> {
@@ -204,6 +215,7 @@ impl Progress for HullsProgress {
         _view: &TimedView,
         clocks: &Clocks,
         pending: Option<usize>,
+        _owed: Option<&SettledView>,
         _released: Vec<Run>,
         obs: &mut ObservationSequence,
     ) {
@@ -415,6 +427,7 @@ impl Progress for HeldProgress {
         view: &TimedView,
         _clocks: &Clocks,
         _pending: Option<usize>,
+        _owed: Option<&SettledView>,
         _released: Vec<Run>,
         _obs: &mut ObservationSequence,
     ) {
@@ -478,12 +491,13 @@ impl Progress for FutureProgress {
         view: &TimedView,
         clocks: &Clocks,
         pending: Option<usize>,
+        owed: Option<&SettledView>,
         released: Vec<Run>,
         obs: &mut ObservationSequence,
     ) {
         match self {
-            FutureProgress::Floor(p) => p.publish(time, data, view, clocks, pending, released, obs),
-            FutureProgress::Held(p) => p.publish(time, data, view, clocks, pending, released, obs),
+            FutureProgress::Floor(p) => p.publish(time, data, view, clocks, pending, owed, released, obs),
+            FutureProgress::Held(p) => p.publish(time, data, view, clocks, pending, owed, released, obs),
         }
     }
 
@@ -559,6 +573,7 @@ impl Progress for RuleFloorProgress {
         view: &TimedView,
         clocks: &Clocks,
         pending: Option<usize>,
+        _owed: Option<&SettledView>,
         released: Vec<Run>,
         obs: &mut ObservationSequence,
     ) {
@@ -703,6 +718,7 @@ impl Progress for LetPastProgress {
         view: &TimedView,
         _clocks: &Clocks,
         pending: Option<usize>,
+        _owed: Option<&SettledView>,
         _released: Vec<Run>,
         _obs: &mut ObservationSequence,
     ) {
@@ -765,12 +781,13 @@ impl Progress for PastAggregationProgress {
         view: &TimedView,
         clocks: &Clocks,
         pending: Option<usize>,
+        owed: Option<&SettledView>,
         released: Vec<Run>,
         obs: &mut ObservationSequence,
     ) {
         match self {
-            PastAggregationProgress::Hulls(p) => p.publish(time, data, view, clocks, pending, released, obs),
-            PastAggregationProgress::LetPast(p) => p.publish(time, data, view, clocks, pending, released, obs),
+            PastAggregationProgress::Hulls(p) => p.publish(time, data, view, clocks, pending, owed, released, obs),
+            PastAggregationProgress::LetPast(p) => p.publish(time, data, view, clocks, pending, owed, released, obs),
         }
     }
 

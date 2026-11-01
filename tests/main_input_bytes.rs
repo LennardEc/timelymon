@@ -203,9 +203,9 @@ fn cases() -> Vec<Case> {
         // The plain plan of ONCE and the anti-join, which both binaries
         // build under the switch's old name: by default this binary asks
         // ONCE's family at A's time points instead, whose SETTLED lines
-        // follow a prefix (tp 0 stays live to the end here), not the
-        // baseline's owed hulls. tests/once_anti_join_plans.rs compares the
-        // plans.
+        // follow the time points where questions can still come or wait,
+        // not the owed hulls of ONCE. tests/once_anti_join_plans.rs compares
+        // the plans.
         Case {
             name: "anti-once pf_straggler (ELAPSED)",
             formula: "A(x0,x1) AND NOT (ONCE [0,3] B(x0,x1))".into(),
@@ -213,12 +213,18 @@ fn cases() -> Vec<Case> {
             input: Input::File(repo("data/Regression/pf_straggler.csv")),
             extra: &["--eager-neg-since"],
         },
+        // ELAPSED claims without facts, through the plain plan of NOT SINCE
+        // and the join, as for the case above: by default this binary asks
+        // NOT SINCE's family at B's time points, whose SETTLED lines follow
+        // the time points where questions can still come or wait, earlier
+        // than a baseline before that change. tests/once_anti_join_plans.rs
+        // compares the plans.
         Case {
             name: "lazy neg-since soak_flake_168 (ELAPSED without facts)",
             formula: "B(x0,x1) AND ((NOT A(x0,x1)) SINCE [0,1] C(x0,x1))".into(),
             sig: s(),
             input: Input::File(repo("data/OpenBugs/soak_flake_168.csv")),
-            extra: &[],
+            extra: &["--eager-neg-since"],
         },
         Case {
             name: "malformed_input (warnings)",

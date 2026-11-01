@@ -1425,40 +1425,8 @@ impl HeldCapabilityAdvance {
 }
 
 
-/// End-of-activation downgrade of an owed capability set, tail-only form.
-///
-/// The set an operator holds IS its declaration of what it still owes. In this
-/// pilot the owed antichain is the single open tail at the inputs' settled
-/// floor: every result still derivable is at or above the floor of SOME input,
-/// so `open(min over input floors)` covers all of it. `None` (no floors left on
-/// any input) empties the set, which is what closes the output frontier; the
-/// EOS `cap = None` drop and the post-EOS fallback emission both disappear,
-/// because "results derivable but no capability" is no longer representable.
-///
-/// Call this as the LAST statement of the operator closure, so every emission
-/// in the activation minted from the pre-downgrade set. Forward-only: the tail
-/// never moves below the set's current floor (an operator constructed with a
-/// `+1` summary starts at `open(1)` and must not be dragged to `open(0)`).
-pub fn downgrade_owed(
-    caps: &mut timely::dataflow::operators::CapabilitySet<TDataTime>,
-    tail: Option<usize>,
-) {
-    match tail {
-        Some(f) => {
-            let cur = caps
-                .iter()
-                .filter_map(|c| c.time().bounds())
-                .map(|(lo, _)| lo)
-                .min();
-            if let Some(c) = cur {
-                caps.downgrade(&[TDataTime::open(f.max(c))]);
-            }
-        }
-        None => caps.downgrade(&[] as &[TDataTime]),
-    }
-}
-
-/// `downgrade_owed` for an operator inside the LETPAST feedback cycle.
+/// The end-of-activation downgrade of an operator inside the LETPAST feedback
+/// cycle, whose owed set is one open tail.
 ///
 /// Three arms, each pinned by a traced teardown of the retainer-era code
 /// (2026-07-30, TM_LP_TRACE on the deadlock fixture) and by a refuted design:

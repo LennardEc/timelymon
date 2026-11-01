@@ -25,7 +25,9 @@
 //! a fact reaches it, and visited again only where one of its stops can
 //! become known: the agenda files it there (`NotSinceKey::next_change`), and
 //! a timestamp beyond a record's deadline asks it again (`MembershipDue`). Its
-//! clean-up is the sink's release: what stopped below it goes.
+//! clean-up is the sink's owed set (`Sink::owed`): what holds no time point
+//! the sink still owes goes. For a sink that releases a prefix that set is
+//! the open tail from what it released, so what stopped below it goes.
 
 use std::borrow::Cow;
 
@@ -136,9 +138,9 @@ pub(crate) struct NotSinceKey {
     /// The membership mode: the deadline the key is filed under
     /// (`Membership::deadline`).
     deadline: Option<usize>,
-    /// The membership mode: once the sink released beyond it, a sweep can
-    /// drop a record of the key (`Membership::first_stop`, as last told or
-    /// pruned; a beta told since only makes it early).
+    /// The membership mode: once the sink owes nothing at or below it, a
+    /// sweep can drop a record of the key (`Membership::first_stop`, as last
+    /// told or pruned; a beta told since only makes it early).
     prunable: Option<usize>,
     /// A window [a,*): the timestamp the key waits for, out of the agenda,
     /// before its window can open (`OverlapFreePartialSequencesPast::opens_at`).
@@ -349,10 +351,13 @@ impl Family for NotSince {
     ///
     /// In the membership mode every key filed is asked again. Once the work
     /// since the last sweep reaches the number of keys, every key drops what
-    /// stopped below the sink's release, and the keys left with nothing go.
+    /// no time point the sink still owes reads (`Sink::owed`, as the last
+    /// step left it: the set only shrinks), and the keys left with nothing
+    /// go. The alphas and the timestamps, read as prefixes, go only below the
+    /// lowest record left, the lowest owed time point and the lowest time
+    /// point any input keeps live, where no beta can still come.
     fn resolve<K: Sink>(&self, store: &mut KeyedStore<Valuation, Self::State>, cx: &mut Cx<'_, Self::Due, K>) {
         if self.membership {
-            let released = cx.released();
             let mut visits = 0;
             // The keys a passed deadline asks (one asked twice is only asked
             // twice), then those filed where a stop may become known.
@@ -372,13 +377,19 @@ impl Family for NotSince {
             due.work += visits;
             if due.work >= due.kept.max(1024) {
                 due.work = 0;
+                let family_floor = cx.ports.iter().chain([&cx.clocks.time_view]).filter_map(SettledView::floor).min();
+                let (owed, obs) = cx.owed_and_obs();
+                let owed = owed.cut(usize::MAX);
+                let owed_floor = owed.floor();
+                let read_floor = owed_floor.min(family_floor.unwrap_or(usize::MAX));
                 let mut lowest: Option<usize> = None;
                 store.retain(|_, state| {
-                    // Only a key with a stop at or below the release can drop
-                    // anything; a key that tells nothing has no such hint.
+                    // A sink that releases a prefix can drop something of a
+                    // key only once it owes nothing at or below the key's
+                    // first stop; a key that tells nothing has no such hint.
                     let mut keep = true;
-                    if self.asked || state.prunable.is_some_and(|p| p <= released) {
-                        let (clean, prunable) = state.seq.prune_membership(released, cx.obs);
+                    if self.asked || state.prunable.is_some_and(|p| p <= owed_floor) {
+                        let (clean, prunable) = state.seq.prune_membership(&owed, read_floor, obs);
                         keep = clean == CleanUp::Keep;
                         state.prunable = prunable;
                     }
@@ -391,11 +402,11 @@ impl Family for NotSince {
                     keep
                 });
                 cx.due.membership().kept = store.len();
-                // The timestamps below the lowest record left and the release
-                // are read no more, but for the dated time point that bounds
-                // the first one without a timestamp above them.
-                let from = lowest.map_or(released, |l| l.min(released));
-                if let Some(dated) = cx.obs.undated_run_below(from + 1).checked_sub(1) {
+                // The timestamps below the lowest record left and the read
+                // floor are read no more, but for the dated time point that
+                // bounds the first one without a timestamp above them.
+                let from = lowest.map_or(read_floor, |l| l.min(read_floor));
+                if let Some(dated) = cx.obs.undated_run_below(from.saturating_add(1)).checked_sub(1) {
                     cx.obs.clean_up_tp(dated);
                 }
             }

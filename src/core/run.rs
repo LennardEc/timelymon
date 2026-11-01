@@ -129,6 +129,26 @@ impl RunSet {
         self.check();
     }
 
+    /// Removes every time point of `run`, the dual of `insert`: one binary
+    /// search for each end and one splice, which cuts a run reaching across
+    /// either end of `run` there.
+    pub fn remove(&mut self, run: Run) {
+        #[cfg(any(test, debug_assertions, feature = "checks"))]
+        assert!(run.lo <= run.hi, "remove of the empty run {run:?}");
+        // runs[i..j] overlap `run`
+        let i = self.first_reaching(run.lo);
+        let j = self.runs.partition_point(|r| r.lo <= run.hi);
+        if i >= j {
+            return;
+        }
+        let (first, last) = (self.runs[i], self.runs[j - 1]);
+        let below = (first.lo < run.lo).then(|| Run { lo: first.lo, hi: run.lo - 1 });
+        let above = (last.hi > run.hi).then(|| Run { lo: run.hi + 1, hi: last.hi });
+        self.runs.splice(i..j, below.into_iter().chain(above));
+        #[cfg(any(test, debug_assertions, feature = "checks"))]
+        self.check();
+    }
+
     /// Adds runs given in ascending order of `lo`, none starting below the
     /// set's last run; they may overlap or touch each other and that run.
     pub fn extend_sorted(&mut self, runs: impl IntoIterator<Item = Run>) {
@@ -511,6 +531,50 @@ mod tests {
                 assert_eq!(range.points().collect::<Vec<_>>(), points, "{range:?}");
             }
         }
+    }
+
+    /// `remove` is the inverse of `insert`: random inserts and removes of runs
+    /// on 0..40, the top of the domain included, against a point model, with
+    /// the invariant and every query checked after each.
+    #[test]
+    fn remove_is_the_inverse_of_insert() {
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = move |m: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % m as u64) as usize
+        };
+        for _ in 0..2_000 {
+            let (mut set, mut model) = (RunSet::new(), BTreeSet::new());
+            for _ in 0..12 {
+                let lo = next(40);
+                let run = Run::new(lo, lo + next(6));
+                if next(3) == 0 {
+                    set.insert(run);
+                    model.extend(run.lo..=run.hi);
+                } else {
+                    set.remove(run);
+                    for tp in run.lo..=run.hi {
+                        model.remove(&tp);
+                    }
+                }
+                assert_queries(&set, &model, 48);
+            }
+        }
+        // a run of every point, then each removed: back to the empty set
+        let mut set = RunSet::new();
+        set.insert(Run::new(0, 9));
+        for tp in [4, 0, 9, 5, 1, 8, 2, 7, 3, 6] {
+            set.remove(Run::point(tp));
+        }
+        assert!(set.is_empty());
+        let mut top = RunSet::new();
+        top.insert(Run::new(MAX - 3, MAX));
+        top.remove(Run::new(MAX - 1, MAX - 1));
+        assert_eq!(top.as_slice(), [Run::new(MAX - 3, MAX - 2), Run::point(MAX)]);
+        top.remove(Run::new(MAX - 2, MAX));
+        assert_eq!(top.as_slice(), [Run::point(MAX - 3)]);
     }
 
     #[test]

@@ -28,7 +28,7 @@
 //! sweeps it, and it emits nothing. A bounded window's keys are filed under
 //! the same due windows, which leave a key once its first beta is out of
 //! reach of every question still to come (the operator counts as settled
-//! only what the sink released, `TemporalOp::visit`).
+//! only what the sink no longer owes, `TemporalOp::visit`).
 
 use std::cmp::max;
 use std::ops::Range;
@@ -342,6 +342,7 @@ mod waiting_keys_tests {
 mod asked_tests {
     use super::*;
     use crate::operators::framework::hooks::Hooks;
+    use crate::progress::settled::SettledView;
     use crate::operators::skipped_sweep::SweepState;
     use crate::operators::test_infrastructure::test_seeds;
     use crate::parser::formula_syntax_tree::Constant::Int;
@@ -410,11 +411,11 @@ mod asked_tests {
 
     /// ONCE [0,10], ts = tp, key 7 with betas at 1 and 5, the time input and
     /// the operand settled through 30, while a question at 12 is still to
-    /// come. Counted as settled only below what the sink released (12), the
-    /// window of the beta at 1 (to 12, the first time point past 11) is not
-    /// settled, so the key stays and the question at 12 finds the beta at 5:
-    /// ONCE holds. Counted as settled to 30, the visit drops both betas, and
-    /// the question would find no key.
+    /// come. Counted as settled only below what the sink still owes (from 12
+    /// on), the window of the beta at 1 (to 12, the first time point past 11)
+    /// is not settled, so the key stays and the question at 12 finds the beta
+    /// at 5: ONCE holds. Counted as settled to 30, the visit drops both betas,
+    /// and the question would find no key.
     #[test]
     fn asked_keys_leave_once_every_question_that_reads_them_is_answered() {
         let interval = TimeInterval::new(0, TS::new(10));
@@ -432,13 +433,13 @@ mod asked_tests {
         let settled = Antichain::from_elem(TDataTime::open(31));
         let view = TimedView::read(&[settled.borrow(), settled.borrow()]);
         let mut capped = fresh();
-        capped.clean(&view.live_from(12));
+        capped.clean(&view.with_live(&SettledView::scalar(12)));
         assert!(capped.store.get_mut(&key).is_some(), "the key stays while the question at 12 can read it");
         assert_eq!(capped.family.holds(&mut capped.store, &key, 12, &mut capped.obs), Some(true));
-        // Once the question at 12 is answered and the release passes 16, the
-        // beta at 1 is out of reach of every question left; the one at 5 is
-        // not until the release passes 16 and the visit reaches it.
-        capped.clean(&view.live_from(16));
+        // Once the question at 12 is answered and the owed set starts at 16,
+        // the beta at 1 is out of reach of every question left; the one at 5
+        // is not until the visit reaches it past 16.
+        capped.clean(&view.with_live(&SettledView::scalar(16)));
         assert!(capped.store.get_mut(&key).is_some(), "the beta at 5 reaches 15");
         assert_eq!(capped.family.holds(&mut capped.store, &key, 15, &mut capped.obs), Some(true));
         assert_eq!(capped.family.holds(&mut capped.store, &key, 16, &mut capped.obs), Some(false));
@@ -446,5 +447,58 @@ mod asked_tests {
         uncapped.clean(&view);
         assert!(uncapped.store.get_mut(&key).is_none(), "settled to 30, both betas are out of reach of 30");
         assert_eq!(uncapped.family.holds(&mut uncapped.store, &key, 30, &mut uncapped.obs), Some(false));
+    }
+
+    /// ONCE [0,10], ts = tp, key 7 with betas at 15 and 18, the time input
+    /// and the operand settled through 30. The sink owes 0 (live on the
+    /// asker) and everything from 40 on: no owed question reads the key, so
+    /// it goes. The question at 0 reads nothing at or above 15, and one at 40
+    /// or later reads timestamps from 30 on.
+    #[test]
+    fn an_owed_time_point_below_a_key_holds_nothing() {
+        let interval = TimeInterval::new(0, TS::new(10));
+        let key = vec![Int(7)];
+        let mut hooks = Hooks::new(Once::asked(interval), OnceKeys::of(interval));
+        for tp in 0..=30 {
+            hooks.time(TimeMessage::point(tp, tp));
+            if tp == 15 || tp == 18 {
+                hooks.fact(Port::Alpha, &key, tp);
+            }
+        }
+        let settled = Antichain::from_elem(TDataTime::open(31));
+        let view = TimedView::read(&[settled.borrow(), settled.borrow()]);
+        let owed = SettledView::read(&[Antichain::from(vec![TDataTime::TimePoint(0), TDataTime::open(40)]).borrow()]);
+        hooks.clean(&view.with_live(&owed));
+        assert!(hooks.store.get_mut(&key).is_none(), "no owed question reads the betas at 15 and 18");
+    }
+
+    /// The same key, with the sink owing the waiting question at 22 alone:
+    /// the window of the beta at 15 ([4, 26]) holds 22, so the key stays, and
+    /// ONCE holds at 22 (22 - 10 <= 18). Uncapped, the visit drops both betas
+    /// and the anti-join would emit a wrong verdict at 22.
+    #[test]
+    fn a_waiting_question_keeps_the_betas_it_reads() {
+        let interval = TimeInterval::new(0, TS::new(10));
+        let key = vec![Int(7)];
+        let fresh = || {
+            let mut hooks = Hooks::new(Once::asked(interval), OnceKeys::of(interval));
+            for tp in 0..=30 {
+                hooks.time(TimeMessage::point(tp, tp));
+                if tp == 15 || tp == 18 {
+                    hooks.fact(Port::Alpha, &key, tp);
+                }
+            }
+            hooks
+        };
+        let settled = Antichain::from_elem(TDataTime::open(31));
+        let view = TimedView::read(&[settled.borrow(), settled.borrow()]);
+        let owed = SettledView::read(&[Antichain::from_elem(TDataTime::TimePoint(22)).borrow()]);
+        let mut capped = fresh();
+        capped.clean(&view.with_live(&owed));
+        assert!(capped.store.get_mut(&key).is_some(), "the question at 22 reads the beta at 18");
+        assert_eq!(capped.family.holds(&mut capped.store, &key, 22, &mut capped.obs), Some(true));
+        let mut uncapped = fresh();
+        uncapped.clean(&view);
+        assert!(uncapped.store.get_mut(&key).is_none(), "settled to 30, the visit drops both betas");
     }
 }

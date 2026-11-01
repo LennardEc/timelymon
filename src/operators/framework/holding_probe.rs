@@ -20,29 +20,43 @@
 //! the next step. Once every input has drained, the questions left go without
 //! an answer: a time point that never got its timestamp gives no verdict.
 //!
-//! The sink keeps no membership of its own: the family tells it nothing.
-//! Below what the sink released (`released`) every question is answered and
-//! the family's inputs are settled, so the family may forget what only such
-//! questions read: NOT SINCE prunes its records below it, and an asked ONCE's
-//! due windows count only that as settled (`TemporalOp::visit`).
+//! The sink owes where it may still emit (`Sink::owed`): wherever the asker
+//! is still live, since a question can still come there, and at every time
+//! point where a question waits. Every other time point is settled for the
+//! operators above, although the family may still be live there: the asker
+//! has no fact there, or every question there is answered. The sink keeps
+//! that set to a few stretches (`OWED_STRETCHES`); past them it owes
+//! everything from the first stretch left over, which only rises
+//! (`SettledView::narrow_to`). The set only shrinks, so the family forgets
+//! what no owed question reads: NOT SINCE drops the records no owed time
+//! point lies in, and an asked ONCE's due windows count as settled only what
+//! the sink no longer owes (`TemporalOp::visit`).
 //!
-//! Each answered time point goes out as its own batch, stamped there
-//! (`TailProgress::per_point`); the progress keeps owed everything from the
-//! released bound on (`pending_floor`).
+//! The progress downgrades to that set as a relational operator downgrades
+//! to what its inputs still hold (`TailProgress`), and each answered time
+//! point goes out as its own batch, stamped there (`TailProgress::per_point`).
 
 use std::collections::BTreeMap;
 use std::ops::Range;
 
+use timely::dataflow::operators::CapabilitySet;
 use timely::progress::frontier::AntichainRef;
 
 use super::final_rule::{FinalRule, PendingWindow};
 use super::{Clocks, Sink};
 use crate::core::projection::Projection;
-use crate::core::run::Run;
+use crate::core::run::{Run, RunSet};
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::progress::output::OutputStage;
 use crate::progress::settled::{SettledView, TimedView};
 use crate::types::{TDataTime, TransmissionRange, Valuation};
+
+/// The most owed stretches the sink keeps apart below its open one. Each
+/// costs a capability, minted again with the rest whenever the set changes
+/// and compared with every other at each consumer's frontier, so the cost of
+/// a publish grows with the square of their number. Past it, the rest is
+/// owed from the first stretch left over (`SettledView::narrow_to`).
+pub(crate) const OWED_STRETCHES: usize = 8;
 
 /// Which of the asker's facts the join keeps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,11 +81,17 @@ pub(crate) struct HoldingProbe {
     asker: SettledView,
     /// The asker's facts by time point, until a step lets them go.
     waiting: BTreeMap<usize, Vec<Valuation>>,
+    /// The time points of `waiting`, kept with it: the owed set reads them
+    /// through successor queries, never by a walk over the questions.
+    waiting_at: RunSet,
     /// The facts the last step let go, until they are answered.
     asking: Vec<(usize, Vec<Valuation>)>,
-    /// Every question below it is answered, and the family's inputs are
-    /// settled below it. It never decreases.
-    released: usize,
+    /// Where the sink may still emit (module doc): the asker's live set and
+    /// the waiting time points, kept to `max_stretches` stretches below an
+    /// open one. It only shrinks.
+    owed: SettledView,
+    /// The most owed stretches kept apart (`OWED_STRETCHES`).
+    max_stretches: usize,
     /// Every input has drained: the questions left go without an answer.
     closed: bool,
     /// Closed, and every question answered or gone.
@@ -87,8 +107,10 @@ impl HoldingProbe {
             rule: FinalRule::new(window),
             asker: SettledView::new(),
             waiting: BTreeMap::new(),
+            waiting_at: RunSet::new(),
             asking: Vec::new(),
-            released: 0,
+            owed: SettledView::scalar(0),
+            max_stretches: OWED_STRETCHES,
             closed: false,
             done: false,
         }
@@ -96,12 +118,14 @@ impl HoldingProbe {
 }
 
 /// The questions of `waiting` at the time points of `run` that are settled on
-/// the asker (`asker`), from `from` on, move to `asking`.
+/// the asker (`asker`), from `from` on, move to `asking`, and their time
+/// points leave `waiting_at`.
 fn take(
     run: Run,
     from: usize,
     asker: &SettledView,
     waiting: &mut BTreeMap<usize, Vec<Valuation>>,
+    waiting_at: &mut RunSet,
     asking: &mut Vec<(usize, Vec<Valuation>)>,
 ) {
     let lo = run.lo.max(from);
@@ -110,9 +134,14 @@ fn take(
         return;
     }
     for gap in asker.live_stretches().gaps_in(lo, to) {
+        let mut moved = false;
         while let Some(tp) = waiting.range(gap.lo..=gap.hi).next().map(|(tp, _)| *tp) {
             let tuples = waiting.remove(&tp).expect("a waiting time point");
             asking.push((tp, tuples));
+            moved = true;
+        }
+        if moved {
+            waiting_at.remove(gap);
         }
     }
 }
@@ -122,13 +151,30 @@ impl Sink for HoldingProbe {
         unreachable!("a sink that asks takes no verdicts");
     }
 
-    fn released(&self) -> usize {
-        self.released
+    fn owed(&self) -> Option<&SettledView> {
+        Some(&self.owed)
     }
 
+    /// A question comes only at a time point the asker keeps live, which the
+    /// sink still owes (test, debug and checks builds check it).
     fn put_probe(&mut self, tuple: Valuation, ranges: Vec<TransmissionRange>) {
-        for tp in ranges.iter().flat_map(TransmissionRange::points) {
-            self.waiting.entry(tp).or_default().push(tuple.clone());
+        for range in &ranges {
+            let Some(run) = range.time_points() else {
+                continue;
+            };
+            #[cfg(any(test, debug_assertions, feature = "checks"))]
+            {
+                let owed = self.owed.cut(usize::MAX);
+                assert!(
+                    (run.lo..=run.hi).all(|tp| !owed.is_settled(tp)),
+                    "a question at {run:?}, where the sink owes nothing any more: {:?}",
+                    self.owed
+                );
+            }
+            for tp in run.lo..=run.hi {
+                self.waiting.entry(tp).or_default().push(tuple.clone());
+            }
+            self.waiting_at.insert(run);
         }
     }
 
@@ -150,11 +196,12 @@ impl Sink for HoldingProbe {
             return;
         }
         self.closed = view.drained() && self.asker.drained();
-        let HoldingProbe { rule, asker, waiting, asking, released, .. } = self;
-        let from = *released;
-        rule.step(obs, view, clocks, |run| take(run, from, asker, waiting, asking));
+        let HoldingProbe { rule, asker, waiting, waiting_at, asking, .. } = self;
+        // no question waits below the first waiting time point
+        let from = waiting_at.as_slice().first().map_or(usize::MAX, |r| r.lo);
+        rule.step(obs, view, clocks, |run| take(run, from, asker, waiting, waiting_at, asking));
         if let Some(end) = rule.prefix_end().filter(|end| *end >= from) {
-            take(Run::new(from, end), from, asker, waiting, asking);
+            take(Run::new(from, end), from, asker, waiting, waiting_at, asking);
         }
     }
 
@@ -163,9 +210,9 @@ impl Sink for HoldingProbe {
     }
 
     /// The questions let go are answered; one the family cannot answer yet
-    /// waits again, unless every input has drained. Then the released bound
-    /// moves up to the first question still waiting, the asker's floor and
-    /// the end of the rule's prefix, whichever is lowest.
+    /// waits again, unless every input has drained. Then the owed set
+    /// narrows to the asker's live set and the time points still waiting
+    /// (module doc); once every input has drained it is empty.
     fn answer(&mut self, stage: &mut OutputStage, holds: &mut dyn FnMut(&Valuation, usize) -> Option<bool>) {
         let keep_holding = self.keep == Keep::Holding;
         for (tp, mut tuples) in std::mem::take(&mut self.asking) {
@@ -175,6 +222,10 @@ impl Sink for HoldingProbe {
             for tuple in tuples {
                 match holds(&self.asked_in_asker.gather(&tuple), tp) {
                     Some(h) if h == keep_holding => {
+                        // the output goes out under the capabilities of the
+                        // last owed set, which holds every waiting question
+                        #[cfg(any(test, debug_assertions, feature = "checks"))]
+                        assert!(!self.owed.cut(usize::MAX).is_settled(tp), "an output at {tp}, outside the owed set {:?}", self.owed);
                         let out = match &self.out_in_asker {
                             Some(projection) => projection.gather(&tuple),
                             None => tuple,
@@ -187,26 +238,26 @@ impl Sink for HoldingProbe {
             }
             if !open.is_empty() && !self.closed {
                 self.waiting.entry(tp).or_default().extend(open);
+                self.waiting_at.insert(Run::point(tp));
             }
         }
         if self.closed {
             self.waiting.clear();
+            self.waiting_at.clear();
             self.done = true;
-            self.released = usize::MAX;
+            self.owed = SettledView::new();
             return;
         }
-        let prefix = self.rule.prefix_end().map_or(0, |end| end.saturating_add(1));
-        let released = [self.waiting.keys().next().copied(), self.asker.floor(), Some(prefix)].into_iter().flatten().min();
-        let released = released.expect("the prefix bounds the release");
-        #[cfg(any(test, debug_assertions, feature = "checks"))]
-        assert!(released >= self.released, "the released bound came down from {} to {released}", self.released);
-        self.released = released;
+        self.owed.narrow_to(&self.asker, &self.waiting_at, self.max_stretches);
     }
 
-    /// Every question still to be answered lies at or above the released
-    /// bound.
-    fn pending_floor(&self) -> Option<usize> {
-        (!self.done).then_some(self.released)
+    /// Test, debug and checks builds: every waiting question lies under a
+    /// capability held, so its output can still go out.
+    fn check_held(&self, caps: &CapabilitySet<TDataTime>) {
+        #[cfg(any(test, debug_assertions, feature = "checks"))]
+        crate::types::check_parked_covered(caps, self.waiting_at.as_slice().iter().map(|r| ("a waiting question", (r.lo, r.hi))));
+        #[cfg(not(any(test, debug_assertions, feature = "checks")))]
+        let _ = caps;
     }
 }
 
@@ -306,81 +357,119 @@ mod tests {
             .collect()
     }
 
+    /// The live set the sink owes as `(stretches below the tail, tail)`, read
+    /// on `0..top`.
+    fn owed_points(sink: &HoldingProbe, top: usize) -> (BTreeSet<usize>, Option<usize>) {
+        let owed = sink.owed().expect("an asked join knows its owed set");
+        let cut = owed.cut(usize::MAX);
+        let below = owed.tail().unwrap_or(top).min(top);
+        ((0..below).filter(|tp| !cut.is_settled(*tp)).collect(), owed.tail())
+    }
+
     /// The questions a step lets go are exactly those at the time points the
     /// rule finds final (its prefix, and with an erosion its part of each
     /// settled stretch) that the asker has settled: on random live sets of
     /// the time input, the family's input and the asker that only shrink,
     /// questions only at time points live on the asker, and random windows,
-    /// every question answered at once. The released bound never comes down
-    /// and never passes a question still open.
+    /// every question answered at once. The owed set holds the asker's live
+    /// set and every question still open, has at most `max_stretches`
+    /// stretches below its tail and lies within the one before, and every
+    /// output lay in the one before. It is that union exactly while the
+    /// union had at most `max_stretches` stretches at every step, and empty
+    /// once every input drained.
     #[test]
     fn it_lets_go_what_the_rule_and_the_asker_settle() {
         let seeds = test_seeds!();
         let mut rng = rng_of(seeds.base());
         let n = 24;
-        for _ in 0..300 {
-            let b = rng(5);
-            let erosion = (rng(2) == 0).then_some(Erosion::Past { b, anchor: resolved_ts });
-            let own_timestamp = rng(2) == 0;
-            let window = PendingWindow::Past { erosion, own_timestamp };
-            let mut sink = probe(Keep::NotHolding, window);
-            let mut oracle = crate::operators::framework::final_rule::FinalRule::new(window);
-            let mut obs = ObservationSequence::init();
-            let mut clocks = Clocks::default();
-            let mut ts = 0;
-            for tp in 0..n {
-                ts += rng(3);
-                obs.insert(tp, ts);
-                clocks.time.name(tp);
-            }
-            let (mut time, mut data, mut asker) = (Live::new(n), Live::new(n), Live::new(n));
-            let mut asked: BTreeSet<(i64, usize)> = BTreeSet::new();
-            let mut answered: BTreeSet<(i64, usize)> = BTreeSet::new();
-            let mut released = 0;
-            for step in 0..14 {
-                for _ in 0..rng(4) {
-                    let tp = rng(n);
-                    if asker.live[tp] {
-                        let x = rng(3) as i64;
-                        question(&mut sink, x, tp);
-                        asked.insert((x, tp));
+        for max_stretches in [1, 2, super::OWED_STRETCHES] {
+            for _ in 0..300 {
+                let b = rng(5);
+                let erosion = (rng(2) == 0).then_some(Erosion::Past { b, anchor: resolved_ts });
+                let own_timestamp = rng(2) == 0;
+                let window = PendingWindow::Past { erosion, own_timestamp };
+                let mut sink = probe(Keep::NotHolding, window);
+                sink.max_stretches = max_stretches;
+                let mut oracle = crate::operators::framework::final_rule::FinalRule::new(window);
+                let mut obs = ObservationSequence::init();
+                let mut clocks = Clocks::default();
+                let mut ts = 0;
+                for tp in 0..n {
+                    ts += rng(3);
+                    obs.insert(tp, ts);
+                    clocks.time.name(tp);
+                }
+                let (mut time, mut data, mut asker) = (Live::new(n), Live::new(n), Live::new(n));
+                let mut asked: BTreeSet<(i64, usize)> = BTreeSet::new();
+                let mut answered: BTreeSet<(i64, usize)> = BTreeSet::new();
+                let mut exact = true;
+                for step in 0..14 {
+                    for _ in 0..rng(4) {
+                        let tp = rng(n);
+                        if asker.live[tp] {
+                            let x = rng(3) as i64;
+                            question(&mut sink, x, tp);
+                            asked.insert((x, tp));
+                        }
                     }
-                }
-                for input in [&mut time, &mut data, &mut asker] {
-                    input.advance(&mut rng);
-                    input.drained |= step == 13;
-                }
-                let (time_f, data_f, asker_f) = (time.frontier(), data.frontier(), asker.frontier());
-                let view = TimedView::read(&[time_f.borrow(), data_f.borrow()]);
-                let asker_view = SettledView::read(&[asker_f.borrow()]);
-                sink.bound_probe(asker_f.borrow());
-                let mut stage = OutputStage::default();
-                sink.release(&mut stage, &mut obs, time_f.borrow(), &view, &clocks);
-                // the family's answer: x = 0 holds everywhere, the others nowhere
-                sink.answer(&mut stage, &mut |tuple, _| Some(tuple[0] == Int(0)));
-                let out = staged(&mut stage);
-                let mut finals: Vec<Run> = Vec::new();
-                oracle.step(&mut obs, &view, &clocks, |run| finals.push(run));
-                if let Some(end) = oracle.prefix_end() {
-                    finals.push(Run::new(0, end));
-                }
-                let cut = asker_view.cut(usize::MAX);
-                let let_go: BTreeSet<(i64, usize)> = asked
-                    .difference(&answered)
-                    .filter(|(_, tp)| finals.iter().any(|r| r.contains(*tp)) && cut.is_settled(*tp))
-                    .copied()
-                    .collect();
-                let expected: BTreeSet<(i64, usize)> = let_go.iter().filter(|(x, _)| *x != 0).copied().collect();
-                assert_eq!(out, expected, "step {step}: what goes out");
-                answered.extend(let_go);
-                if step == 13 {
-                    assert_eq!(sink.pending_floor(), None, "done once every input drained");
-                    break;
-                }
-                assert!(sink.released() >= released, "the released bound came down");
-                released = sink.released();
-                if let Some(first) = asked.difference(&answered).map(|(_, tp)| *tp).min() {
-                    assert!(released <= first, "step {step}: released {released} passes the open question at {first}");
+                    for input in [&mut time, &mut data, &mut asker] {
+                        input.advance(&mut rng);
+                        input.drained |= step == 13;
+                    }
+                    let (time_f, data_f, asker_f) = (time.frontier(), data.frontier(), asker.frontier());
+                    let view = TimedView::read(&[time_f.borrow(), data_f.borrow()]);
+                    let asker_view = SettledView::read(&[asker_f.borrow()]);
+                    let before = owed_points(&sink, n + 4);
+                    sink.bound_probe(asker_f.borrow());
+                    let mut stage = OutputStage::default();
+                    sink.release(&mut stage, &mut obs, time_f.borrow(), &view, &clocks);
+                    // the family's answer: x = 0 holds everywhere, the others nowhere
+                    sink.answer(&mut stage, &mut |tuple, _| Some(tuple[0] == Int(0)));
+                    let out = staged(&mut stage);
+                    let mut finals: Vec<Run> = Vec::new();
+                    oracle.step(&mut obs, &view, &clocks, |run| finals.push(run));
+                    if let Some(end) = oracle.prefix_end() {
+                        finals.push(Run::new(0, end));
+                    }
+                    let cut = asker_view.cut(usize::MAX);
+                    let let_go: BTreeSet<(i64, usize)> = asked
+                        .difference(&answered)
+                        .filter(|(_, tp)| finals.iter().any(|r| r.contains(*tp)) && cut.is_settled(*tp))
+                        .copied()
+                        .collect();
+                    let expected: BTreeSet<(i64, usize)> = let_go.iter().filter(|(x, _)| *x != 0).copied().collect();
+                    assert_eq!(out, expected, "step {step}: what goes out");
+                    let was_owed = |tp: usize| before.0.contains(&tp) || before.1.is_some_and(|t| t <= tp);
+                    for (_, tp) in &out {
+                        assert!(was_owed(*tp), "step {step}: an output at {tp} the last owed set {before:?} gave up");
+                    }
+                    answered.extend(let_go);
+                    if step == 13 {
+                        assert!(sink.owed().unwrap().drained(), "nothing owed once every input drained");
+                        assert_eq!(sink.pending_floor(), None, "done once every input drained");
+                        break;
+                    }
+                    // the oracle: the asker's live set and the questions open
+                    let open: BTreeSet<usize> = asked.difference(&answered).map(|(_, tp)| *tp).collect();
+                    let union = |tp: usize| !cut.is_settled(tp) || open.contains(&tp);
+                    let union_tail = asker_view.tail().map(|t| (0..=t).rev().take_while(|tp| *tp == t || union(*tp)).last().unwrap());
+                    let top = union_tail.unwrap_or(n + 4).min(n + 4);
+                    let stretches = (0..top).filter(|tp| union(*tp) && (*tp == 0 || !union(tp - 1))).count();
+                    exact &= stretches <= max_stretches;
+                    let now = owed_points(&sink, n + 4);
+                    let owes = |tp: usize| now.0.contains(&tp) || now.1.is_some_and(|t| t <= tp);
+                    for tp in 0..n + 4 {
+                        assert!(!union(tp) || owes(tp), "step {step}: {tp} is live on the asker or open, but not owed: {now:?}");
+                        assert!(!owes(tp) || was_owed(tp), "step {step}: {tp} owed anew: {before:?} -> {now:?}");
+                        if exact {
+                            assert_eq!(owes(tp), union(tp), "step {step}, max {max_stretches}: {tp} in {now:?}");
+                        }
+                    }
+                    let owed = sink.owed().unwrap();
+                    assert!(owed.live_stretches().as_slice().len() <= max_stretches, "step {step}: {owed:?}");
+                    if exact {
+                        assert_eq!(owed.tail(), union_tail, "step {step}: the tail of {owed:?}");
+                    }
                 }
             }
         }
@@ -408,15 +497,15 @@ mod tests {
             sink.answer(&mut stage, &mut |tuple, _| Some(tuple[0] == Int(1)));
             let expected = if keep == Keep::Holding { (1, 1) } else { (2, 1) };
             assert_eq!(staged(&mut stage), BTreeSet::from([expected]), "{keep:?}");
-            assert_eq!(sink.released(), 3);
+            assert_eq!(owed_points(&sink, 10), (BTreeSet::new(), Some(3)), "the asker's tail alone");
         }
     }
 
-    /// A question the family cannot answer yet waits at its time point and
-    /// holds the released bound there; it is asked again at the next step,
-    /// and answered once the family can.
+    /// A question the family cannot answer yet waits at its time point, which
+    /// stays owed alone below the asker's tail; it is asked again at the next
+    /// step, and answered once the family can.
     #[test]
-    fn an_open_answer_waits_and_holds_released() {
+    fn an_open_answer_waits_and_stays_owed() {
         let mut sink = probe(Keep::NotHolding, PendingWindow::Past { erosion: None, own_timestamp: false });
         let mut obs = ObservationSequence::init();
         let mut clocks = Clocks::default();
@@ -440,8 +529,12 @@ mod tests {
             });
             assert!(asked.contains(&2), "the question at 2 is asked at every step");
             assert_eq!(staged(&mut stage), expected.iter().copied().collect(), "{frontier:?}");
+            match frontier {
+                Some(f) => assert_eq!(owed_points(&sink, 10), (BTreeSet::from([2]), Some(f)), "0, 1, 3 and 4 are not owed"),
+                None => assert!(sink.owed().unwrap().drained()),
+            }
             let floor = frontier.map(|_| 2);
-            assert_eq!(sink.pending_floor(), floor, "the open question at 2 holds the bound");
+            assert_eq!(sink.pending_floor(), floor, "the open question at 2 is the lowest owed time point");
         }
     }
 
@@ -467,6 +560,7 @@ mod tests {
         sink.release(&mut stage, &mut obs, drained.borrow(), &view, &clocks);
         sink.answer(&mut stage, &mut |_, tp| (tp != 2).then_some(false));
         assert_eq!(staged(&mut stage), BTreeSet::from([(3, 1)]));
+        assert!(sink.owed().unwrap().drained());
         assert_eq!(sink.pending_floor(), None);
     }
 
@@ -492,7 +586,66 @@ mod tests {
         sink.release(&mut stage, &mut obs, family.borrow(), &view, &clocks);
         sink.answer(&mut stage, &mut |_, _| Some(false));
         assert_eq!(staged(&mut stage), BTreeSet::from([(2, 6)]), "6 is settled on the asker, 3 is not");
-        assert_eq!(sink.released(), 3);
+        assert_eq!(owed_points(&sink, 12), (BTreeSet::from([3]), Some(8)), "4 to 7 are not owed");
+    }
+
+    /// The gap trace in miniature, ONCE [0,3] over a covering operand: the
+    /// asker and the family live at 0 alone below 7, tp 0 without its
+    /// timestamp, and one question at 6, which the erosion lets go (ts 6 lies
+    /// more than 3 above ts 1, which no timestamp at 0 can exceed). The sink
+    /// owes 0 and everything from 7 on; 1 to 6 are settled for the operators
+    /// above.
+    #[test]
+    fn a_time_point_without_a_question_is_not_owed() {
+        let window = PendingWindow::Past { erosion: Some(Erosion::Past { b: 3, anchor: resolved_ts }), own_timestamp: true };
+        let mut sink = probe(Keep::NotHolding, window);
+        let mut obs = ObservationSequence::init();
+        let mut clocks = Clocks::default();
+        for tp in 1..7 {
+            obs.insert(tp, tp);
+            clocks.time.name(tp);
+        }
+        question(&mut sink, 2, 6);
+        let live = Antichain::from(vec![TDataTime::TimePoint(0), TDataTime::open(7)]);
+        let view = TimedView::read(&[live.borrow(), live.borrow()]);
+        sink.bound_probe(live.borrow());
+        let mut stage = OutputStage::default();
+        sink.release(&mut stage, &mut obs, live.borrow(), &view, &clocks);
+        sink.answer(&mut stage, &mut |_, _| Some(false));
+        assert_eq!(staged(&mut stage), BTreeSet::from([(2, 6)]));
+        assert_eq!(owed_points(&sink, 12), (BTreeSet::from([0]), Some(7)));
+    }
+
+    /// Past the bound the rest is owed from the first stretch left over: two
+    /// stretches kept apart, the asker live at 0 and from 30 on, questions
+    /// waiting at 8, 16 and 24 that the family cannot answer yet. The sink
+    /// owes 0, 8 and everything from 16 on; once the question at 8 is
+    /// answered, 0, 16 and everything from 24 on.
+    #[test]
+    fn past_the_bound_the_rest_is_owed_from_the_first_stretch_left_over() {
+        let mut sink = probe(Keep::NotHolding, PendingWindow::Past { erosion: None, own_timestamp: false });
+        sink.max_stretches = 2;
+        let mut obs = ObservationSequence::init();
+        let mut clocks = Clocks::default();
+        for tp in 0..40 {
+            obs.insert(tp, tp);
+            clocks.time.name(tp);
+        }
+        for tp in [8, 16, 24] {
+            question(&mut sink, 1, tp);
+        }
+        let family = Antichain::from_elem(TDataTime::open(40));
+        let view = TimedView::read(&[family.borrow(), family.borrow()]);
+        let asker = Antichain::from(vec![TDataTime::TimePoint(0), TDataTime::open(30)]);
+        for (answered, expected) in [(None, (BTreeSet::from([0, 8]), Some(16))), (Some(8), (BTreeSet::from([0, 16]), Some(24)))] {
+            sink.bound_probe(asker.borrow());
+            let mut stage = OutputStage::default();
+            sink.release(&mut stage, &mut obs, family.borrow(), &view, &clocks);
+            sink.answer(&mut stage, &mut |_, tp| (Some(tp) == answered).then_some(false));
+            let out: BTreeSet<(i64, usize)> = answered.map(|tp| (1, tp)).into_iter().collect();
+            assert_eq!(staged(&mut stage), out);
+            assert_eq!(owed_points(&sink, 40), expected, "answered {answered:?}");
+        }
     }
 
     /// An input at `{Top}` alone holds the questions: the rule reads it as

@@ -40,7 +40,8 @@
 //!   `[start_by_tp(i), finish_by_ts(hi(i) + b)]`: the end at i itself needs
 //!   i's timestamp fixed by dates. Both sinks decide when such an output is
 //!   final by one rule (`framework::FinalRule`); a family asked by a sink
-//!   counts as settled only what the sink released (`TemporalOp::visit`).
+//!   counts as settled only what the sink no longer owes, where no question
+//!   can still come or wait (`TemporalOp::visit`).
 //! - Breakers only shrink a window, and only SETTLED ones: an alpha hole of
 //!   the key for SINCE and UNTIL, an alpha presence for NOT SINCE and NOT
 //!   UNTIL. A trimmed position is not a hole. A window narrower than these

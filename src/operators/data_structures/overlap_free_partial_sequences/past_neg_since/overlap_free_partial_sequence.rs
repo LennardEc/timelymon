@@ -91,9 +91,11 @@ pub trait OverlapFreePartialSequencesPast: AgendaSlot {
     /// The membership mode (`membership`): where `tuple`'s subscriber holds,
     /// or every subscriber, from the records and parked betas as they are.
     fn membership(&mut self, tuple: Option<&Valuation>, obs_seq: &mut ObservationSequence) -> Membership;
-    /// The membership mode: drops what nothing at or above `released` reads
-    /// (`prune_0`, `prune_a`), and where it can next drop something.
-    fn prune_membership(&mut self, released: usize, obs_seq: &mut ObservationSequence) -> (CleanUp, Option<usize>);
+    /// The membership mode: drops what no time point the sink still owes
+    /// reads (`owed`, its owed set as a cut; `prune_0`, `prune_a`), and the
+    /// alphas below `read_floor` that nothing left reads, and where it can
+    /// next drop something.
+    fn prune_membership(&mut self, owed: &SettledCut<'_>, read_floor: usize, obs_seq: &mut ObservationSequence) -> (CleanUp, Option<usize>);
     /// The membership mode keeps many keys alive, most with no alpha or few:
     /// the alphas give back what they hold beyond twice their length.
     fn compact_alphas(&mut self) {
@@ -365,8 +367,8 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequence0Inf {
         membership_0(&self.subscribers, &self.satisfactions, None, tuple, obs_seq)
     }
 
-    fn prune_membership(&mut self, released: usize, obs_seq: &mut ObservationSequence) -> (CleanUp, Option<usize>) {
-        prune_0(&mut self.subscribers, &mut self.satisfactions, None, released, obs_seq)
+    fn prune_membership(&mut self, owed: &SettledCut<'_>, read_floor: usize, obs_seq: &mut ObservationSequence) -> (CleanUp, Option<usize>) {
+        prune_0(&mut self.subscribers, &mut self.satisfactions, None, owed, read_floor, obs_seq)
     }
 }
 
@@ -444,9 +446,9 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequence0A {
         membership_0(&self.subscribers, &self.satisfactions, b, tuple, obs_seq)
     }
 
-    fn prune_membership(&mut self, released: usize, obs_seq: &mut ObservationSequence) -> (CleanUp, Option<usize>) {
+    fn prune_membership(&mut self, owed: &SettledCut<'_>, read_floor: usize, obs_seq: &mut ObservationSequence) -> (CleanUp, Option<usize>) {
         let b = Some(self.interval.get_raw_end());
-        prune_0(&mut self.subscribers, &mut self.satisfactions, b, released, obs_seq)
+        prune_0(&mut self.subscribers, &mut self.satisfactions, b, owed, read_floor, obs_seq)
     }
 }
 
@@ -535,9 +537,9 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequenceAB {
         membership_a(&self.subscribers, &self.satisfactions, a, b, tuple, obs_seq)
     }
 
-    fn prune_membership(&mut self, released: usize, obs_seq: &mut ObservationSequence) -> (CleanUp, Option<usize>) {
+    fn prune_membership(&mut self, owed: &SettledCut<'_>, read_floor: usize, obs_seq: &mut ObservationSequence) -> (CleanUp, Option<usize>) {
         let (a, b) = (self.interval.get_start(), Some(self.interval.get_raw_end()));
-        prune_a(&mut self.subscribers, &mut self.satisfactions, a, b, released, obs_seq)
+        prune_a(&mut self.subscribers, &mut self.satisfactions, a, b, owed, read_floor, obs_seq)
     }
 }
 
@@ -604,9 +606,9 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequenceAInf {
         membership_a(&self.subscribers, &self.satisfactions, self.interval.get_start(), None, tuple, obs_seq)
     }
 
-    fn prune_membership(&mut self, released: usize, obs_seq: &mut ObservationSequence) -> (CleanUp, Option<usize>) {
+    fn prune_membership(&mut self, owed: &SettledCut<'_>, read_floor: usize, obs_seq: &mut ObservationSequence) -> (CleanUp, Option<usize>) {
         let a = self.interval.get_start();
-        prune_a(&mut self.subscribers, &mut self.satisfactions, a, None, released, obs_seq)
+        prune_a(&mut self.subscribers, &mut self.satisfactions, a, None, owed, read_floor, obs_seq)
     }
 
     fn opens_at(&self, obs_seq: &mut ObservationSequence) -> Option<usize> {

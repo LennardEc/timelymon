@@ -113,9 +113,12 @@ impl<'a, D, K: Sink> Cx<'a, D, K> {
         self.sink.add_membership(tuple, holding);
     }
 
-    /// What the sink released: below it no membership can change any more.
-    pub(crate) fn released(&self) -> usize {
-        self.sink.released()
+    /// The sink's owed set (`Sink::owed`), lent beside the observation
+    /// sequence, for a family that forgets what no time point the sink still
+    /// owes reads: a sink that reads membership or asks knows it.
+    pub(crate) fn owed_and_obs(&mut self) -> (&SettledView, &mut ObservationSequence) {
+        let owed = self.sink.owed().expect("a sink that reads membership or asks knows where it may still emit");
+        (owed, &mut *self.obs)
     }
 }
 
@@ -307,9 +310,10 @@ pub(crate) trait Sink {
     /// Everything held up to `bound` goes out (`Progress::held_release`).
     fn release_to(&mut self, _stage: &mut OutputStage, _bound: usize) {}
     /// The lowest time point the sink still holds a verdict at, which the
-    /// progress keeps owed.
+    /// progress keeps owed: by default the lowest time point of its owed set
+    /// (`owed`), if it knows one.
     fn pending_floor(&self) -> Option<usize> {
-        None
+        self.owed().and_then(SettledView::floor)
     }
     /// The stretches the sink's release passed in this activation, taken out
     /// (`Entitlement::Released`).
@@ -324,8 +328,8 @@ pub(crate) trait Sink {
     fn reads_membership(&self) -> bool {
         false
     }
-    /// Where `tuple` holds now. Below what the sink released (`released`) its
-    /// membership is final and was given before.
+    /// Where `tuple` holds now. Where the sink no longer owes anything
+    /// (`owed`) its membership is final and was given before.
     fn put_membership(&mut self, _tuple: &Valuation, _holding: Holding) {}
     /// Stretches `tuple` holds on besides those it was told, final: what a
     /// family that tells each one once adds (NOT UNTIL's reaches).
@@ -334,9 +338,13 @@ pub(crate) trait Sink {
     /// change a membership it gave (its agenda's lowest slot), and the highest
     /// floor any input shows.
     fn bound_membership(&mut self, _hold: Option<usize>, _seen: Option<usize>) {}
-    /// The time point below which everything the sink can emit went out.
-    fn released(&self) -> usize {
-        0
+    /// Where the sink may still emit, as a live set, for a sink that knows it
+    /// as a set: an asked join, and a sink that reads membership, whose set
+    /// is the open tail from what it released. Nothing it emits lies outside
+    /// the set, and the set only shrinks, so its family may forget what no
+    /// time point in it reads.
+    fn owed(&self) -> Option<&SettledView> {
+        None
     }
     /// A fact of the input the sink asks with (`TemporalOp::on_probe`), at
     /// the time points of `ranges`.

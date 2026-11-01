@@ -16,8 +16,11 @@ mod tests {
     /// Bounded and unbounded windows with a = 0 and a > 0, either operand
     /// order, C wider than the key, a two-column key, no key (A without
     /// variables reaches every worker), B filtered or a union, and the join
-    /// under an aggregation and under a temporal operator.
-    const FORMULAS: [&str; 17] = [
+    /// under an aggregation and under a temporal operator. The last two read
+    /// the join's settledness where no question is: a count without groups
+    /// gives its 0 at every time point the join settles, and an outer
+    /// anti-join keeps its facts there.
+    const FORMULAS: [&str; 19] = [
         "B(x0,x1) AND ((NOT A(x0)) SINCE [0,*) C(x0))",
         "B(x0,x1) AND ((NOT A(x0)) SINCE [0,3] C(x0))",
         "B(x0,x1) AND ((NOT A(x0)) SINCE [0,0] C(x0))",
@@ -35,6 +38,8 @@ mod tests {
         "ONCE [0,2] (B(x0,x1) AND ((NOT A(x0)) SINCE [0,*) C(x0)))",
         "ONCE [1,2] (B(x0,x1) AND ((NOT A(x0)) SINCE [0,*) C(x0)))",
         "B(x0,x1) AND ((NOT A(x0)) SINCE [0,3] (C(x0) AND NOT A(x0)))",
+        "c <- CNT x1; (B(x0,x1) AND ((NOT A(x0)) SINCE [0,3] C(x0)))",
+        "E(x0,x1) AND NOT (B(x0,x1) AND ((NOT A(x0)) SINCE [0,*) C(x0)))",
     ];
 
     #[test]

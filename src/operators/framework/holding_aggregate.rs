@@ -34,7 +34,7 @@ use crate::operators::data_structures::observation_sequence::{ObservationSequenc
 use crate::operators::framework::family::Holding;
 use crate::parser::formula_syntax_tree::AggFunc;
 use crate::progress::output::OutputStage;
-use crate::progress::settled::TimedView;
+use crate::progress::settled::{SettledView, TimedView};
 use crate::types::{TDataTime, Valuation};
 
 pub(crate) struct HoldingAggregate {
@@ -60,6 +60,9 @@ pub(crate) struct HoldingAggregate {
     changes_at: BTreeMap<usize, Vec<Valuation>>,
     /// Every aggregate below it went out.
     released: usize,
+    /// Where the sink may still emit (`Sink::owed`): the open tail from
+    /// `released`, and nothing once done.
+    owed: SettledView,
     /// The lowest time point where the family may still change a membership.
     hold: Option<usize>,
     /// The highest floor any input showed.
@@ -81,6 +84,7 @@ impl HoldingAggregate {
             held: HashSet::default(),
             changes_at: BTreeMap::new(),
             released: 0,
+            owed: SettledView::scalar(0),
             hold: None,
             floor_seen: 0,
             done: false,
@@ -183,8 +187,8 @@ impl Sink for HoldingAggregate {
         }
     }
 
-    fn released(&self) -> usize {
-        self.released
+    fn owed(&self) -> Option<&SettledView> {
+        Some(&self.owed)
     }
 
     /// One step from the released bound to the next one (module doc).
@@ -244,6 +248,7 @@ impl Sink for HoldingAggregate {
                 stage.push_ranges(verdict, vec![range])
             });
             self.released = end;
+            self.owed.set_scalar(end);
             // What stopped below the step's end is past. A tuple that holds on
             // with nothing ahead is in `held` alone: a later membership brings
             // its stretches back.
@@ -261,11 +266,7 @@ impl Sink for HoldingAggregate {
         // Closed: this step was the last one.
         if closed {
             self.done = true;
+            self.owed = SettledView::new();
         }
-    }
-
-    /// Everything from the released bound on can still go out.
-    fn pending_floor(&self) -> Option<usize> {
-        (!self.done).then_some(self.released)
     }
 }

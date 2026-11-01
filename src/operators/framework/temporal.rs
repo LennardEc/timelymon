@@ -326,7 +326,7 @@ impl<F: Family, K: Sink, P: Progress> TemporalOp<F, K, P> {
             self.progress.flush(&mut self.stage, &mut give);
         }
         let (pending, released) = (self.sink.pending_floor(), self.sink.take_released());
-        self.progress.publish(time, data, &self.view, &self.clocks, pending, released, &mut self.obs);
+        self.progress.publish(time, data, &self.view, &self.clocks, pending, self.sink.owed(), released, &mut self.obs);
         // Activation-end check: the agenda files each key at its slot.
         #[cfg(any(test, debug_assertions, feature = "checks"))]
         self.store.check_coherent(self.name);
@@ -336,13 +336,13 @@ impl<F: Family, K: Sink, P: Progress> TemporalOp<F, K, P> {
     /// The due visit: the keys whose due window the settled set covers; the
     /// agenda follows each visited key's slot. The verdicts a visit converts
     /// are staged. A family whose sink asks keeps what a question can still
-    /// read: its due windows count as settled only what the sink released
-    /// (`Sink::released`, which never decreases), so a key goes only once
-    /// every question that can read it is answered.
+    /// read: its due windows count as settled only what the sink no longer
+    /// owes (`Sink::owed`, which only shrinks), so a key goes only once no
+    /// question still owed can read it.
     fn visit(&mut self) {
         let capped;
         let view = if self.sink.asks() {
-            capped = self.view.live_from(self.sink.released());
+            capped = self.view.with_live(self.sink.owed().expect("a sink that asks knows where it may still emit"));
             &capped
         } else {
             &self.view

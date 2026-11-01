@@ -18,8 +18,11 @@ mod tests {
     /// no key (an operand without variables goes to one worker), the asker
     /// filtered or a union, a temporal operand, an operand a LETPAST binds
     /// (not covering, so the prefix alone), and the anti-join under an
-    /// aggregation and under a temporal operator.
-    const FORMULAS: [&str; 15] = [
+    /// aggregation and under a temporal operator. The last three read the
+    /// join's settledness where no question is: a count without groups gives
+    /// its 0 at every time point the join settles, and an outer anti-join
+    /// keeps its facts there.
+    const FORMULAS: [&str; 18] = [
         "B(x0,x1) AND NOT ONCE [0,3] C(x0)",
         "B(x0,x1) AND NOT ONCE [0,0] C(x0)",
         "B(x0,x1) AND NOT ONCE [2,5] C(x0)",
@@ -35,6 +38,9 @@ mod tests {
         "LETPAST r(x0) = (C(x0) OR PREVIOUS r(x0)) IN (B(x0,x1) AND NOT ONCE [0,3] r(x0))",
         "c <- CNT x1; x0 (B(x0,x1) AND NOT ONCE [0,3] C(x0))",
         "ONCE [0,2] (B(x0,x1) AND NOT ONCE [1,3] C(x0))",
+        "c <- CNT x1; (B(x0,x1) AND NOT ONCE [0,3] C(x0))",
+        "E(x0,x1) AND NOT (B(x0,x1) AND NOT ONCE [0,3] C(x0))",
+        "c <- CNT x1; (B(x0,x1) AND NOT ONCE [2,*) C(x0))",
     ];
 
     /// Every formula routes to the asked join, in the plain plan and in the
