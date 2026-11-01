@@ -1378,7 +1378,8 @@ fn asked_once_window(interval: TimeInterval, covering: bool) -> PendingWindow {
 /// a consumer released by time-point notifications (an aggregation) is
 /// notified at a time point without a timestamp only by a stamp at it. The
 /// progress owes the sink's owed set (`HoldingProbe`): where the asker is
-/// still live and where a question waits.
+/// still live and where a question waits, kept to a few stretches
+/// (`OWED_STRETCHES`).
 #[allow(clippy::too_many_arguments)]
 fn asked_operator<'scope, F: Family + 'static, const N: usize>(
     names: (&'static str, &'static str),

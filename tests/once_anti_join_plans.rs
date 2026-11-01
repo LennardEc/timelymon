@@ -12,7 +12,12 @@
 //! the asker is live and where a question waits. So it settles a time point
 //! without a question while a time point below it is still live, which the
 //! operators above it read (a count, an outer anti-join), and so do the
-//! SETTLED lines.
+//! SETTLED lines. It keeps that set to 8 stretches below an open one
+//! (`OWED_STRETCHES`), and owes more than it once the time points form more
+//! stretches; the plain plan keeps every stretch. So on a fragmented asker
+//! it settles some time points later than the plain plan, and the operators
+//! above it give their verdicts there later too: on the fragmented trace
+//! below, 23 of its 101 time points. Its own verdicts come no later.
 
 mod common;
 
@@ -103,8 +108,9 @@ fn check(formula: &str, sig: &str, input: &str) -> Timed {
 
 /// The asked plan against the plain one, also above the join: equal
 /// verdicts at one and two workers, and at one worker every verdict and,
-/// with `settled_too`, every SETTLED line no later than the plain plan's.
-/// Returns both runs at one worker.
+/// with `settled_too`, every SETTLED line no later than the plain plan's
+/// (where the owed set keeps within its bound). Returns both runs at one
+/// worker.
 fn check_per_point(formula: &str, sig: &str, input: &str, settled_too: bool) -> (Lockstep, Lockstep) {
     let asked = lockstep_run(formula, sig, input, "1", &[]);
     let plain = lockstep_run(formula, sig, input, "1", &["--eager-asked-joins"]);
@@ -248,7 +254,8 @@ fn sparse_trace(n: usize) -> String {
 /// The asked join keeps few owed stretches: on the stress shape every
 /// question waits for tp 0 (no window erodes, or none reaches it), so the
 /// owed set would have a stretch per question; it keeps 8 below its open
-/// one and owes everything from the 9th waiting question on (64). So
+/// one (tp 0 and the questions at 8 to 56) and owes everything from the
+/// 8th question on (64). So
 /// before tp 0's lines exactly the time points of 1..63 without a question
 /// are settled. The verdicts are the plain plan's at one and two workers;
 /// the ONCE joins print at least as many SETTLED lines before tp 0's as the
@@ -272,5 +279,87 @@ fn the_asked_join_keeps_few_owed_stretches() {
             assert!(early(&asked).len() >= early(&plain).len(), "`{formula}`: {} early SETTLED time points asked, {} plain", early(&asked).len(), early(&plain).len());
         }
         assert_eq!(early(&asked), expected, "`{formula}`: the time points settled before tp 0's lines");
+    }
+}
+
+/// The fragmented asker: ts = tp, A at every time point with x = tp % 3, B
+/// at every 4th with x = (tp / 4) % 3, one ELAPSED per time point. Tp 0's
+/// claim comes last, and those of every 6th time point from 24 to 78 come
+/// after tp `n`'s, in ascending order. Returns the trace and the input line
+/// of each time point's claim.
+fn fragmented_trace(n: usize) -> (String, BTreeMap<usize, usize>) {
+    let late: Vec<usize> = (24..=78).step_by(6).collect();
+    let (mut out, mut lines, mut claims) = (String::new(), 0, BTreeMap::new());
+    let mut line = |out: &mut String, text: String| {
+        out.push_str(&text);
+        lines += 1;
+        lines
+    };
+    for tp in 0..=n {
+        line(&mut out, format!("A, tp={tp}, ts={tp}, x={}\n", tp % 3));
+        if tp % 4 == 0 {
+            line(&mut out, format!("B, tp={tp}, ts={tp}, x={}\n", (tp / 4) % 3));
+        }
+        if tp != 0 && !late.contains(&tp) {
+            claims.insert(tp, line(&mut out, format!(">ELAPSED {tp}<\n")));
+        }
+    }
+    for tp in late.into_iter().chain([0]) {
+        claims.insert(tp, line(&mut out, format!(">ELAPSED {tp}<\n")));
+    }
+    (out, claims)
+}
+
+/// Past the bound the asked join settles later than the plain plan. On the
+/// fragmented asker the late time points and the questions their windows
+/// hold back (ONCE [0,3]) owe the stretches [0,3], [24,27], ..., [78,81]:
+/// more than 8. The owed set keeps [0,3] to [60,63] and owes everything from
+/// 66 on, though the plain plan settles 70, 71, 76, 77 and 82 to 100 at
+/// their own claims. Only once the late claims of 24, 30 and 36 free stretch
+/// after stretch below does the tail rise past them: to 72, 78 and the end
+/// of the trace, so the asked plan settles 70 and 71 at 24's late claim, 76
+/// and 77 at 30's, and 82 to 100 at 36's, and a count over the join gives
+/// its counts there with them. Kept apart, those time points would settle
+/// at their own claims: the bound alone holds them back. Every other
+/// SETTLED line, and every verdict of the join itself, comes where the plain
+/// plan's does; the verdicts are the plain plan's at one and two workers.
+#[test]
+fn past_the_bound_a_fragmented_asker_settles_later() {
+    let n = 100;
+    let (input, claims) = fragmented_trace(n);
+    let sig = ab_sig("fragmented");
+    let join = "A(x) AND NOT ONCE[0,3] B(x)";
+    let count = "c <- CNT x; (A(x) AND NOT ONCE[0,3] B(x))";
+    let freed_by = |tp: usize| match tp {
+        70 | 71 => Some(24),
+        76 | 77 => Some(30),
+        82.. => Some(36),
+        _ => None,
+    };
+    for formula in [join, count] {
+        let (asked, plain) = check_per_point(formula, &sig, &input, false);
+        assert_eq!(plain.settled.len(), n + 1, "`{formula}`: every time point is settled");
+        let mut later = Vec::new();
+        for (tp, plain_line) in &plain.settled {
+            let line = asked.settled[tp];
+            if line != *plain_line {
+                later.push(*tp);
+            }
+            match freed_by(*tp) {
+                Some(late) => {
+                    assert_eq!(*plain_line, claims[tp], "`{formula}`: {tp} settled by the plain plan at its claim");
+                    assert_eq!(line, claims[&late], "`{formula}`: {tp} settled by the asked plan at {late}'s late claim");
+                }
+                None => assert_eq!(line, *plain_line, "`{formula}`: {tp} settled where the plain plan settles it"),
+            }
+        }
+        assert_eq!(later.len(), 23, "`{formula}`: the time points settled later, {later:?}");
+        for (verdict, line) in &asked.verdicts {
+            let plain_line = plain.verdicts[verdict];
+            match freed_by(verdict.0).filter(|_| formula == count) {
+                Some(late) => assert_eq!(*line, claims[&late], "`{formula}`: the count {verdict:?}"),
+                None => assert_eq!(*line, plain_line, "`{formula}`: {verdict:?}"),
+            }
+        }
     }
 }

@@ -145,7 +145,7 @@ fn baseline_input(input: &Input, name: &str, spelling: BaselineSpelling, made: &
 /// The cases with a claimed time point no fact line gives a timestamp before
 /// its claim, and those time points: they are not compared in the old
 /// spelling.
-const NOT_COMPARABLE: &[(&str, &[usize])] = &[("lazy neg-since soak_flake_168 (ELAPSED without facts)", &[37])];
+const NOT_COMPARABLE: &[(&str, &[usize])] = &[("neg-since join, plain plan, soak_flake_168 (ELAPSED without facts)", &[37])];
 
 struct Case {
     name: &'static str,
@@ -220,7 +220,7 @@ fn cases() -> Vec<Case> {
         // than a baseline before that change. tests/once_anti_join_plans.rs
         // compares the plans.
         Case {
-            name: "lazy neg-since soak_flake_168 (ELAPSED without facts)",
+            name: "neg-since join, plain plan, soak_flake_168 (ELAPSED without facts)",
             formula: "B(x0,x1) AND ((NOT A(x0,x1)) SINCE [0,1] C(x0,x1))".into(),
             sig: s(),
             input: Input::File(repo("data/OpenBugs/soak_flake_168.csv")),

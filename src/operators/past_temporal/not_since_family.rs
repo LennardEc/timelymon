@@ -138,9 +138,10 @@ pub(crate) struct NotSinceKey {
     /// The membership mode: the deadline the key is filed under
     /// (`Membership::deadline`).
     deadline: Option<usize>,
-    /// The membership mode: once the sink owes nothing at or below it, a
-    /// sweep can drop a record of the key (`Membership::first_stop`, as last
-    /// told or pruned; a beta told since only makes it early).
+    /// The membership mode: once the sink owes nothing below it, a sweep can
+    /// drop a record of the key (`Membership::first_stop`, as last told or
+    /// pruned; a beta told since only makes it early). A record holds up to
+    /// its stop, not at it.
     prunable: Option<usize>,
     /// A window [a,*): the timestamp the key waits for, out of the agenda,
     /// before its window can open (`OverlapFreePartialSequencesPast::opens_at`).
@@ -385,8 +386,8 @@ impl Family for NotSince {
                 let mut lowest: Option<usize> = None;
                 store.retain(|_, state| {
                     // A sink that releases a prefix can drop something of a
-                    // key only once it owes nothing at or below the key's
-                    // first stop; a key that tells nothing has no such hint.
+                    // key only once it owes nothing below the key's first
+                    // stop; a key that tells nothing has no such hint.
                     let mut keep = true;
                     if self.asked || state.prunable.is_some_and(|p| p <= owed_floor) {
                         let (clean, prunable) = state.seq.prune_membership(&owed, read_floor, obs);
@@ -403,11 +404,12 @@ impl Family for NotSince {
                 });
                 cx.due.membership().kept = store.len();
                 // The timestamps below the lowest record left and the read
-                // floor are read no more, but for the dated time point that
-                // bounds the first one without a timestamp above them.
+                // floor are read no more, but for the last time point with a
+                // timestamp at or below the lower of the two, which bounds the
+                // time points without one above it.
                 let from = lowest.map_or(read_floor, |l| l.min(read_floor));
-                if let Some(dated) = cx.obs.undated_run_below(from.saturating_add(1)).checked_sub(1) {
-                    cx.obs.clean_up_tp(dated);
+                if let Some(stamped) = cx.obs.undated_run_below(from.saturating_add(1)).checked_sub(1) {
+                    cx.obs.clean_up_tp(stamped);
                 }
             }
             return;

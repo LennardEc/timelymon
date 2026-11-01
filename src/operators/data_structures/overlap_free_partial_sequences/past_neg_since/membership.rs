@@ -423,7 +423,7 @@ mod tests {
     }
 
     /// ts = tp on `0..n`.
-    fn dated(n: usize) -> ObservationSequence {
+    fn stamped(n: usize) -> ObservationSequence {
         use crate::operators::data_structures::observation_sequence::TimeSeq;
         let mut obs = ObservationSequence::init();
         for tp in 0..n {
@@ -456,7 +456,7 @@ mod tests {
             let mut subscribers: HashMap<Valuation, PastSats0> = HashMap::default();
             subscribers.insert(v.clone(), records(&[1, 8]));
             let mut seq = alphas(&[3, 12]);
-            let mut obs = dated(40);
+            let mut obs = stamped(40);
             let floor = owed.floor().unwrap_or(usize::MAX);
             let (clean, _) = prune_0(&mut subscribers, &mut seq, Some(5), &owed.cut(usize::MAX), floor, &mut obs);
             assert_eq!(clean, CleanUp::Keep);

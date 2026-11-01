@@ -25,12 +25,21 @@
 //! point where a question waits. Every other time point is settled for the
 //! operators above, although the family may still be live there: the asker
 //! has no fact there, or every question there is answered. The sink keeps
-//! that set to a few stretches (`OWED_STRETCHES`); past them it owes
-//! everything from the first stretch left over, which only rises
-//! (`SettledView::narrow_to`). The set only shrinks, so the family forgets
-//! what no owed question reads: NOT SINCE drops the records no owed time
-//! point lies in, and an asked ONCE's due windows count as settled only what
-//! the sink no longer owes (`TemporalOp::visit`).
+//! that set to a few stretches (`OWED_STRETCHES`, `SettledView::narrow_to`):
+//! inside a stretch it already owed, what does not fit becomes one stretch,
+//! from its lowest owed time point there to its highest; above its open
+//! tail, the first stretch that does not fit starts the new tail, which only
+//! rises. So once the time points where it may still emit form more
+//! stretches than that, the sink owes more than them, and a time point
+//! settled on the asker without a waiting question can settle, for the
+//! operators above and for the SETTLED lines, later than under the plain
+//! plan (`--eager-asked-joins`), whose join keeps every stretch
+//! (`relational_owed`). The bound never holds back the join's own verdicts:
+//! a question is let go by the rule and the asker alone. The set only
+//! shrinks, so the family forgets what no owed question reads: NOT SINCE
+//! drops the records no owed time point lies in, and an asked ONCE's due
+//! windows count as settled only what the sink no longer owes
+//! (`TemporalOp::visit`).
 //!
 //! The progress downgrades to that set as a relational operator downgrades
 //! to what its inputs still hold (`TailProgress`), and each answered time
@@ -54,8 +63,15 @@ use crate::types::{TDataTime, TransmissionRange, Valuation};
 /// The most owed stretches the sink keeps apart below its open one. Each
 /// costs a capability, minted again with the rest whenever the set changes
 /// and compared with every other at each consumer's frontier, so the cost of
-/// a publish grows with the square of their number. Past it, the rest is
-/// owed from the first stretch left over (`SettledView::narrow_to`).
+/// a publish grows with the square of their number. Past it the owed set
+/// merges (`SettledView::narrow_to`): inside a stretch it already had, into
+/// one stretch from the lowest owed time point there to the highest; above
+/// its open tail, into the tail, from the first stretch that does not fit
+/// on. The sink then owes more than where it may still emit, though nothing
+/// below the lowest time point there, and settles some time points later
+/// than the plain plan, which keeps every stretch: on the fragmented asker
+/// of tests/once_anti_join_plans.rs, 23 of its 101 time points, and a count
+/// over the join gives those 23 counts later too.
 pub(crate) const OWED_STRETCHES: usize = 8;
 
 /// Which of the asker's facts the join keeps.
