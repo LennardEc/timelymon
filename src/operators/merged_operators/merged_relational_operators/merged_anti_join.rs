@@ -26,6 +26,12 @@
 //!   stream must hold back cleanup), and both sides are cleaned to the MIN of
 //!   the per-side safe bounds — the old `lhs_tp >= rhs_tp` gate cleaned
 //!   nothing under skew, so e.g. a future-lhs anti-join never GC'd at all.
+//!   The bound is each side's frontier-derived one (StateCleaner::safe_bound),
+//!   and an advance of the cut visits only the due keys (rel_due): every key
+//!   is filed under its earliest stored point, as in the merged join. The
+//!   adaptive trigger this replaces never fired: its range statistics took
+//!   every new key for a change to one range, so both stores kept every key
+//!   they ever saw, and each timestamp's sweep walked all of them.
 //! - EOS: the beta side is completed first (full-range update), then
 //!   still-parked alpha satisfactions are converted, filtered, unparked and
 //!   emitted before the capability drops; GC is skipped on the EOS
@@ -34,16 +40,15 @@ use crate::types::FrontierScalar;
 use crate::building_blocks::progress_data_structures::frontiered_notificator_with_state::NotificatorWithMemory;
 use crate::dataflow_constructor::dataflow_constructor::{MonitorStream, TimeStream};
 use crate::progress::frontiers::{Frontiers, InputSet};
-use crate::progress::settled::{TimedView, TopRule};
+use crate::progress::settled::{SettledView, TimedView, TopRule};
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 use crate::operators::data_structures::satisfaction_sequence::types::BetaFrontierInfo;
 use crate::operators::data_structures::satisfaction_sequence::types::BetaFrontierInfo::{
     AllElapsed, ElapsedUpTo, NoneElapsed,
 };
-use crate::operators::data_structures::types::CleanUp;
 use crate::operators::future_temporal::future_shared_functionalities::safe_cut_off;
 use crate::operators::merged_operators::merged_relational_operators::shared_functions::{
-    joint_clean_up_cut, SafeCleanUp,
+    advanced_cut, joint_clean_up_cut, kept_window, stored_sooner, SafeCleanUp, SideDue,
 };
 use crate::operators::merged_operators::merged_relational_operators::shared_types::OperatorTyp;
 use crate::operators::merged_operators::shared_functions::{
@@ -122,6 +127,11 @@ impl<'scope> MergedAntiJoinOperator<'scope, TDataTime> for MonitorStream<'scope,
                 let mut lhs_state_cleaner =
                     operator_typ_to_state_cleaner(lhs_operator, options.clone());
                 let mut rhs_state_cleaner = operator_typ_to_state_cleaner(rhs_operator, options);
+                let cleans = !lhs_interval.is_infinite() && !rhs_interval.is_infinite();
+                let mut lhs_due = SideDue::new(cleans);
+                let mut rhs_due = SideDue::new(cleans);
+                let mut last_cut: Option<usize> = None;
+                let mut due_view = SettledView::new();
 
                 move |(time_input, time_frontier),
                       (lhs_input, lhs_frontier),
@@ -148,15 +158,16 @@ impl<'scope> MergedAntiJoinOperator<'scope, TDataTime> for MonitorStream<'scope,
                             lhs_relevant_range(ts, lhs_interval, &mut obs_seq, tp)
                         {
                             for (key, alpha) in lhs_state.iter_mut() {
-                                let (old_min, old_max, old_n) = alpha.get_min_max_len();
+                                let (old_min, _, old_n) = alpha.get_min_max_len();
                                 let vals = alpha.update_time_lhs(
                                     &mut obs_seq,
                                     relevant_range.clone(),
                                     tmp_beta_frontier,
                                 );
-                                let (new_min, new_max, new_n) = alpha.get_min_max_len();
-                                lhs_state_cleaner
-                                    .update_range(old_min, old_max, new_min, new_max, old_n, new_n);
+                                let (new_min, _, new_n) = alpha.get_min_max_len();
+                                if stored_sooner(old_min, old_n, new_min, new_n) {
+                                    lhs_due.touch(key, new_min);
+                                }
 
                                 if vals.is_empty() {
                                     continue;
@@ -176,12 +187,13 @@ impl<'scope> MergedAntiJoinOperator<'scope, TDataTime> for MonitorStream<'scope,
                         if let Some(relevant_range) =
                             rhs_relevant_range(ts, rhs_interval, &mut obs_seq, tp)
                         {
-                            for (_, beta) in rhs_state.iter_mut() {
-                                let (old_min, old_max, old_n) = beta.get_min_max_len();
+                            for (key, beta) in rhs_state.iter_mut() {
+                                let (old_min, _, old_n) = beta.get_min_max_len();
                                 let _ = beta.update_time_rhs(&mut obs_seq, relevant_range.clone());
-                                let (new_min, new_max, new_n) = beta.get_min_max_len();
-                                rhs_state_cleaner
-                                    .update_range(old_min, old_max, new_min, new_max, old_n, new_n);
+                                let (new_min, _, new_n) = beta.get_min_max_len();
+                                if stored_sooner(old_min, old_n, new_min, new_n) {
+                                    rhs_due.touch(key, new_min);
+                                }
                             }
                         }
                     });
@@ -190,17 +202,21 @@ impl<'scope> MergedAntiJoinOperator<'scope, TDataTime> for MonitorStream<'scope,
                         lhs_state_cleaner.register_time(time.time().clone());
                         notificator.register_time_point(time.time().unwrap());
                         for (key, sats) in data.flat_map(|d| d.drain(..)) {
-                            if !lhs_state.contains_key(&key) {
+                            let new_key = !lhs_state.contains_key(&key);
+                            if new_key {
                                 lhs_state.insert(key.clone(), lhs_constructor(lhs_interval));
                             }
 
                             let alpha = lhs_state.get_mut(&key).unwrap();
                             alpha.setting_max_tp(max(highest_tp, get_last_elem(&sats)));
-                            let (old_min, old_max, old_n) = alpha.get_min_max_len();
+                            let (old_min, _, old_n) = alpha.get_min_max_len();
                             let vals = alpha.insert_into_lhs(sats, &mut obs_seq, tmp_beta_frontier);
-                            let (new_min, new_max, new_n) = alpha.get_min_max_len();
-                            lhs_state_cleaner
-                                .update_range(old_min, old_max, new_min, new_max, old_n, new_n);
+                            let (new_min, _, new_n) = alpha.get_min_max_len();
+                            if new_key {
+                                lhs_due.file(|| key.clone(), (new_n > 0).then_some(new_min));
+                            } else if stored_sooner(old_min, old_n, new_min, new_n) {
+                                lhs_due.touch(&key, new_min);
+                            }
 
                             if vals.is_empty() {
                                 continue;
@@ -228,17 +244,21 @@ impl<'scope> MergedAntiJoinOperator<'scope, TDataTime> for MonitorStream<'scope,
                             // NOT side (e.g. B(x1,x0)) is stashed under a key the alpha
                             // lookup never forms and the negation silently misses.
                             let beta_key = split_keys(key.clone(), &rhs_key_indices).0;
-                            if !rhs_state.contains_key(&beta_key) {
+                            let new_key = !rhs_state.contains_key(&beta_key);
+                            if new_key {
                                 rhs_state.insert(beta_key.clone(), rhs_constructor(rhs_interval));
                             }
 
                             let beta = rhs_state.get_mut(&beta_key).unwrap();
                             beta.setting_max_tp(max(highest_tp, get_last_elem(&sats)));
-                            let (old_min, old_max, old_n) = beta.get_min_max_len();
+                            let (old_min, _, old_n) = beta.get_min_max_len();
                             let _ = beta.insert_beta_rhs(sats, &mut obs_seq);
-                            let (new_min, new_max, new_n) = beta.get_min_max_len();
-                            rhs_state_cleaner
-                                .update_range(old_min, old_max, new_min, new_max, old_n, new_n);
+                            let (new_min, _, new_n) = beta.get_min_max_len();
+                            if new_key {
+                                rhs_due.file(|| beta_key, (new_n > 0).then_some(new_min));
+                            } else if stored_sooner(old_min, old_n, new_min, new_n) {
+                                rhs_due.touch(&beta_key, new_min);
+                            }
                         }
                     });
 
@@ -280,6 +300,7 @@ impl<'scope> MergedAntiJoinOperator<'scope, TDataTime> for MonitorStream<'scope,
                         anti_join_result(
                             &mut lhs_state,
                             &mut rhs_state,
+                            &mut lhs_due,
                             beta_frontier,
                             &lhs_key_indices,
                             &mut results,
@@ -305,8 +326,8 @@ impl<'scope> MergedAntiJoinOperator<'scope, TDataTime> for MonitorStream<'scope,
                     // co-side's bound). Skipped on the EOS activation so still-parked
                     // state survives to the flush below.
                     if !eos {
-                        let lhs_opt = lhs_state_cleaner.highest_tp(&all, lhs_interval, &mut obs_seq);
-                        let rhs_opt = rhs_state_cleaner.highest_tp(&all, rhs_interval, &mut obs_seq);
+                        let lhs_opt = lhs_state_cleaner.safe_bound(&all, lhs_interval, &mut obs_seq);
+                        let rhs_opt = rhs_state_cleaner.safe_bound(&all, rhs_interval, &mut obs_seq);
                         // Parked-alpha safety: the beta side must keep
                         // coverage for every tp that can still be parked
                         // (anything above the finality frontier), so the
@@ -324,22 +345,23 @@ impl<'scope> MergedAntiJoinOperator<'scope, TDataTime> for MonitorStream<'scope,
                                 ElapsedUpTo(k) => Some(cut.min(k)),
                                 NoneElapsed => None,
                             });
-                        if let Some(cut) = parked_safe_cut {
-                            lhs_state.retain(|_, inner| {
-                                CleanUp::Keep
-                                    == inner.clean_up_to_lhs(
-                                        cut,
-                                        &mut obs_seq,
-                                        &mut lhs_state_cleaner,
-                                    )
+                        // Only the keys due at the cut are visited, with the
+                        // sides' clean-up rules; a key goes when its rule lets it.
+                        if let Some(cut) = advanced_cut(&mut last_cut, parked_safe_cut) {
+                            due_view.set_scalar(cut + 1);
+                            lhs_due.clean(&due_view, &mut lhs_state, |alpha, _| {
+                                let before = alpha.get_min_max_len().2;
+                                let verdict =
+                                    alpha.clean_up_to_lhs(cut, &mut obs_seq, &mut lhs_state_cleaner);
+                                let (first, _, after) = alpha.get_min_max_len();
+                                (verdict, after < before, Some(kept_window((after > 0).then_some(first), cut)))
                             });
-                            rhs_state.retain(|_, inner| {
-                                CleanUp::Keep
-                                    == inner.clean_up_to_rhs(
-                                        cut,
-                                        &mut obs_seq,
-                                        &mut rhs_state_cleaner,
-                                    )
+                            rhs_due.clean(&due_view, &mut rhs_state, |beta, _| {
+                                let before = beta.get_min_max_len().2;
+                                let verdict =
+                                    beta.clean_up_to_rhs(cut, &mut obs_seq, &mut rhs_state_cleaner);
+                                let (first, _, after) = beta.get_min_max_len();
+                                (verdict, after < before, Some(kept_window((after > 0).then_some(first), cut)))
                             });
                         }
                     }
@@ -383,6 +405,7 @@ impl<'scope> MergedAntiJoinOperator<'scope, TDataTime> for MonitorStream<'scope,
                             anti_join_result(
                                 &mut lhs_state,
                                 &mut rhs_state,
+                                &mut lhs_due,
                                 beta_frontier,
                                 &lhs_key_indices,
                                 &mut results,
@@ -434,15 +457,24 @@ impl<'scope> MergedAntiJoinOperator<'scope, TDataTime> for MonitorStream<'scope,
     }
 }
 
+/// Unparks the alphas the beta frontier has passed and filters them through
+/// the beta side. A key whose released alphas now are its earliest stored ones
+/// has its due window lowered.
 fn anti_join_result(
     lhs_state: &mut MergedConnectiveAlpha,
     rhs_state: &mut MergedConnectiveBeta,
+    lhs_due: &mut SideDue,
     beta_frontier: BetaFrontierInfo,
     keys_indices: &Vec<usize>,
     results: &mut OutputStage,
 ) {
     for (alpha_key, anti_sats_alpha) in lhs_state.iter_mut() {
+        let (old_min, _, old_n) = anti_sats_alpha.get_min_max_len();
         let vals = anti_sats_alpha.unpark_stashed_lhs(beta_frontier);
+        let (new_min, _, new_n) = anti_sats_alpha.get_min_max_len();
+        if stored_sooner(old_min, old_n, new_min, new_n) {
+            lhs_due.touch(alpha_key, new_min);
+        }
         if vals.is_empty() {
             continue;
         }

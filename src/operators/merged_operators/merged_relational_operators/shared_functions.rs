@@ -1,4 +1,10 @@
+use crate::building_blocks::fast_hash::FastMap as HashMap;
+use crate::building_blocks::state_cleaner_data_structures::due_index::DueWindow;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
+use crate::operators::data_structures::types::CleanUp;
+use crate::operators::relational::rel_due::{RelDue, Visit};
+use crate::progress::settled::{SettledCut, SettledView};
+use crate::types::Valuation;
 use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::{
     find_join_index, join_full, join_left, join_right, overlap, JoinPlacing, OverlapType,
 };
@@ -53,13 +59,94 @@ pub fn temporal_inner_join(
 /// satisfaction intervals are probed by the OPPOSITE side's emissions, whose
 /// floor is governed by the co-side's interval — so state may only be dropped
 /// up to a bound BOTH sides' cleaners declared safe. A side with no safe
-/// bound (infinite future interval, or an adaptive cleaner that has not
-/// triggered) vetoes cleanup of both sides; for infinite future sides this
-/// mirrors eventually_infinite, which runs without GC.
+/// bound (an infinite window, or no time point settled yet) vetoes cleanup
+/// of both sides; for infinite future sides this mirrors eventually_infinite,
+/// which runs without GC.
 pub fn joint_clean_up_cut(lhs: Option<usize>, rhs: Option<usize>) -> Option<usize> {
     match (lhs, rhs) {
         (Some(lhs_tp), Some(rhs_tp)) => Some(lhs_tp.min(rhs_tp)),
         _ => None,
+    }
+}
+
+/// Did an update or insert move a sequence's earliest stored point earlier, or
+/// give an empty sequence one? Only then does its key's due window move.
+pub(crate) fn stored_sooner(old_min: usize, old_n: usize, new_min: usize, new_n: usize) -> bool {
+    new_n > 0 && (old_n == 0 || new_min < old_min)
+}
+
+/// The joint cut when it advanced since the last clean-up.
+pub(crate) fn advanced_cut(last: &mut Option<usize>, cut: Option<usize>) -> Option<usize> {
+    let cut = cut?;
+    if last.is_some_and(|last| cut <= last) {
+        return None;
+    }
+    *last = Some(cut);
+    Some(cut)
+}
+
+/// The due window of a key whose sequence stores `first` as its earliest
+/// point: the point itself, so the key is looked at once the cut reaches it.
+/// The merged operators are not set-aware: they clean to a prefix cut, which
+/// RelDue reads as the settled set `SettledView::scalar(cut + 1)`.
+pub(crate) fn first_point_window(first: usize) -> DueWindow {
+    DueWindow::new(first, first)
+}
+
+/// The window a due visit at `cut` refiles a kept key under: its earliest
+/// stored point, or the cut for a sequence left empty (RelDue's pacing then
+/// makes it wait past the cut, instead of being looked at on every pass).
+pub(crate) fn kept_window(first: Option<usize>, cut: usize) -> DueWindow {
+    first_point_window(first.unwrap_or(cut))
+}
+
+/// The due index of one side of a merged join or anti-join. Empty when the
+/// operator never cleans: a side with an infinite window has no safe bound, so
+/// the joint cut never exists, and a key filed there would never be visited
+/// (ONCE[0,*) sides: the index alone cost the Nokia select formula 17 % of its
+/// time and 375 MB).
+pub(crate) struct SideDue(Option<RelDue>);
+
+impl SideDue {
+    pub(crate) fn new(cleans: bool) -> Self {
+        SideDue(cleans.then(RelDue::new))
+    }
+
+    /// File a new key whose sequence stores `first` as its earliest point
+    /// (`None`: it stores nothing yet).
+    pub(crate) fn file(&mut self, key: impl FnOnce() -> Valuation, first: Option<usize>) {
+        if let Some(due) = self.0.as_mut() {
+            due.file(key(), first.map(first_point_window));
+        }
+    }
+
+    /// A key's sequence now stores `first`, earlier than its earliest point
+    /// before (see stored_sooner).
+    pub(crate) fn touch(&mut self, key: &Valuation, first: usize) {
+        if let Some(due) = self.0.as_mut() {
+            due.touch(key, Some(first_point_window(first)));
+        }
+    }
+
+    pub(crate) fn clean<V>(
+        &mut self,
+        view: &SettledView,
+        store: &mut HashMap<Valuation, V>,
+        visit: impl FnMut(&mut V, &SettledCut) -> (CleanUp, bool, Option<DueWindow>),
+    ) {
+        if let Some(due) = self.0.as_mut() {
+            due.clean(view, store, visit);
+        }
+    }
+
+    pub(crate) fn clean_with(
+        &mut self,
+        view: &SettledView,
+        visit: impl FnMut(&Valuation, &SettledCut) -> Visit,
+    ) {
+        if let Some(due) = self.0.as_mut() {
+            due.clean_with(view, visit);
+        }
     }
 }
 

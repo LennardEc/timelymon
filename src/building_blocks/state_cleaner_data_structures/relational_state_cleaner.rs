@@ -112,6 +112,13 @@ impl RelationalStateCleaner {
     /// clean-up pays: below the floor, the time point before it; drained,
     /// the highest registered time point (none if none). `Blocked` and
     /// `Below(0)` report nothing and change nothing.
+    /// The last settled time point of `prefix` (drained, the highest
+    /// registered one), without the adaptive trigger: the cut the merged
+    /// join and anti-join visit their due keys up to.
+    pub fn frontier_cut(&self, prefix: Prefix) -> Option<usize> {
+        prefix.last_settled(self.highest_time_point)
+    }
+
     pub fn highest_tp_to_clean_up(&mut self, prefix: Prefix) -> Option<usize> {
         let new_high = prefix.last_settled(self.highest_time_point)?;
         if let Prefix::Below(floor) = prefix {

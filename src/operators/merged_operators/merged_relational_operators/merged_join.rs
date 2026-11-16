@@ -20,7 +20,11 @@
 //! - GC: the two sides are MIN-COUPLED (joint_clean_up_cut) because each
 //!   side's stored intervals are probed by the OTHER side's emissions; a side
 //!   with no safe bound (infinite future) vetoes GC of both, like
-//!   eventually_infinite which runs without GC.
+//!   eventually_infinite which runs without GC. The cut is each side's
+//!   frontier-derived bound (StateCleaner::safe_bound), and an advance of it
+//!   visits only the due keys (rel_due): every key is filed under its earliest
+//!   stored point. The adaptive trigger this replaces never fired here: its
+//!   range statistics took every new key for a change to one range.
 //! - EOS: a full-range update_time converts still-parked satisfactions on
 //!   both sides, cross-probes and emits BEFORE the capability is dropped and
 //!   BEFORE any downgrade (the notificator's all-None EOS answer is the
@@ -29,12 +33,15 @@
 use crate::building_blocks::progress_data_structures::frontiered_notificator_with_state::NotificatorWithMemory;
 use crate::dataflow_constructor::dataflow_constructor::{MonitorStream, TimeStream};
 use crate::progress::frontiers::{Frontiers, InputSet};
-use crate::progress::settled::{TimedView, TopRule};
+use crate::progress::settled::{SettledView, TimedView, TopRule};
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::merged_operators::merged_relational_operators::shared_functions::{
-    joint_clean_up_cut, SafeCleanUp,
+    advanced_cut, joint_clean_up_cut, kept_window, stored_sooner, SafeCleanUp, SideDue,
 };
+use crate::operators::merged_operators::types::{StateCleaner, TemporalSatisfactionSequence};
+use crate::building_blocks::state_cleaner_data_structures::due_index::DueWindow;
+use crate::operators::relational::rel_due::Visit;
 use crate::operators::merged_operators::merged_relational_operators::shared_types::OperatorTyp;
 use crate::operators::merged_operators::shared_functions::{
     is_lazy_once_0inf_join_side, join_constructor_connective, operator_typ_to_state_cleaner,
@@ -132,6 +139,11 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
                 let mut lhs_state_cleaner =
                     operator_typ_to_state_cleaner(lhs_operator, options.clone());
                 let mut rhs_state_cleaner = operator_typ_to_state_cleaner(rhs_operator, options);
+                let cleans = !lhs_interval.is_infinite() && !rhs_interval.is_infinite();
+                let mut lhs_due = SideDue::new(cleans);
+                let mut rhs_due = SideDue::new(cleans);
+                let mut last_cut: Option<usize> = None;
+                let mut due_view = SettledView::new();
 
                 move |(time_input, time_frontier),
                       (lhs_input, lhs_frontier),
@@ -153,13 +165,13 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
                         {
                             lhs_state.iter_mut().for_each(|(key, alphas)| {
                                 alphas.iter_mut().for_each(|(non_key, alpha)| {
-                                    let (old_min, old_max, old_n) = alpha.get_min_max_len();
+                                    let (old_min, _, old_n) = alpha.get_min_max_len();
                                     let vals =
                                         alpha.update_time(&mut obs_seq, relevant_range.clone());
-                                    let (new_min, new_max, new_n) = alpha.get_min_max_len();
-                                    lhs_state_cleaner.update_range(
-                                        old_min, old_max, new_min, new_max, old_n, new_n,
-                                    );
+                                    let (new_min, _, new_n) = alpha.get_min_max_len();
+                                    if stored_sooner(old_min, old_n, new_min, new_n) {
+                                        lhs_due.touch(key, new_min);
+                                    }
 
                                     join_with_ohs(
                                         key,
@@ -183,13 +195,13 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
                         {
                             rhs_state.iter_mut().for_each(|(key, alphas)| {
                                 alphas.iter_mut().for_each(|(non_key, alpha)| {
-                                    let (old_min, old_max, old_n) = alpha.get_min_max_len();
+                                    let (old_min, _, old_n) = alpha.get_min_max_len();
                                     let vals =
                                         alpha.update_time(&mut obs_seq, relevant_range.clone());
-                                    let (new_min, new_max, new_n) = alpha.get_min_max_len();
-                                    rhs_state_cleaner.update_range(
-                                        old_min, old_max, new_min, new_max, old_n, new_n,
-                                    );
+                                    let (new_min, _, new_n) = alpha.get_min_max_len();
+                                    if stored_sooner(old_min, old_n, new_min, new_n) {
+                                        rhs_due.touch(key, new_min);
+                                    }
 
                                     join_with_ohs(
                                         key,
@@ -213,7 +225,8 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
                         notificator.register_time_point(time.time().unwrap());
                         for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                             let (key, non_key) = split_keys(tuple, &lhs_key_indices);
-                            if !lhs_state.contains_key(&key) {
+                            let new_key = !lhs_state.contains_key(&key);
+                            if new_key {
                                 lhs_state.insert(
                                     key.clone(),
                                     HashMap::from_iter([(
@@ -230,7 +243,7 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
 
                             let pseq = lhs_state.get_mut(&key).unwrap().get_mut(&non_key).unwrap();
                             pseq.setting_max_tp(max(highest_tp, get_last_elem(&sats)));
-                            let (old_min, old_max, old_n) = pseq.get_min_max_len();
+                            let (old_min, _, old_n) = pseq.get_min_max_len();
 
                             let vals = pseq.insert_into(sats, &mut obs_seq);
                             join_with_ohs(
@@ -246,9 +259,12 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
                                 results.push_transmission(tup, val);
                             });
 
-                            let (new_min, new_max, new_n) = pseq.get_min_max_len();
-                            lhs_state_cleaner
-                                .update_range(old_min, old_max, new_min, new_max, old_n, new_n);
+                            let (new_min, _, new_n) = pseq.get_min_max_len();
+                            if new_key {
+                                lhs_due.file(|| key, (new_n > 0).then_some(new_min));
+                            } else if stored_sooner(old_min, old_n, new_min, new_n) {
+                                lhs_due.touch(&key, new_min);
+                            }
                         }
                     });
 
@@ -257,7 +273,8 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
                         notificator.register_time_point(time.time().unwrap());
                         for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                             let (key, non_key) = split_keys(tuple, &rhs_key_indices);
-                            if !rhs_state.contains_key(&key) {
+                            let new_key = !rhs_state.contains_key(&key);
+                            if new_key {
                                 rhs_state.insert(
                                     key.clone(),
                                     HashMap::from_iter([(
@@ -274,7 +291,7 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
 
                             let pseq = rhs_state.get_mut(&key).unwrap().get_mut(&non_key).unwrap();
                             pseq.setting_max_tp(max(highest_tp, get_last_elem(&sats)));
-                            let (old_min, old_max, old_n) = pseq.get_min_max_len();
+                            let (old_min, _, old_n) = pseq.get_min_max_len();
 
                             let vals = pseq.insert_into(sats, &mut obs_seq);
                             join_with_ohs(
@@ -290,9 +307,12 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
                                 results.push_transmission(tup, val);
                             });
 
-                            let (new_min, new_max, new_n) = pseq.get_min_max_len();
-                            rhs_state_cleaner
-                                .update_range(old_min, old_max, new_min, new_max, old_n, new_n);
+                            let (new_min, _, new_n) = pseq.get_min_max_len();
+                            if new_key {
+                                rhs_due.file(|| key, (new_n > 0).then_some(new_min));
+                            } else if stored_sooner(old_min, old_n, new_min, new_n) {
+                                rhs_due.touch(&key, new_min);
+                            }
                         }
                     });
 
@@ -305,37 +325,37 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
                     // Coupled GC: each side's stored satisfaction intervals are probed
                     // by the OPPOSITE side's emissions (join_with_ohs), whose floor is
                     // set by the co-side's future reach, not this side's own interval.
-                    // Clean both sides to the MIN of the two per-side safe bounds; if
+                    // Clean both sides to the MIN of the two per-side safe bounds,
+                    // visiting only the keys due at it (see the module doc); if
                     // either side has no safe bound (infinite future side: any later
                     // beta can still satisfy any earlier position), clean neither —
                     // eventually_infinite runs without GC for the same reason. Skipped
                     // on the EOS activation so still-parked state survives to the
                     // flush below.
                     if !eos {
-                        let lhs_opt = lhs_state_cleaner.highest_tp(&all, lhs_interval, &mut obs_seq);
-                        let rhs_opt = rhs_state_cleaner.highest_tp(&all, rhs_interval, &mut obs_seq);
-                        if let Some(cut) = joint_clean_up_cut(lhs_opt, rhs_opt) {
-                            lhs_state.retain(|_, inner| {
-                                inner.retain(|_, seq| {
-                                    CleanUp::Keep
-                                        == seq.cleaning_up(
-                                            cut,
-                                            &mut obs_seq,
-                                            &mut lhs_state_cleaner,
-                                        )
-                                });
-                                !inner.is_empty()
+                        let lhs_opt = lhs_state_cleaner.safe_bound(&all, lhs_interval, &mut obs_seq);
+                        let rhs_opt = rhs_state_cleaner.safe_bound(&all, rhs_interval, &mut obs_seq);
+                        if let Some(cut) =
+                            advanced_cut(&mut last_cut, joint_clean_up_cut(lhs_opt, rhs_opt))
+                        {
+                            due_view.set_scalar(cut + 1);
+                            lhs_due.clean_with(&due_view, |key, _| {
+                                visit_nested_key(
+                                    &mut lhs_state,
+                                    key,
+                                    cut,
+                                    &mut obs_seq,
+                                    &mut lhs_state_cleaner,
+                                )
                             });
-                            rhs_state.retain(|_, inner| {
-                                inner.retain(|_, seq| {
-                                    CleanUp::Keep
-                                        == seq.cleaning_up(
-                                            cut,
-                                            &mut obs_seq,
-                                            &mut rhs_state_cleaner,
-                                        )
-                                });
-                                !inner.is_empty()
+                            rhs_due.clean_with(&due_view, |key, _| {
+                                visit_nested_key(
+                                    &mut rhs_state,
+                                    key,
+                                    cut,
+                                    &mut obs_seq,
+                                    &mut rhs_state_cleaner,
+                                )
                             });
                         }
                     }
@@ -468,6 +488,11 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
                 let mut lhs_state_cleaner =
                     operator_typ_to_state_cleaner(lhs_operator, options.clone());
                 let mut rhs_state_cleaner = operator_typ_to_state_cleaner(rhs_operator, options);
+                let cleans = !lhs_interval.is_infinite() && !rhs_interval.is_infinite();
+                let mut lhs_due = SideDue::new(cleans);
+                let mut rhs_due = SideDue::new(cleans);
+                let mut last_cut: Option<usize> = None;
+                let mut due_view = SettledView::new();
 
                 move |(time_input, time_frontier),
                       (lhs_input, lhs_frontier),
@@ -488,11 +513,12 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
                                 .filter(|_| lhs_sweeps)
                         {
                             lhs_state.iter_mut().for_each(|(key, alpha)| {
-                                let (old_min, old_max, old_n) = alpha.get_min_max_len();
+                                let (old_min, _, old_n) = alpha.get_min_max_len();
                                 let vals = alpha.update_time(&mut obs_seq, relevant_range.clone());
-                                let (new_min, new_max, new_n) = alpha.get_min_max_len();
-                                lhs_state_cleaner
-                                    .update_range(old_min, old_max, new_min, new_max, old_n, new_n);
+                                let (new_min, _, new_n) = alpha.get_min_max_len();
+                                if stored_sooner(old_min, old_n, new_min, new_n) {
+                                    lhs_due.touch(key, new_min);
+                                }
 
                                 let val = join_with_ohs_eq(key, vals, &mut rhs_state);
                                 for (k, v) in val {
@@ -506,11 +532,12 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
                                 .filter(|_| rhs_sweeps)
                         {
                             rhs_state.iter_mut().for_each(|(key, alpha)| {
-                                let (old_min, old_max, old_n) = alpha.get_min_max_len();
+                                let (old_min, _, old_n) = alpha.get_min_max_len();
                                 let vals = alpha.update_time(&mut obs_seq, relevant_range.clone());
-                                let (new_min, new_max, new_n) = alpha.get_min_max_len();
-                                rhs_state_cleaner
-                                    .update_range(old_min, old_max, new_min, new_max, old_n, new_n);
+                                let (new_min, _, new_n) = alpha.get_min_max_len();
+                                if stored_sooner(old_min, old_n, new_min, new_n) {
+                                    rhs_due.touch(key, new_min);
+                                }
 
                                 let val = join_with_ohs_eq(key, vals, &mut lhs_state);
                                 for (k, v) in val {
@@ -524,13 +551,14 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
                         lhs_state_cleaner.register_time(time.time().clone());
                         notificator.register_time_point(time.time().unwrap());
                         for (key, sats) in data.flat_map(|d| d.drain(..)) {
-                            if !lhs_state.contains_key(&key) {
+                            let new_key = !lhs_state.contains_key(&key);
+                            if new_key {
                                 lhs_state.insert(key.clone(), lhs_constructor(lhs_interval));
                             }
 
                             let pseq = lhs_state.get_mut(&key).unwrap();
                             pseq.setting_max_tp(max(highest_tp, get_last_elem(&sats)));
-                            let (old_min, old_max, old_n) = pseq.get_min_max_len();
+                            let (old_min, _, old_n) = pseq.get_min_max_len();
 
                             let val = join_with_ohs_eq(
                                 &key,
@@ -541,9 +569,12 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
                                 results.push_transmission(k, v);
                             }
 
-                            let (new_min, new_max, new_n) = pseq.get_min_max_len();
-                            lhs_state_cleaner
-                                .update_range(old_min, old_max, new_min, new_max, old_n, new_n);
+                            let (new_min, _, new_n) = pseq.get_min_max_len();
+                            if new_key {
+                                lhs_due.file(|| key, (new_n > 0).then_some(new_min));
+                            } else if stored_sooner(old_min, old_n, new_min, new_n) {
+                                lhs_due.touch(&key, new_min);
+                            }
                         }
                     });
 
@@ -551,13 +582,14 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
                         rhs_state_cleaner.register_time(time.time().clone());
                         notificator.register_time_point(time.time().unwrap());
                         for (key, sats) in data.flat_map(|d| d.drain(..)) {
-                            if !rhs_state.contains_key(&key) {
+                            let new_key = !rhs_state.contains_key(&key);
+                            if new_key {
                                 rhs_state.insert(key.clone(), rhs_constructor(rhs_interval));
                             }
 
                             let pseq = rhs_state.get_mut(&key).unwrap();
                             pseq.setting_max_tp(max(highest_tp, get_last_elem(&sats)));
-                            let (old_min, old_max, old_n) = pseq.get_min_max_len();
+                            let (old_min, _, old_n) = pseq.get_min_max_len();
 
                             let val = join_with_ohs_eq(
                                 &key,
@@ -568,9 +600,12 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
                                 results.push_transmission(k, v);
                             }
 
-                            let (new_min, new_max, new_n) = pseq.get_min_max_len();
-                            rhs_state_cleaner
-                                .update_range(old_min, old_max, new_min, new_max, old_n, new_n);
+                            let (new_min, _, new_n) = pseq.get_min_max_len();
+                            if new_key {
+                                rhs_due.file(|| key, (new_n > 0).then_some(new_min));
+                            } else if stored_sooner(old_min, old_n, new_min, new_n) {
+                                rhs_due.touch(&key, new_min);
+                            }
                         }
                     });
 
@@ -585,16 +620,17 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
                     // vetoes GC of both). Skipped at EOS so parked state survives to
                     // the flush.
                     if !eos {
-                        let lhs_opt = lhs_state_cleaner.highest_tp(&all, lhs_interval, &mut obs_seq);
-                        let rhs_opt = rhs_state_cleaner.highest_tp(&all, rhs_interval, &mut obs_seq);
-                        if let Some(cut) = joint_clean_up_cut(lhs_opt, rhs_opt) {
-                            lhs_state.retain(|_, seq| {
-                                CleanUp::Keep
-                                    == seq.cleaning_up(cut, &mut obs_seq, &mut lhs_state_cleaner)
+                        let lhs_opt = lhs_state_cleaner.safe_bound(&all, lhs_interval, &mut obs_seq);
+                        let rhs_opt = rhs_state_cleaner.safe_bound(&all, rhs_interval, &mut obs_seq);
+                        if let Some(cut) =
+                            advanced_cut(&mut last_cut, joint_clean_up_cut(lhs_opt, rhs_opt))
+                        {
+                            due_view.set_scalar(cut + 1);
+                            lhs_due.clean(&due_view, &mut lhs_state, |seq, _| {
+                                visit_seq(seq, cut, &mut obs_seq, &mut lhs_state_cleaner)
                             });
-                            rhs_state.retain(|_, seq| {
-                                CleanUp::Keep
-                                    == seq.cleaning_up(cut, &mut obs_seq, &mut rhs_state_cleaner)
+                            rhs_due.clean(&due_view, &mut rhs_state, |seq, _| {
+                                visit_seq(seq, cut, &mut obs_seq, &mut rhs_state_cleaner)
                             });
                         }
                     }
@@ -701,4 +737,51 @@ fn join_with_ohs_eq(
     } else {
         vec![(key.clone(), sub_res)]
     }
+}
+
+/// A due visit to one sequence: the side's clean-up rule at `cut`, whether the
+/// visit freed anything, and the window to refile its key under (its earliest
+/// stored point, see kept_window).
+fn visit_seq(
+    seq: &mut Box<dyn TemporalSatisfactionSequence>,
+    cut: usize,
+    obs_seq: &mut ObservationSequence,
+    cleaner: &mut StateCleaner,
+) -> (CleanUp, bool, Option<DueWindow>) {
+    let before = seq.get_min_max_len().2;
+    let verdict = seq.cleaning_up(cut, obs_seq, cleaner);
+    let (first, _, after) = seq.get_min_max_len();
+    (verdict, after < before, Some(kept_window((after > 0).then_some(first), cut)))
+}
+
+/// A due visit to one key of the join: every sequence under the key is
+/// visited, the ones the clean-up rule lets go are dropped, and the key goes
+/// once none is left; otherwise it is filed again under the earliest point the
+/// others still store.
+fn visit_nested_key(
+    state: &mut MergedConnectiveNestedStash,
+    key: &Valuation,
+    cut: usize,
+    obs_seq: &mut ObservationSequence,
+    cleaner: &mut StateCleaner,
+) -> Visit {
+    let Some(inner) = state.get_mut(key) else {
+        return Visit::Missing;
+    };
+    let (mut freed, mut first) = (false, None::<usize>);
+    inner.retain(|_, seq| {
+        let before = seq.get_min_max_len().2;
+        let keep = seq.cleaning_up(cut, obs_seq, cleaner) == CleanUp::Keep;
+        let (seq_first, _, after) = seq.get_min_max_len();
+        freed |= after < before || !keep;
+        if keep && after > 0 {
+            first = Some(first.map_or(seq_first, |f| f.min(seq_first)));
+        }
+        keep
+    });
+    if inner.is_empty() {
+        state.remove(key);
+        return Visit::Removed;
+    }
+    Visit::Kept { freed, window: Some(kept_window(first, cut)) }
 }

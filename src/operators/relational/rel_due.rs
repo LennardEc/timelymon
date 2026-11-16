@@ -1,5 +1,8 @@
 //! Clean-up of the projection's dedup store through due windows. (Joins,
-//! unions and anti-joins keep the statistics trigger.)
+//! unions and anti-joins keep the statistics trigger.) The merged join and
+//! anti-join use it too, under a prefix: they are not set-aware and clean to a
+//! cut, which they hand over as `SettledView::scalar(cut + 1)`, and file each
+//! key under its earliest stored point.
 //!
 //! A relational operator keeps, per key, the ranges of time points at which a
 //! tuple holds until no later input can need them: a range is dead once every

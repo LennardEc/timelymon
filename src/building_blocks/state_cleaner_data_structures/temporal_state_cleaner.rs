@@ -152,6 +152,14 @@ impl TemporalStateCleanerSpecial {
         }
     }
 
+    /// The highest settled time point of `prefix` (drained, the highest
+    /// registered one), without the adaptive trigger: the cut the merged join
+    /// and anti-join visit their due keys up to (a future side pulls it back
+    /// by its window with safe_cut_off, as highest_tp_to_clean_up_future).
+    pub fn frontier_cut(&self, prefix: Prefix) -> Option<usize> {
+        prefix.last_settled(self.highest_time_point)
+    }
+
     /// The future clean-up bound: from the highest settled time point of
     /// `prefix` (read with `TopRule::AsZero`; drained, the highest registered
     /// one), when it moved past the last one tried, the window-safe bound
