@@ -33,3 +33,6 @@ data/Triangle/*
 !data/DSP/
 data/DSP/*
 !data/DSP/*.sig
+!data/Wikimedia/
+data/Wikimedia/*
+!data/Wikimedia/demo.jsonl.gz

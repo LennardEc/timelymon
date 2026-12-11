@@ -4,14 +4,9 @@
 
 You describe a property of a stream of events — *"no user deletes data without having logged in during the last 10 seconds"* — as a formula in metric first-order temporal logic (MFOTL). TimelyMon watches the stream and reports every violation (or satisfaction) as soon as it is certain, with the exact values that caused it. It runs on [Timely Dataflow](https://github.com/TimelyDataflow/timely-dataflow), so it scales across worker threads, and it does not need the stream to be sorted.
 
-```text
-Delete(u) AND NOT ONCE[0,10] Login(u)
-```
+![TimelyMon watching Wikipedia's edit stream for accounts that edit at bot speed without a bot flag](docs/wikimedia-demo.gif)
 
-```text
-('carol'): Time point(s) 3
-('bob'): Time point(s) 4
-```
+*TimelyMon watching six minutes of Wikimedia's live edit stream (replayed at 4×) for accounts that edit more than 30 pages a minute without a bot flag. See [Watch Wikipedia](#watch-wikipedia).*
 
 ## Why TimelyMon
 
@@ -88,6 +83,26 @@ SETTLED: Time point(s) 4
 ```
 
 Carol's violation at time point 3 is reported before time point 2 has even arrived: nothing at time point 2 can change it.
+
+## Watch Wikipedia
+
+[Wikimedia's EventStreams](https://stream.wikimedia.org/v2/stream/recentchange) publishes every edit to every Wikipedia, Wikidata and Commons page as it happens, around 40 a second. [`tools/wikimedia/demo_trace.py`](tools/wikimedia/demo_trace.py) turns it into TimelyMon input (`Edit`, `Create`, `Delete` and `Block` facts), and [`tools/wikimedia/demo.sh`](tools/wikimedia/demo.sh) runs the formula in [`bot_speed.mfotl`](tools/wikimedia/bot_speed.mfotl) on it:
+
+```text
+LET fast(u) =
+  EXISTS c. ((c <- CNT p; u ONCE[0,59] (EXISTS w. Edit(u, p, w, 'human')))
+             AND c > 30)
+IN fast(u) AND NOT PREVIOUS[0,1] fast(u)
+```
+
+An account is *fast* at a moment when it has edited more than 30 different pages in the last minute while not flagged as a bot; the monitor reports the moment it becomes fast.
+
+```sh
+tools/wikimedia/demo.sh --live                                                   # the live stream (Ctrl-C to stop)
+tools/wikimedia/demo.sh --replay data/Wikimedia/demo.jsonl.gz --speed 4 --lateness 10   # the recording in the GIF
+```
+
+Events from different wikis arrive slightly out of order; `--lateness` is how many seconds the script waits before it declares a second complete with a watermark. The GIF is rendered with [VHS](https://github.com/charmbracelet/vhs) from [`tools/wikimedia/demo.tape`](tools/wikimedia/demo.tape).
 
 ## The formula language
 

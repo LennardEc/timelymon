@@ -1,0 +1,4 @@
+LET fast(u) =
+  EXISTS c. ((c <- CNT p; u ONCE[0,59] (EXISTS w. Edit(u, p, w, 'human')))
+             AND c > 30)
+IN fast(u) AND NOT PREVIOUS[0,1] fast(u)
