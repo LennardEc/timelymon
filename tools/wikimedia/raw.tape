@@ -16,7 +16,7 @@ Set TypingSpeed 25ms
 Set Theme "Catppuccin Mocha"
 
 Hide
-Type "export PS1='$ ' && clear"
+Type "export PS1='$ ' PS2='  ' && clear"
 Enter
 Show
 
@@ -28,7 +28,7 @@ Sleep 3.5s
 
 Type "python3 tools/wikimedia/demo_trace.py --replay data/Wikimedia/demo.jsonl.gz --speed 4 --lateness 10 \"
 Enter
-Type@15ms "  | ./target/release/timelymon tools/wikimedia/bot_speed.mfotl -s tools/wikimedia/demo.sig -m 1 --eager-steps"
+Type@15ms "| ./target/release/timelymon tools/wikimedia/bot_speed.mfotl -s tools/wikimedia/demo.sig -m 1"
 Sleep 500ms
 Enter
 Sleep 13s

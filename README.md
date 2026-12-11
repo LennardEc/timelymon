@@ -148,11 +148,11 @@ SETTLED: Time point(s) 36
 
 ```sh
 python3 tools/wikimedia/demo_trace.py --ticker "$@" \
-| ./target/release/timelymon tools/wikimedia/bot_speed.mfotl -s tools/wikimedia/demo.sig -m 1 --eager-steps 2>/dev/null \
+| ./target/release/timelymon tools/wikimedia/bot_speed.mfotl -s tools/wikimedia/demo.sig -m 1 2>/dev/null \
 | awk -F"'" '/^\(/ { printf "\r\033[K\033[1;33m⚡ %s\033[0m is editing at bot speed, without a bot flag\n", $2; fflush() }'
 ```
 
-`--eager-steps` makes TimelyMon process each line as soon as it arrives. On the recording:
+On the recording:
 
 ```sh
 tools/wikimedia/demo.sh --replay data/Wikimedia/demo.jsonl.gz --speed 4 --lateness 10
