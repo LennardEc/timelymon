@@ -142,8 +142,6 @@ SETTLED: Time point(s) 36
 ...
 ```
 
-Each verdict names the account and the second (time point) it became fast. A `SETTLED` line says no verdict can come for that second any more. The GIF at the top is this pipeline with `--speed 4` and `--eager-steps`. Both GIFs are rendered with [VHS](https://github.com/charmbracelet/vhs) from [`tools/wikimedia/raw.tape`](tools/wikimedia/raw.tape) and [`tools/wikimedia/app.tape`](tools/wikimedia/app.tape).
-
 ### 3. A polished view
 
 [`tools/wikimedia/demo.sh`](tools/wikimedia/demo.sh) is the same pipeline, with a status line of the stream (`--ticker`) and the verdicts reformatted:
