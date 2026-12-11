@@ -1,9 +1,10 @@
-# Renders docs/wikimedia-demo.gif with VHS (https://github.com/charmbracelet/vhs).
+# Renders docs/wikimedia-app.gif with VHS (https://github.com/charmbracelet/vhs):
+# the demo application tools/wikimedia/demo.sh on the replayed Wikimedia trace.
 # From the repository root, after `cargo build --release`:
 #
-#   vhs tools/wikimedia/demo.tape
+#   vhs tools/wikimedia/app.tape
 
-Output docs/wikimedia-demo.gif
+Output docs/wikimedia-app.gif
 
 Set Shell "bash"
 Set FontSize 18
