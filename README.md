@@ -86,7 +86,29 @@ Carol's violation at time point 3 is reported before time point 2 has even arriv
 
 ## Watch Wikipedia
 
-[Wikimedia's EventStreams](https://stream.wikimedia.org/v2/stream/recentchange) publishes every edit to every Wikipedia, Wikidata and Commons page as it happens, around 40 a second. [`tools/wikimedia/demo_trace.py`](tools/wikimedia/demo_trace.py) turns it into TimelyMon input (`Edit`, `Create`, `Delete` and `Block` facts), and [`tools/wikimedia/demo.sh`](tools/wikimedia/demo.sh) runs the formula in [`bot_speed.mfotl`](tools/wikimedia/bot_speed.mfotl) on it:
+[Wikimedia's EventStreams](https://stream.wikimedia.org/v2/stream/recentchange) publishes every edit to every Wikipedia, Wikidata and Commons page as it happens, around 40 a second. This example finds accounts that edit at bot speed without being flagged as bots.
+
+### 1. The trace
+
+[`tools/wikimedia/demo_trace.py`](tools/wikimedia/demo_trace.py) turns the stream into TimelyMon input: `Edit`, `Create`, `Delete` and `Block` facts, one time point per second, and a watermark once a second is complete. It reads the live stream (`--live`) or a recording; [`data/Wikimedia/demo.jsonl.gz`](data/Wikimedia/demo.jsonl.gz) holds six minutes of it.
+
+```sh
+python3 tools/wikimedia/demo_trace.py --replay data/Wikimedia/demo.jsonl.gz --speed 0 --lateness 10
+```
+
+```text
+tp=0, ts=1796993981
+Edit, tp=0, ts=1796993981, a0=InternetArchiveBot, a1=Магальянес__провинция_, a2=kywiki, a3=bot
+Edit, tp=0, ts=1796993981, a0=Ishtiak_Abdullah, a1=Q90021427, a2=wikidatawiki, a3=human
+Edit, tp=0, ts=1796993981, a0=Bouzinac, a1=Q10931396, a2=wikidatawiki, a3=human
+...
+```
+
+`Edit(user, page, wiki, bot)` is one edit. `--speed 0` replays the recording as fast as possible (`--speed 4` keeps its pace at 4×). Events from different wikis arrive slightly out of order; `--lateness 10` waits 10 seconds before it declares a second complete.
+
+### 2. TimelyMon on the trace
+
+The property, in [`tools/wikimedia/bot_speed.mfotl`](tools/wikimedia/bot_speed.mfotl):
 
 ```text
 LET fast(u) =
@@ -95,14 +117,54 @@ LET fast(u) =
 IN fast(u) AND NOT PREVIOUS[0,1] fast(u)
 ```
 
-An account is *fast* at a moment when it has edited more than 30 different pages in the last minute while not flagged as a bot; the monitor reports the moment it becomes fast.
+An account is *fast* at a moment when it has edited more than 30 different pages in the last minute while not flagged as a bot; the formula reports the moment it becomes fast. Pipe the trace into TimelyMon:
 
 ```sh
-tools/wikimedia/demo.sh --live                                                   # the live stream (Ctrl-C to stop)
-tools/wikimedia/demo.sh --replay data/Wikimedia/demo.jsonl.gz --speed 4 --lateness 10   # the recording in the GIF
+python3 tools/wikimedia/demo_trace.py --replay data/Wikimedia/demo.jsonl.gz --speed 0 --lateness 10 \
+  | ./target/release/timelymon tools/wikimedia/bot_speed.mfotl -s tools/wikimedia/demo.sig -m 1
 ```
 
-Events from different wikis arrive slightly out of order; `--lateness` is how many seconds the script waits before it declares a second complete with a watermark. The GIF is rendered with [VHS](https://github.com/charmbracelet/vhs) from [`tools/wikimedia/demo.tape`](tools/wikimedia/demo.tape).
+```text
+SETTLED: Time point(s) 0
+...
+SETTLED: Time point(s) 7
+('FingerWiki'): Time point(s) 8
+SETTLED: Time point(s) 8
+...
+SETTLED: Time point(s) 33
+('Ishtiak_Abdullah'): Time point(s) 34
+SETTLED: Time point(s) 34
+('Printstream'): Time point(s) 35
+('Yukkuri_Shambis'): Time point(s) 35
+SETTLED: Time point(s) 35
+SETTLED: Time point(s) 36
+('Bouzinac'): Time point(s) 37
+...
+```
+
+Each verdict names the account and the second (time point) it became fast. A `SETTLED` line says no verdict can come for that second any more.
+
+### 3. A polished view
+
+[`tools/wikimedia/demo.sh`](tools/wikimedia/demo.sh) is the same pipeline, with a status line of the stream (`--ticker`) and the verdicts reformatted:
+
+```sh
+python3 tools/wikimedia/demo_trace.py --ticker "$@" \
+| ./target/release/timelymon tools/wikimedia/bot_speed.mfotl -s tools/wikimedia/demo.sig -m 1 --eager-steps 2>/dev/null \
+| awk -F"'" '/^\(/ { printf "\r\033[K\033[1;33m⚡ %s\033[0m is editing at bot speed, without a bot flag\n", $2; fflush() }'
+```
+
+`--eager-steps` makes TimelyMon process each line as soon as it arrives. The GIF at the top is this script on the recording, rendered with [VHS](https://github.com/charmbracelet/vhs) from [`tools/wikimedia/demo.tape`](tools/wikimedia/demo.tape):
+
+```sh
+tools/wikimedia/demo.sh --replay data/Wikimedia/demo.jsonl.gz --speed 4 --lateness 10
+```
+
+Point it at the live stream instead (Ctrl-C to stop):
+
+```sh
+tools/wikimedia/demo.sh --live
+```
 
 ## The formula language
 
